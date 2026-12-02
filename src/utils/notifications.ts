@@ -9,6 +9,12 @@ interface AndroidBridgeApi {
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
   copyToClipboard?: (text: string) => boolean;
+  hasNativeCustomAdzan?: () => boolean;
+  getNativeCustomAdzanName?: () => string;
+  playNativeAdzan?: (label: string) => boolean;
+  stopNativeAdzan?: () => void;
+  clearNativeCustomAdzan?: () => void;
+  saveCustomAdzanBase64?: (fileName: string, base64Data: string) => boolean;
 }
 
 declare global {
@@ -211,8 +217,10 @@ export function syncNativeAndroidSchedule(payload: {
   locationName: string;
   timezoneLabel: string;
   hijriText: string;
+  weatherText?: string;
   alarmsEnabled: boolean;
   preAdzanMinutes: number;
+  webSoundMode?: 'adzan_file' | 'chime' | 'silent';
   timings: PrayerTimings | null;
 }): void {
   if (typeof window === 'undefined' || !window.AndroidBridge?.syncPrayerData || !payload.timings) return;
@@ -272,6 +280,57 @@ export async function copyTextSafe(text: string): Promise<boolean> {
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
     return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function hasNativeAdzanAudio(): boolean {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.AndroidBridge?.hasNativeCustomAdzan?.());
+  } catch {
+    return false;
+  }
+}
+
+export function getNativeAdzanAudioName(): string {
+  try {
+    return (typeof window !== 'undefined' && window.AndroidBridge?.getNativeCustomAdzanName?.()) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function playNativeAdzanAudio(label: string): boolean {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.AndroidBridge?.playNativeAdzan?.(label));
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeAdzanAudio(): void {
+  try {
+    if (typeof window !== 'undefined') window.AndroidBridge?.stopNativeAdzan?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function clearNativeAdzanAudio(): void {
+  try {
+    if (typeof window !== 'undefined') window.AndroidBridge?.clearNativeCustomAdzan?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function saveNativeAdzanBase64(fileName: string, dataUrlOrBase64: string): boolean {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        window.AndroidBridge?.saveCustomAdzanBase64?.(fileName, dataUrlOrBase64)
+    );
   } catch {
     return false;
   }

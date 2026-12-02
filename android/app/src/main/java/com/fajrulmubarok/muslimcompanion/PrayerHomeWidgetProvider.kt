@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 
 class PrayerHomeWidgetProvider : AppWidgetProvider() {
@@ -58,6 +59,12 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                     R.id.widget_hijri,
                     schedule.hijriText.ifBlank { "Muslim Companion" }
                 )
+                if (schedule.weatherText.isNotBlank()) {
+                    views.setTextViewText(R.id.widget_weather, schedule.weatherText)
+                    views.setViewVisibility(R.id.widget_weather, View.VISIBLE)
+                } else {
+                    views.setViewVisibility(R.id.widget_weather, View.GONE)
+                }
 
                 views.setTextViewText(R.id.widget_subuh_time, schedule.subuh)
                 views.setTextViewText(R.id.widget_dzuhur_time, schedule.dzuhur)

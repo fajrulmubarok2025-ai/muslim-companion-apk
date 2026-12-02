@@ -2,14 +2,18 @@ package com.fajrulmubarok.muslimcompanion
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -28,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
@@ -37,15 +42,45 @@ class MainActivity : AppCompatActivity() {
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingAudioCopy = false
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var chromeClient: WebChromeClient? = null
     private lateinit var fullscreenContainer: FrameLayout
 
+    private val adzanStoppedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (::webView.isInitialized) {
+                webView.post {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('nativeAdzanEnded'));", null)
+                }
+            }
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = c.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // ignore
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "Adzan Pilihan.mp3"
+    }
+
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val callback = pendingFileCallback
+            val shouldCopyAudio = pendingAudioCopy
             pendingFileCallback = null
+            pendingAudioCopy = false
             if (callback == null) return@registerForActivityResult
 
             if (result.resultCode == RESULT_OK) {
@@ -57,6 +92,32 @@ class MainActivity : AppCompatActivity() {
                     }
                     data?.data != null -> arrayOf(data.data!!)
                     else -> null
+                }
+                if (shouldCopyAudio && uris != null && uris.isNotEmpty()) {
+                    val uri = uris[0]
+                    Thread {
+                        try {
+                            val fileName = resolveDisplayName(uri)
+                            val targetFile = PrayerStorage.getCustomAdzanFile(this@MainActivity)
+                            contentResolver.openInputStream(uri)?.use { input ->
+                                targetFile.outputStream().use { output ->
+                                    input.copyTo(output)
+                                }
+                            }
+                            if (targetFile.exists() && targetFile.length() > 0L) {
+                                PrayerStorage.setCustomAdzanName(this@MainActivity, fileName)
+                                val quoted = JSONObject.quote(fileName)
+                                webView.post {
+                                    webView.evaluateJavascript(
+                                        "window.dispatchEvent(new CustomEvent('nativeAdzanSaved',{detail:$quoted}));",
+                                        null
+                                    )
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // ignore; WebView file input still handles fallback
+                        }
+                    }.start()
                 }
                 callback.onReceiveValue(uris)
             } else {
@@ -194,6 +255,7 @@ class MainActivity : AppCompatActivity() {
                 val wantsAudio = acceptTypes.any {
                     it.contains("audio", ignoreCase = true) || it.contains("mp3", ignoreCase = true)
                 }
+                pendingAudioCopy = wantsAudio
 
                 val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -279,6 +341,13 @@ class MainActivity : AppCompatActivity() {
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
 
+        ContextCompat.registerReceiver(
+            this,
+            adzanStoppedReceiver,
+            IntentFilter(AdzanPlayerService.ACTION_ADZAN_STOPPED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
         val prefs = getSharedPreferences("MuslimCompanionPrefs", Context.MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !NotificationHelper.hasPermission(this) &&
@@ -287,6 +356,15 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("asked_notif_once", true).apply()
             requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(adzanStoppedReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -361,6 +439,50 @@ class MainActivity : AppCompatActivity() {
             return try {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("Muslim Companion", text))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun hasNativeCustomAdzan(): Boolean {
+            val f = PrayerStorage.getCustomAdzanFile(this@MainActivity)
+            return f.exists() && f.length() > 0L
+        }
+
+        @JavascriptInterface
+        fun getNativeCustomAdzanName(): String = PrayerStorage.getCustomAdzanName(this@MainActivity)
+
+        @JavascriptInterface
+        fun playNativeAdzan(label: String): Boolean {
+            return AdzanPlayerService.startAdzan(
+                this@MainActivity,
+                "Adzan $label",
+                "Mengumandangkan Adzan $label"
+            )
+        }
+
+        @JavascriptInterface
+        fun stopNativeAdzan() {
+            AdzanPlayerService.stopAdzan(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun clearNativeCustomAdzan() {
+            AdzanPlayerService.stopAdzan(this@MainActivity)
+            PrayerStorage.clearCustomAdzan(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun saveCustomAdzanBase64(fileName: String, base64Data: String): Boolean {
+            return try {
+                val clean = base64Data.substringAfter("base64,", base64Data)
+                val bytes = Base64.decode(clean, Base64.DEFAULT)
+                if (bytes.isEmpty()) return false
+                val targetFile = PrayerStorage.getCustomAdzanFile(this@MainActivity)
+                targetFile.writeBytes(bytes)
+                PrayerStorage.setCustomAdzanName(this@MainActivity, fileName)
                 true
             } catch (_: Exception) {
                 false

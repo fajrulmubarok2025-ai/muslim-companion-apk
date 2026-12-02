@@ -17,7 +17,7 @@ interface PushNotificationDrawerProps {
   onClearHistory: () => void;
 }
 
-export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = ({
+export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = React.memo(({
   open,
   onClose,
   permissionState,
@@ -233,4 +233,4 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = ({
       </div>
     </div>
   );
-};
+});

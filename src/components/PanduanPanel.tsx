@@ -31,7 +31,7 @@ interface PanduanPanelProps {
   onToast: (msg: string) => void;
 }
 
-export const PanduanPanel: React.FC<PanduanPanelProps> = ({
+export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   tasbihCount,
   tasbihRound,
   tasbihTotal,
@@ -508,4 +508,4 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = ({
       )}
     </div>
   );
-};
+});

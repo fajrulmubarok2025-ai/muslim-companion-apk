@@ -18,7 +18,7 @@ function getDirName(d: number): string {
   return dirs[Math.round(d / 45) % 8];
 }
 
-export const KiblatPanel: React.FC<KiblatPanelProps> = ({
+export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
   locationName,
   lat,
   lon,
@@ -243,4 +243,4 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = ({
       </p>
     </div>
   );
-};
+});

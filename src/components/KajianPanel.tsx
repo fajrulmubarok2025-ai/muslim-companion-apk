@@ -12,7 +12,7 @@ interface KajianPanelProps {
   onToast: (msg: string) => void;
 }
 
-export const KajianPanel: React.FC<KajianPanelProps> = ({
+export const KajianPanel: React.FC<KajianPanelProps> = React.memo(({
   activeTvId,
   deadTvIds,
   onPlayChannel,
@@ -335,4 +335,4 @@ export const KajianPanel: React.FC<KajianPanelProps> = ({
       )}
     </div>
   );
-};
+});

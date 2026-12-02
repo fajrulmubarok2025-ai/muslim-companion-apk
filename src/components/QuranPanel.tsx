@@ -59,7 +59,7 @@ interface QuranPanelProps {
   stopSignal: number;
 }
 
-export const QuranPanel: React.FC<QuranPanelProps> = ({
+export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   onBeforePlayAudio,
   onAyahBookmarked,
   onToast,
@@ -816,4 +816,4 @@ export const QuranPanel: React.FC<QuranPanelProps> = ({
       )}
     </div>
   );
-};
+});

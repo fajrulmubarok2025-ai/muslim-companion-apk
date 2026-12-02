@@ -17,6 +17,7 @@ import java.util.Calendar
 
 object NotificationHelper {
     const val CHANNEL_ADZAN = "adzan_alert_channel"
+    const val CHANNEL_ADZAN_PLAYBACK = "adzan_playback_channel"
     const val CHANNEL_REMINDER = "reminder_channel"
 
     fun ensureChannels(context: Context) {
@@ -41,6 +42,17 @@ object NotificationHelper {
             )
         }
 
+        val playbackChannel = NotificationChannel(
+            CHANNEL_ADZAN_PLAYBACK,
+            "Pemutar Suara Adzan",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Notifikasi saat Adzan sedang berkumandang dengan tombol hentikan"
+            setSound(null, null)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 250, 120, 250)
+        }
+
         val reminderChannel = NotificationChannel(
             CHANNEL_REMINDER,
             "Pra-Adzan, Puasa & Kajian",
@@ -51,6 +63,7 @@ object NotificationHelper {
         }
 
         nm.createNotificationChannel(adzanChannel)
+        nm.createNotificationChannel(playbackChannel)
         nm.createNotificationChannel(reminderChannel)
     }
 
@@ -233,7 +246,15 @@ object NotificationHelper {
         }
 
         try {
-            if (canExact) {
+            if (category == "adzan" && canExact) {
+                val showIntent = PendingIntent.getActivity(
+                    context,
+                    requestCode + 2000,
+                    Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pi)
+            } else if (canExact) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
                 } else {

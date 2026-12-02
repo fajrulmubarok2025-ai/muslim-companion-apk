@@ -11,7 +11,14 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val body = intent.getStringExtra("body") ?: ""
         val notifId = intent.getIntExtra("notifId", 5100)
 
-        if (category != "refresh_only" && title.isNotBlank()) {
+        if (category == "adzan" && title.isNotBlank()) {
+            val mode = PrayerStorage.load(context)?.webSoundMode ?: "adzan_file"
+            if (mode == "adzan_file") {
+                AdzanPlayerService.startAdzan(context, title, body)
+            } else {
+                NotificationHelper.showNotification(context, title, body, category, notifId)
+            }
+        } else if (category != "refresh_only" && title.isNotBlank()) {
             NotificationHelper.showNotification(context, title, body, category, notifId)
         }
 

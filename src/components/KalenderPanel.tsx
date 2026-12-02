@@ -18,7 +18,7 @@ interface KalenderPanelProps {
   onChangeHijriOffset: (nextOffset: number) => void;
 }
 
-export const KalenderPanel: React.FC<KalenderPanelProps> = ({
+export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
   hijriOffset,
   onChangeHijriOffset,
 }) => {
@@ -470,4 +470,4 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = ({
       </div>
     </div>
   );
-};
+});

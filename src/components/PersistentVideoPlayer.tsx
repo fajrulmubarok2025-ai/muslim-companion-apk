@@ -14,7 +14,7 @@ interface PersistentVideoPlayerProps {
   onClearDead: (channelId: string) => void;
 }
 
-export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = ({
+export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React.memo(({
   stream,
   isMini,
   onExpandToKajian,
@@ -271,4 +271,4 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = ({
       </div>
     </div>
   );
-};
+});

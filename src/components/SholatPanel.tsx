@@ -1,8 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Copy, FolderOpen, Loader2, LocateFixed, MapPin, RotateCcw, Search, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
-import type { NextPrayerInfo, PrayerKey, PrayerTimings } from '../types/app';
+import type { PrayerKey, PrayerTimings } from '../types/app';
 import { fetchAllKemenagCities } from '../utils/indonesiaLocation';
 import { copyTextSafe } from '../utils/notifications';
+import { computeNextPrayer, PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
 
 export const PRESET_CITIES = [
   { value: '-2.6833,111.6167', kemenag: 'kotawaringin barat', label: 'Kab. Kotawaringin Barat (Pangkalan Bun)' },
@@ -22,16 +23,32 @@ export const PRESET_CITIES = [
   { value: '-2.5337,140.7181', kemenag: 'kota jayapura', label: 'Kota Jayapura' },
 ];
 
-export const PRAYER_LABELS: Array<{ key: PrayerKey; label: string }> = [
-  { key: 'Imsak', label: 'Imsak' },
-  { key: 'Fajr', label: 'Subuh' },
-  { key: 'Sunrise', label: 'Terbit' },
-  { key: 'Dhuha', label: 'Dhuha' },
-  { key: 'Dhuhr', label: 'Dzuhur' },
-  { key: 'Asr', label: 'Ashar' },
-  { key: 'Maghrib', label: 'Maghrib' },
-  { key: 'Isha', label: 'Isya' },
-];
+export const PRAYER_LABELS: Array<{ key: PrayerKey; label: string }> = SHARED_PRAYER_LABELS;
+
+const SholatNextBar: React.FC<{ timings: PrayerTimings | null }> = React.memo(({ timings }) => {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const nextPrayer = computeNextPrayer(timings, now);
+
+  return (
+    <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
+      <span className="text-sm text-slate-700 dark:text-slate-200">
+        Berikutnya:{' '}
+        <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
+          {nextPrayer ? nextPrayer.label : '-'}
+        </strong>
+      </span>
+      <span className="text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+        {nextPrayer ? nextPrayer.countdown : '--:--:--'}
+      </span>
+    </div>
+  );
+});
 
 interface SearchResultItem {
   kind: 'kemenag' | 'coords';
@@ -48,7 +65,7 @@ interface SholatPanelProps {
   gpsLoading?: boolean;
   sourceNote: string;
   timings: PrayerTimings | null;
-  nextPrayer: NextPrayerInfo | null;
+  nextPrayerKey?: PrayerKey | null;
   selectedPresetValue: string;
   alarmsEnabled: boolean;
   webSoundMode: 'adzan_file' | 'chime' | 'silent';
@@ -68,13 +85,13 @@ interface SholatPanelProps {
   onToast: (msg: string) => void;
 }
 
-export const SholatPanel: React.FC<SholatPanelProps> = ({
+export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   locationName,
   regionTimezoneLabel,
   gpsLoading = false,
   sourceNote,
   timings,
-  nextPrayer,
+  nextPrayerKey,
   selectedPresetValue,
   alarmsEnabled,
   webSoundMode,
@@ -184,7 +201,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
   };
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+    <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
       {/* Location Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -201,7 +218,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>{drawerOpen ? 'Tutup' : 'Ganti Kota'}</span>
@@ -213,7 +230,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
               setDrawerOpen(false);
               onUseGps();
             }}
-            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all"
+            className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all"
           >
             {gpsLoading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -299,18 +316,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
         </div>
       )}
 
-      {/* Next Prayer Highlight */}
-      <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
-        <span className="text-sm text-slate-700 dark:text-slate-200">
-          Berikutnya:{' '}
-          <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
-            {nextPrayer ? nextPrayer.label : '-'}
-          </strong>
-        </span>
-        <span className="text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
-          {nextPrayer ? nextPrayer.countdown : '--:--:--'}
-        </span>
-      </div>
+      {/* Next Prayer Highlight (ticks locally every second) */}
+      <SholatNextBar timings={timings} />
 
       {/* 8 Prayer Grid */}
       {!timings ? (
@@ -318,7 +325,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {PRAYER_LABELS.filter((p) => timings[p.key]).map((p) => {
-            const isActive = nextPrayer?.key === p.key;
+            const isActive = nextPrayerKey === p.key;
             return (
               <div
                 key={p.key}
@@ -357,7 +364,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
       {/* Alarm & Web Audio Config */}
       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-2.5 cursor-pointer min-h-[40px]">
+          <label className="flex items-center gap-2.5 cursor-pointer min-h-[44px]">
             <input
               type="checkbox"
               checked={alarmsEnabled}
@@ -374,7 +381,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
               <button
                 type="button"
                 onClick={handleCopySchedule}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700"
+                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Salin Jadwal</span>
@@ -383,7 +390,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
             <button
               type="button"
               onClick={onTestSound}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700"
+              className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
             >
               <Bell className="w-3.5 h-3.5" />
               <span>{webSoundMode === 'adzan_file' ? 'Tes Adzan' : 'Tes Notif'}</span>
@@ -399,7 +406,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
           <select
             value={webSoundMode}
             onChange={(e) => onChangeSoundMode(e.target.value as 'adzan_file' | 'chime' | 'silent')}
-            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
+            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
           >
             <option value="adzan_file">Suara Adzan (MP3)</option>
             <option value="chime">Nada Lembut (Bawaan)</option>
@@ -424,7 +431,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5"
+                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>Pilih MP3</span>
@@ -436,7 +443,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
                 <button
                   type="button"
                   onClick={onClearAdzanFile}
-                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1"
+                  className="min-h-[44px] px-3 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
@@ -450,4 +457,4 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
       <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{sourceNote}</p>
     </div>
   );
-};
+});

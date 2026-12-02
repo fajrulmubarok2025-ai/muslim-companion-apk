@@ -2,14 +2,17 @@ package com.fajrulmubarok.muslimcompanion
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.File
 import java.util.Calendar
 
 data class StoredPrayerSchedule(
     val locationName: String,
     val timezoneLabel: String,
     val hijriText: String,
+    val weatherText: String,
     val alarmsEnabled: Boolean,
     val preAdzanMinutes: Int,
+    val webSoundMode: String,
     val imsak: String,
     val subuh: String,
     val terbit: String,
@@ -30,6 +33,37 @@ data class NextPrayerEntry(
 object PrayerStorage {
     private const val PREF_NAME = "MuslimCompanionPrefs"
     private const val KEY_JSON = "prayer_schedule_json"
+    private const val KEY_ADZAN_NAME = "custom_adzan_file_name"
+    private const val FILE_CUSTOM_ADZAN = "custom_adzan_audio"
+
+    fun getCustomAdzanFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_ADZAN)
+
+    fun getCustomAdzanName(context: Context): String {
+        val f = getCustomAdzanFile(context)
+        if (!f.exists() || f.length() <= 0L) return ""
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ADZAN_NAME, "Adzan Pilihan.mp3") ?: "Adzan Pilihan.mp3"
+    }
+
+    fun setCustomAdzanName(context: Context, name: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ADZAN_NAME, name)
+            .apply()
+    }
+
+    fun clearCustomAdzan(context: Context) {
+        try {
+            val f = getCustomAdzanFile(context)
+            if (f.exists()) f.delete()
+        } catch (_: Exception) {
+            // ignore
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_ADZAN_NAME)
+            .apply()
+    }
 
     fun saveFromJson(context: Context, jsonStr: String) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -48,8 +82,10 @@ object PrayerStorage {
                 locationName = obj.optString("locationName", "Muslim Companion"),
                 timezoneLabel = obj.optString("timezoneLabel", ""),
                 hijriText = obj.optString("hijriText", ""),
+                weatherText = obj.optString("weatherText", ""),
                 alarmsEnabled = obj.optBoolean("alarmsEnabled", true),
                 preAdzanMinutes = obj.optInt("preAdzanMinutes", 10),
+                webSoundMode = obj.optString("webSoundMode", "adzan_file"),
                 imsak = timings.optString("Imsak", "--:--"),
                 subuh = timings.optString("Fajr", "--:--"),
                 terbit = timings.optString("Sunrise", "--:--"),

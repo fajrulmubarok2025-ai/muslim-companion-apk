@@ -1,13 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import {
   Bell,
   BookOpen,
   CalendarDays,
   Compass,
-  Download,
   HandHeart,
-  Heart,
   Moon,
   Pencil,
   Sun,
@@ -15,6 +13,7 @@ import {
   Watch,
   X,
 } from 'lucide-react';
+import { HeroClockBanner } from './components/HeroClockBanner';
 import { KajianPanel } from './components/KajianPanel';
 import { KalenderPanel } from './components/KalenderPanel';
 import { KiblatPanel } from './components/KiblatPanel';
@@ -28,8 +27,6 @@ import { parseYouTubeOrStreamUrl } from './data/tvChannels';
 import type {
   ActiveStreamSource,
   DailyIbadahState,
-  NextPrayerInfo,
-  PrayerKey,
   PrayerTimings,
   PushNotificationEntry,
   SavedLocation,
@@ -42,20 +39,25 @@ import {
   formatDateKey,
   getFastingAndIslamicStatus,
   getHijriDate,
-  getNextIslamicMilestone,
   getPasaran,
 } from './utils/hijriCalendar';
 import {
+  clearNativeAdzanAudio,
   dispatchSystemNotification,
   getAudioCtx,
+  getNativeAdzanAudioName,
   getNotificationPermissionState,
+  hasNativeAdzanAudio,
   isNativeAndroidApk,
   playDzikirTick,
   playGentleChime,
+  playNativeAdzanAudio,
   refreshNativeAndroidWidget,
   registerServiceWorker,
   requestPushPermission,
+  saveNativeAdzanBase64,
   setNativeVolumeDzikir,
+  stopNativeAdzanAudio,
   syncNativeAndroidSchedule,
 } from './utils/notifications';
 import {
@@ -65,6 +67,16 @@ import {
   type ResolvedIpLocation,
   resolveGpsLocation,
 } from './utils/indonesiaLocation';
+import {
+  NON_ADZAN_KEYS,
+  WAJIB_KEYS,
+  addMinutesToHHMM,
+  cleanTimeStr,
+  computeNextPrayer,
+  computeSunBasedTheme,
+  getTimezoneLabel,
+  isValidHHMM,
+} from './utils/prayerClock';
 import {
   clearSavedAdzanFile,
   getMonthlyCachedTimings,
@@ -76,24 +88,12 @@ import {
   saveMonthlyScheduleCache,
   savePushHistory,
 } from './utils/storage';
-
-const WAJIB_KEYS: WajibPrayerKey[] = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
-const NON_ADZAN_KEYS: PrayerKey[] = ['Imsak', 'Sunrise', 'Dhuha'];
-
-function isValidHHMM(s: unknown): s is string {
-  return /^\d{1,2}:\d{2}$/.test(String(s || ''));
-}
-
-function cleanTimeStr(val: unknown): string {
-  return String(val || '').split(' ')[0].slice(0, 5);
-}
-
-function addMinutesToHHMM(hhmm: string, mins: number): string {
-  if (!isValidHHMM(hhmm)) return '--:--';
-  const [h, m] = hhmm.split(':').map(Number);
-  const t = (h * 60 + m + mins + 1440) % 1440;
-  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
-}
+import {
+  type WeatherInfo,
+  fetchWeatherByCoords,
+  formatWeatherWidgetText,
+  getCachedWeather,
+} from './utils/weather';
 
 function calculateQibla(lat: number, lon: number): number {
   const r = (d: number) => (d * Math.PI) / 180;
@@ -125,90 +125,18 @@ function calculateDistanceKm(lat: number, lon: number): number {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function getTimezoneLabel(): string {
-  const m = -new Date().getTimezoneOffset();
-  return m === 420 ? 'WIB' : m === 480 ? 'WITA' : m === 540 ? 'WIT' : '';
-}
-
-function computeNextPrayer(timings: PrayerTimings | null, now: Date): NextPrayerInfo | null {
-  if (!timings) return null;
-  const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-
-  let nextKey: WajibPrayerKey = 'Fajr';
-  let isTomorrow = true;
-  let prevKey: WajibPrayerKey = 'Isha';
-
-  for (let i = 0; i < WAJIB_KEYS.length; i++) {
-    const k = WAJIB_KEYS[i];
-    if (!isValidHHMM(timings[k])) continue;
-    const [h, m] = timings[k].split(':').map(Number);
-    if (h * 3600 + m * 60 > nowSec) {
-      nextKey = k;
-      isTomorrow = false;
-      prevKey = i > 0 ? WAJIB_KEYS[i - 1] : 'Isha';
-      break;
-    }
-  }
-
-  const label = PRAYER_LABELS.find((p) => p.key === nextKey)?.label || nextKey;
-  const prevLabel = PRAYER_LABELS.find((p) => p.key === prevKey)?.label || prevKey;
-  const timeStr = isValidHHMM(timings[nextKey]) ? timings[nextKey] : '--:--';
-  const prevTimeStr = isValidHHMM(timings[prevKey]) ? timings[prevKey] : '--:--';
-
-  let remainingSeconds = 0;
-  let countdown = '--:--:--';
-  let progressPercent = 0;
-
-  if (isValidHHMM(timeStr)) {
-    const [nh, nm] = timeStr.split(':').map(Number);
-    const tgt = new Date(now);
-    tgt.setHours(nh, nm, 0, 0);
-    if (isTomorrow) tgt.setDate(tgt.getDate() + 1);
-    remainingSeconds = Math.max(0, Math.floor((tgt.getTime() - now.getTime()) / 1000));
-    countdown = `-${String(Math.floor(remainingSeconds / 3600)).padStart(2, '0')}:${String(
-      Math.floor((remainingSeconds % 3600) / 60)
-    ).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;
-
-    if (isValidHHMM(prevTimeStr)) {
-      const [ph, pm] = prevTimeStr.split(':').map(Number);
-      const prevDt = new Date(now);
-      prevDt.setHours(ph, pm, 0, 0);
-      if (prevDt.getTime() > now.getTime()) {
-        prevDt.setDate(prevDt.getDate() - 1);
-      }
-      const span = Math.max(60, Math.floor((tgt.getTime() - prevDt.getTime()) / 1000));
-      const elapsed = Math.max(0, Math.floor((now.getTime() - prevDt.getTime()) / 1000));
-      progressPercent = Math.min(100, Math.max(0, (elapsed / span) * 100));
-    }
-  }
-
-  return {
-    key: nextKey,
-    label,
-    timeStr,
-    isTomorrow,
-    countdown,
-    remainingSeconds,
-    progressPercent,
-    prevLabel,
-    prevTimeStr,
-  };
-}
-
 export default function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const t = localStorage.getItem('appTheme');
-    return t === 'light' ? 'light' : 'dark';
+  const [themeMode, setThemeMode] = useState<'auto' | 'light' | 'dark'>(() => {
+    const m = localStorage.getItem('appThemeMode');
+    return m === 'light' || m === 'dark' ? m : 'auto';
   });
   const [activeTab, setActiveTab] = useState<TabId>('sholat');
   const [userName, setUserName] = useState(() => localStorage.getItem('userName') || 'Sahabat Muslim');
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [familyModalOpen, setFamilyModalOpen] = useState(false);
-  const [downloadingHtml, setDownloadingHtml] = useState(false);
-  const [downloadingZip, setDownloadingZip] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
 
-  const [now, setNow] = useState(() => new Date());
+  const [minuteKey, setMinuteKey] = useState(() => Math.floor(Date.now() / 60000));
   const [hijriOffset, setHijriOffset] = useState(() => Number(localStorage.getItem('hijriOffset') || '0'));
 
   const [locationName, setLocationName] = useState('Memuat lokasi...');
@@ -224,6 +152,8 @@ export default function App() {
     isApprox: false,
   });
   const [timings, setTimings] = useState<PrayerTimings | null>(null);
+  const [weather, setWeather] = useState<WeatherInfo | null>(() => getCachedWeather(-2.6833, 111.6167));
+  const [weatherLoading, setWeatherLoading] = useState(false);
 
   const [dailyIbadah, setDailyIbadah] = useState<DailyIbadahState>(() => loadDailyIbadah());
 
@@ -330,26 +260,54 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 2800);
   }, []);
 
-  // Theme sync on <html>
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('appTheme', theme);
-  }, [theme]);
+  const resolvedTheme = useMemo<'light' | 'dark'>(() => {
+    if (themeMode === 'light' || themeMode === 'dark') return themeMode;
+    return computeSunBasedTheme(timings, weather, new Date(minuteKey * 60000));
+  }, [minuteKey, themeMode, timings, weather]);
 
-  // Service Worker registration & Android native permission sync
+  // Theme sync on <html> & theme-color meta
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
+    localStorage.setItem('appTheme', resolvedTheme);
+    localStorage.setItem('appThemeMode', themeMode);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', resolvedTheme === 'dark' ? '#090f1d' : '#f1f5f9');
+    }
+  }, [resolvedTheme, themeMode]);
+
+  // Service Worker registration & Android native permission/audio sync
   useEffect(() => {
     registerServiceWorker();
     const onAndroidPerm = (e: CustomEvent<string>) => {
       setNotifPerm(e.detail === 'granted' ? 'granted' : 'denied');
     };
+    const onNativeAdzanSaved = (e: CustomEvent<string>) => {
+      const fname = e.detail || 'Adzan Pilihan.mp3';
+      localStorage.setItem('customAdzanFileName', fname);
+      setAdzanFileLabel(`Tersimpan: ${fname}`);
+      setHasCustomAdzan(true);
+    };
+    const onNativeAdzanEnded = () => {
+      setAdzanPlayingLabel(null);
+    };
     window.addEventListener('androidPermissionResult', onAndroidPerm as EventListener);
+    window.addEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
+    window.addEventListener('nativeAdzanEnded', onNativeAdzanEnded);
     return () => {
       window.removeEventListener('androidPermissionResult', onAndroidPerm as EventListener);
+      window.removeEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
+      window.removeEventListener('nativeAdzanEnded', onNativeAdzanEnded);
     };
   }, []);
 
-  // Load saved custom Adzan MP3
+  // Load saved custom Adzan MP3 (Native storage inside APK or IndexedDB on web)
   useEffect(() => {
+    if (isNativeAndroidApk() && hasNativeAdzanAudio()) {
+      const nativeName = getNativeAdzanAudioName() || localStorage.getItem('customAdzanFileName') || 'Adzan Pilihan.mp3';
+      setAdzanFileLabel(`Tersimpan: ${nativeName}`);
+      setHasCustomAdzan(true);
+    }
     loadSavedAdzanFile().then((s) => {
       if (s?.buffer && adzanAudioRef.current) {
         const blobUrl = URL.createObjectURL(new Blob([s.buffer], { type: s.type || 'audio/mpeg' }));
@@ -369,6 +327,7 @@ export default function App() {
   }, []);
 
   const stopWebAdzan = useCallback(() => {
+    stopNativeAdzanAudio();
     if (adzanAudioRef.current) {
       try {
         adzanAudioRef.current.pause();
@@ -388,15 +347,24 @@ export default function App() {
         setActiveTvId(null);
         getAudioCtx();
 
+        // Inside Android APK: play natively via MediaPlayer + USAGE_ALARM so it works reliably
+        if (isNativeAndroidApk() && hasNativeAdzanAudio()) {
+          if (playNativeAdzanAudio(label)) {
+            setAdzanPlayingLabel(label);
+            return;
+          }
+        }
+
         const audio = adzanAudioRef.current;
         if (!audio) return;
 
+        let savedRecord: Awaited<ReturnType<typeof loadSavedAdzanFile>> | null = null;
         if (!audio.getAttribute('src')) {
-          const s = await loadSavedAdzanFile();
-          if (s?.buffer) {
+          savedRecord = await loadSavedAdzanFile();
+          if (savedRecord?.buffer) {
             if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
             customAdzanBlobRef.current = URL.createObjectURL(
-              new Blob([s.buffer], { type: s.type || 'audio/mpeg' })
+              new Blob([savedRecord.buffer], { type: savedRecord.type || 'audio/mpeg' })
             );
             audio.src = customAdzanBlobRef.current;
           } else if (customAdzanDataRef.current) {
@@ -412,8 +380,29 @@ export default function App() {
         }
         audio.muted = false;
         audio.currentTime = 0;
-        await audio.play();
-        setAdzanPlayingLabel(label);
+        try {
+          await audio.play();
+          setAdzanPlayingLabel(label);
+        } catch {
+          // Fallback if Android browser/WebView rejects blob: URL inside <audio>
+          if (!savedRecord) savedRecord = await loadSavedAdzanFile();
+          if (savedRecord?.buffer && savedRecord.buffer.byteLength <= 12 * 1024 * 1024) {
+            const dataUrl = await new Promise<string>((res, rej) => {
+              const reader = new FileReader();
+              reader.onload = () => res(String(reader.result || ''));
+              reader.onerror = () => rej(reader.error);
+              reader.readAsDataURL(new Blob([savedRecord!.buffer!], { type: savedRecord!.type || 'audio/mpeg' }));
+            });
+            if (dataUrl) {
+              audio.src = dataUrl;
+              audio.currentTime = 0;
+              await audio.play();
+              setAdzanPlayingLabel(label);
+              return;
+            }
+          }
+          throw new Error('Audio playback failed');
+        }
       } catch {
         setAdzanPlayingLabel(null);
         playGentleChime();
@@ -839,7 +828,40 @@ export default function App() {
     initLocation();
   }, [initLocation]);
 
-  // 1-second ticker + throttle-resistant prayer/pre-adzan alarm evaluator
+  // Live weather sync when coordinates change
+  useEffect(() => {
+    let active = true;
+    const cached = getCachedWeather(coords.lat, coords.lon);
+    if (cached) setWeather(cached);
+    setWeatherLoading(true);
+    fetchWeatherByCoords(coords.lat, coords.lon, false)
+      .then((res) => {
+        if (active && res) setWeather(res);
+      })
+      .finally(() => {
+        if (active) setWeatherLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [coords.lat, coords.lon]);
+
+  const handleRefreshWeather = useCallback(async () => {
+    setWeatherLoading(true);
+    try {
+      const res = await fetchWeatherByCoords(coords.lat, coords.lon, true);
+      if (res) {
+        setWeather(res);
+        showToast(`Cuaca diperbarui: ${res.tempC}°C · ${res.description}`);
+      } else {
+        showToast('Gagal memperbarui cuaca. Coba beberapa saat lagi.');
+      }
+    } finally {
+      setWeatherLoading(false);
+    }
+  }, [coords.lat, coords.lon, showToast]);
+
+  // 10-second alarm & minute-rollover evaluator (eliminates 1Hz full-tree re-renders)
   useEffect(() => {
     const markFired = (todayKey: string, fireId: string) => {
       firedNotificationsRef.current.add(fireId);
@@ -865,7 +887,6 @@ export default function App() {
         const targetSec = h * 3600 + m * 60;
         const lbl = PRAYER_LABELS.find((p) => p.key === k)?.label || k;
 
-        // Exact window (0..90s after prayer time) so background browser throttling doesn't miss it
         const fireId = `${todayKey}:${k}`;
         if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
           markFired(todayKey, fireId);
@@ -874,7 +895,6 @@ export default function App() {
           else if (webSoundMode === 'chime') playGentleChime();
         }
 
-        // Pre-adzan reminder
         if (preAdzanMinutes > 0) {
           const preTargetSec = targetSec - preAdzanMinutes * 60;
           const preId = `${todayKey}:pre:${k}:${preAdzanMinutes}`;
@@ -911,9 +931,10 @@ export default function App() {
       }
     };
 
-    const tick = () => {
+    const evaluateTick = () => {
       const currentNow = new Date();
-      setNow(currentNow);
+      const nextMin = Math.floor(currentNow.getTime() / 60000);
+      setMinuteKey((prev) => (prev === nextMin ? prev : nextMin));
       const key = formatDateKey(currentNow);
       if (key !== currentScheduleDateRef.current) {
         currentScheduleDateRef.current = key;
@@ -925,9 +946,9 @@ export default function App() {
     };
 
     checkAlarms(new Date());
-    const id = window.setInterval(tick, 1000);
+    const id = window.setInterval(evaluateTick, 10000);
     const onVis = () => {
-      if (document.visibilityState === 'visible') tick();
+      if (document.visibilityState === 'visible') evaluateTick();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -936,47 +957,63 @@ export default function App() {
     };
   }, [alarmsEnabled, initLocation, locationName, playWebAdzan, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
 
-  // Derived hero & widget metrics
-  let afterMaghrib = false;
-  if (isValidHHMM(timings?.Maghrib)) {
-    const [mh, mm] = timings.Maghrib.split(':').map(Number);
-    if (now.getHours() * 60 + now.getMinutes() >= mh * 60 + mm) afterMaghrib = true;
-  }
-  const hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
-  const refPasaranDate = afterMaghrib ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) : now;
-  const nextMilestone = getNextIslamicMilestone(now, hijriOffset);
-  const nextPrayer = computeNextPrayer(timings, now);
+  // Derived minute-level hero & widget metrics
+  const derived = useMemo(() => {
+    const refNow = new Date(minuteKey * 60000);
+    let afterMaghrib = false;
+    if (isValidHHMM(timings?.Maghrib)) {
+      const [mh, mm] = timings.Maghrib.split(':').map(Number);
+      if (refNow.getHours() * 60 + refNow.getMinutes() >= mh * 60 + mm) afterMaghrib = true;
+    }
+    const hijriHero = getHijriDate(refNow, hijriOffset, afterMaghrib ? 1 : 0);
+    const refPasaranDate = afterMaghrib
+      ? new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate() + 1)
+      : refNow;
+    const nextPrayer = computeNextPrayer(timings, refNow);
+    const todayFast = getFastingAndIslamicStatus(refNow, getHijriDate(refNow, hijriOffset)).items.filter(
+      (x) => x.type !== 'haram'
+    );
+    const tmrDate = new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate() + 1);
+    const tmrFast = getFastingAndIslamicStatus(tmrDate, getHijriDate(tmrDate, hijriOffset)).items.filter(
+      (x) => x.type !== 'haram'
+    );
+    const hijriSummaryText = `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H · ${DAYS_ID[refPasaranDate.getDay()]} ${getPasaran(refPasaranDate)}`;
+    return { afterMaghrib, nextPrayer, todayFast, tmrFast, hijriSummaryText };
+  }, [hijriOffset, minuteKey, timings]);
 
-  const todayFast = getFastingAndIslamicStatus(now, getHijriDate(now, hijriOffset)).items.filter(
-    (x) => x.type !== 'haram'
-  );
-  const tmrDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const tmrFast = getFastingAndIslamicStatus(tmrDate, getHijriDate(tmrDate, hijriOffset)).items.filter(
-    (x) => x.type !== 'haram'
-  );
-
-  const qiblaBearing = calculateQibla(coords.lat, coords.lon);
-  const qiblaDistanceKm = calculateDistanceKm(coords.lat, coords.lon);
-  const unreadNotifs = pushHistory.filter((n) => !n.read).length;
-  const hijriSummaryText = `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H · ${DAYS_ID[refPasaranDate.getDay()]} ${getPasaran(refPasaranDate)}`;
+  const qiblaBearing = useMemo(() => calculateQibla(coords.lat, coords.lon), [coords.lat, coords.lon]);
+  const qiblaDistanceKm = useMemo(() => calculateDistanceKm(coords.lat, coords.lon), [coords.lat, coords.lon]);
+  const unreadNotifs = useMemo(() => pushHistory.filter((n) => !n.read).length, [pushHistory]);
+  const weatherWidgetText = useMemo(() => formatWeatherWidgetText(weather), [weather]);
 
   // Keep Native Android Alarms + Home Screen Widget & Volume Key Dzikir synced
   useEffect(() => {
     syncNativeAndroidSchedule({
       locationName,
       timezoneLabel: regionTimezoneLabel,
-      hijriText: hijriSummaryText,
+      hijriText: derived.hijriSummaryText,
+      weatherText: weatherWidgetText,
       alarmsEnabled,
       preAdzanMinutes,
+      webSoundMode,
       timings,
     });
-  }, [alarmsEnabled, hijriSummaryText, locationName, preAdzanMinutes, regionTimezoneLabel, timings]);
+  }, [
+    alarmsEnabled,
+    derived.hijriSummaryText,
+    locationName,
+    preAdzanMinutes,
+    regionTimezoneLabel,
+    timings,
+    weatherWidgetText,
+    webSoundMode,
+  ]);
 
   useEffect(() => {
     setNativeVolumeDzikir(dzikirVolumeEnabled);
   }, [dzikirVolumeEnabled]);
 
-  const handleTogglePrayerDone = (key: WajibPrayerKey) => {
+  const handleTogglePrayerDone = useCallback((key: WajibPrayerKey) => {
     setDailyIbadah((prev) => {
       const next: DailyIbadahState = {
         ...prev,
@@ -986,7 +1023,7 @@ export default function App() {
       saveDailyIbadah(next);
       return next;
     });
-  };
+  }, []);
 
   const handleDzikirIncrement = useCallback(
     (source: DzikirTriggerSource = 'tasbih') => {
@@ -1261,7 +1298,7 @@ export default function App() {
     }
   }, [applyIpLocation, initLocation, loadByCoords, loadByKemenagCity, showToast]);
 
-  const handleToggleAlarms = async (val: boolean) => {
+  const handleToggleAlarms = useCallback(async (val: boolean) => {
     if (val) {
       getAudioCtx();
       const perm = await requestPushPermission();
@@ -1274,25 +1311,26 @@ export default function App() {
     }
     setAlarmsEnabled(val);
     localStorage.setItem('alarmsEnabled', String(val));
-  };
+  }, [showToast]);
 
-  const handleTriggerInstantPush = async (preset: 'adzan' | 'fasting' | 'kajian') => {
+  const handleTriggerInstantPush = useCallback(async (preset: 'adzan' | 'fasting' | 'kajian') => {
     const perm = await requestPushPermission();
     setNotifPerm(perm);
     if (preset === 'adzan') {
+      const liveNext = computeNextPrayer(timings, new Date());
       await pushAndRecord(
         `Pembaruan Sholat (${locationName})`,
-        nextPrayer
-          ? `Berikutnya: ${nextPrayer.label} pukul ${nextPrayer.timeStr} (${nextPrayer.countdown}).`
+        liveNext
+          ? `Berikutnya: ${liveNext.label} pukul ${liveNext.timeStr} (${liveNext.countdown}).`
           : 'Jadwal sholat hari ini telah diperbarui.',
         'adzan'
       );
     } else if (preset === 'fasting') {
       const msg =
-        tmrFast.length > 0
-          ? `Besok jadwal: ${tmrFast.map((f) => f.label).join(' & ')}. Siapkan niat malam ini.`
-          : todayFast.length > 0
-            ? `Hari ini: ${todayFast.map((f) => f.label).join(' & ')}.`
+        derived.tmrFast.length > 0
+          ? `Besok jadwal: ${derived.tmrFast.map((f) => f.label).join(' & ')}. Siapkan niat malam ini.`
+          : derived.todayFast.length > 0
+            ? `Hari ini: ${derived.todayFast.map((f) => f.label).join(' & ')}.`
             : 'Cek jadwal puasa Senin-Kamis & Ayyamul Bidh di menu Kalender.';
       await pushAndRecord('Pengingat Puasa Sunnah', msg, 'puasa');
     } else {
@@ -1304,9 +1342,9 @@ export default function App() {
     }
     playGentleChime();
     showToast('Notifikasi push instan dikirim');
-  };
+  }, [derived.tmrFast, derived.todayFast, locationName, pushAndRecord, showToast, timings]);
 
-  const handlePlayTvChannel = (ch: TvChannel, serverIdx: number) => {
+  const handlePlayTvChannel = useCallback((ch: TvChannel, serverIdx: number) => {
     setQuranStopSignal((s) => s + 1);
     stopWebAdzan();
     setActiveTvId(ch.id);
@@ -1331,9 +1369,9 @@ export default function App() {
       });
     }
     showToast(`Memutar ${ch.name}`);
-  };
+  }, [showToast, stopWebAdzan]);
 
-  const handlePlayCustomUrl = (title: string, url: string) => {
+  const handlePlayCustomUrl = useCallback((title: string, url: string) => {
     const parsed = parseYouTubeOrStreamUrl(url);
     if (!parsed) {
       showToast('Tautan tidak valid.');
@@ -1361,16 +1399,147 @@ export default function App() {
         serverIdx: 0,
       });
     }
-  };
+  }, [showToast, stopWebAdzan]);
 
-  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+  const handleSyncHomeWidget = useCallback(() => {
+    syncNativeAndroidSchedule({
+      locationName,
+      timezoneLabel: regionTimezoneLabel,
+      hijriText: derived.hijriSummaryText,
+      weatherText: weatherWidgetText,
+      alarmsEnabled,
+      preAdzanMinutes,
+      webSoundMode,
+      timings,
+    });
+    const synced = refreshNativeAndroidWidget();
+    showToast(
+      synced
+        ? 'Widget layar depan Android disinkronkan (jadwal & cuaca)'
+        : 'Pratinjau widget disinkronkan dengan jadwal & cuaca terbaru'
+    );
+  }, [
+    alarmsEnabled,
+    derived.hijriSummaryText,
+    locationName,
+    preAdzanMinutes,
+    regionTimezoneLabel,
+    showToast,
+    timings,
+    weatherWidgetText,
+    webSoundMode,
+  ]);
+
+  const handleOpenPushCenter = useCallback(() => setPushDrawerOpen(true), []);
+  const handleClosePushCenter = useCallback(() => setPushDrawerOpen(false), []);
+  const handleChangeSoundMode = useCallback((m: 'adzan_file' | 'chime' | 'silent') => {
+    setWebSoundMode(m);
+    localStorage.setItem('webSoundMode', m);
+  }, []);
+  const handleSelectKemenagCity = useCallback(
+    (id: string, name: string) => loadByKemenagCity(id, name, null, null),
+    [loadByKemenagCity]
+  );
+  const handleSelectCoords = useCallback(
+    (lat: number, lon: number, name: string) => loadByCoords(lat, lon, name, true),
+    [loadByCoords]
+  );
+  const handlePickAdzanFile = useCallback(async (file: File) => {
+    const prevLabel = adzanFileLabel;
+    setAdzanFileLabel(`Memproses: ${file.name}...`);
+    try {
+      const { buffer, mimeType } = await saveCustomAdzanFile(file);
+      if (isNativeAndroidApk() && !hasNativeAdzanAudio() && buffer.byteLength <= 12 * 1024 * 1024) {
+        const dataUrl = await new Promise<string>((res) => {
+          const reader = new FileReader();
+          reader.onload = () => res(String(reader.result || ''));
+          reader.onerror = () => res('');
+          reader.readAsDataURL(new Blob([buffer], { type: mimeType }));
+        });
+        if (dataUrl) saveNativeAdzanBase64(file.name, dataUrl);
+      }
+      if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
+      const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mimeType }));
+      customAdzanBlobRef.current = blobUrl;
+      if (adzanAudioRef.current) {
+        adzanAudioRef.current.src = blobUrl;
+        adzanAudioRef.current.load();
+      }
+      localStorage.setItem('customAdzanFileName', file.name);
+      setAdzanFileLabel(`Tersimpan: ${file.name}`);
+      setHasCustomAdzan(true);
+      showToast(`"${file.name}" tersimpan. Klik Tes Adzan untuk mencoba.`);
+    } catch {
+      if (isNativeAndroidApk() && hasNativeAdzanAudio()) {
+        const nativeName = getNativeAdzanAudioName() || file.name;
+        localStorage.setItem('customAdzanFileName', nativeName);
+        setAdzanFileLabel(`Tersimpan: ${nativeName}`);
+        setHasCustomAdzan(true);
+        showToast(`"${nativeName}" tersimpan di APK. Klik Tes Adzan untuk mencoba.`);
+      } else {
+        setAdzanFileLabel(prevLabel);
+        showToast('Gagal membaca file audio. Pilih file MP3/M4A/WAV dari memori HP.');
+      }
+    }
+  }, [adzanFileLabel, showToast]);
+
+  const handleClearAdzanFile = useCallback(async () => {
+    clearNativeAdzanAudio();
+    await clearSavedAdzanFile();
+    if (customAdzanBlobRef.current) {
+      URL.revokeObjectURL(customAdzanBlobRef.current);
+      customAdzanBlobRef.current = null;
+    }
+    localStorage.removeItem('customAdzanDataUrl');
+    localStorage.removeItem('customAdzanFileName');
+    if (adzanAudioRef.current) {
+      adzanAudioRef.current.removeAttribute('src');
+      adzanAudioRef.current.load();
+    }
+    setAdzanFileLabel('Belum dipilih (Nada Lembut)');
+    setHasCustomAdzan(false);
+    showToast('Audio adzan dikembalikan ke nada lembut');
+  }, [showToast]);
+
+  const handleTestSound = useCallback(async () => {
+    getAudioCtx();
+    const perm = await requestPushPermission();
+    setNotifPerm(perm);
+    const willPlayNative =
+      isNativeAndroidApk() && webSoundMode === 'adzan_file' && hasNativeAdzanAudio();
+    if (webSoundMode === 'adzan_file') await playWebAdzan('Tes', true);
+    else if (webSoundMode === 'chime') playGentleChime();
+    if (willPlayNative) {
+      const entry: PushNotificationEntry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: 'Tes Adzan',
+        body: `Memutar suara Adzan (${getNativeAdzanAudioName() || 'MP3'})`,
+        category: 'adzan',
+        timestamp: Date.now(),
+        read: false,
+      };
+      setPushHistory((prev) => {
+        const next = [entry, ...prev].slice(0, 30);
+        savePushHistory(next);
+        return next;
+      });
+    } else {
+      await pushAndRecord(
+        'Tes Pengingat Sholat',
+        'Pengingat waktu sholat & push instan aktif.',
+        'system'
+      );
+    }
+  }, [playWebAdzan, pushAndRecord, webSoundMode]);
+
+  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = useMemo(() => [
     { id: 'sholat', label: 'Sholat', icon: <Watch className="w-5 h-5" /> },
     { id: 'quran', label: "Al-Qur'an", icon: <BookOpen className="w-5 h-5" /> },
     { id: 'kalender', label: 'Kalender', icon: <CalendarDays className="w-5 h-5" /> },
     { id: 'panduan', label: 'Panduan', icon: <HandHeart className="w-5 h-5" /> },
     { id: 'kiblat', label: 'Kiblat', icon: <Compass className="w-5 h-5" /> },
     { id: 'kajian', label: 'Kajian', icon: <Tv className="w-5 h-5" /> },
-  ];
+  ], []);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1407,11 +1576,11 @@ export default function App() {
           })}
         </nav>
 
-        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={() => setPushDrawerOpen(true)}
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-between"
+            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-between transition-colors"
           >
             <span className="flex items-center gap-2">
               <Bell className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -1423,148 +1592,125 @@ export default function App() {
               </span>
             )}
           </button>
-
-          <button
-            type="button"
-            onClick={() => setFamilyModalOpen(true)}
-            className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/50 transition-colors flex items-center gap-2.5 text-left"
-          >
-            <img
-              src="/assets/aistudio/file_00000000d7ac8207b61bf6532464a421_e96ed9d6.png"
-              alt="Foto Keluarga Fajrul Mubarok"
-              className="w-10 h-10 rounded-lg object-cover object-top shrink-0 border border-emerald-500/30"
-            />
-            <div className="min-w-0">
-              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                Pembuat Aplikasi
-              </div>
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                Fajrul Mubarok
-              </div>
-            </div>
-          </button>
         </div>
       </aside>
 
       {/* Main Content Canvas */}
-      <div className="lg:pl-60 pb-24 lg:pb-8">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 pt-3 sm:pt-5 space-y-4">
-          {/* Compact Top Bar */}
-          <header className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Assalamu&apos;alaikum Warahmatullah</div>
-              <button
-                type="button"
-                onClick={() => {
-                  setNameDraft(userName);
-                  setNameModalOpen(true);
-                }}
-                className="flex items-center gap-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors min-h-[36px]"
-              >
-                <span className="truncate max-w-[210px] sm:max-w-xs">{userName}</span>
-                <Pencil className="w-3.5 h-3.5 opacity-60 shrink-0" />
-              </button>
-            </div>
+      <div className="lg:pl-60 pb-24 lg:pb-10">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 space-y-3.5 sm:space-y-4">
+          {/* Pinned Sticky Header: Greeting, Quick Actions, Live Clock, Hijri & Weather */}
+          <div className="sticky top-0 z-20 -mx-3 sm:-mx-6 px-3 sm:px-6 pt-2.5 sm:pt-3.5 pb-2.5 bg-slate-100/95 dark:bg-[#090f1d]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 space-y-2 transition-colors">
+            <header className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-slate-500 dark:text-slate-400">Assalamu&apos;alaikum Warahmatullah</div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameDraft(userName);
+                    setNameModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors min-h-[36px]"
+                >
+                  <span className="truncate max-w-[180px] sm:max-w-xs">{userName}</span>
+                  <Pencil className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                </button>
+              </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setFamilyModalOpen(true)}
-                aria-label="Pembuat Aplikasi & Foto Keluarga"
-                title="Pembuat Aplikasi: Fajrul Mubarok"
-                className="min-h-[44px] pl-1.5 pr-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2 hover:border-emerald-500/50 transition-colors"
-              >
-                <img
-                  src="/assets/aistudio/file_00000000d7ac8207b61bf6532464a421_e96ed9d6.png"
-                  alt="Keluarga Fajrul Mubarok"
-                  className="w-8 h-8 rounded-lg object-cover object-top shrink-0"
-                />
-                <span className="hidden sm:inline text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                  Fajrul Mubarok
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPushDrawerOpen(true)}
-                aria-label="Notifikasi Push"
-                className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
-              >
-                <Bell className="w-5 h-5" />
-                {unreadNotifs > 0 && (
-                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-emerald-500" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                aria-label="Ganti Tema"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
-              >
-                {theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5" />}
-              </button>
-            </div>
-          </header>
-
-          {/* Hero Clock & Hijri Summary */}
-          <section className="rounded-2xl bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 text-white p-4 sm:p-5 border border-emerald-700/40 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight leading-none">
-                    {`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
-                      2,
-                      '0'
-                    )}:${String(now.getSeconds()).padStart(2, '0')}`}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFamilyModalOpen(true)}
+                  aria-label="Pembuat Aplikasi & Foto Keluarga"
+                  title="Pembuat Aplikasi: Fajrul Mubarok"
+                  className="min-h-[44px] pl-1.5 pr-2 sm:pr-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2 hover:border-emerald-500/50 transition-colors"
+                >
+                  <img
+                    src="/assets/aistudio/file_00000000d7ac8207b61bf6532464a421_e96ed9d6.png"
+                    alt="Keluarga Fajrul Mubarok"
+                    className="w-8 h-8 rounded-lg object-cover object-top shrink-0"
+                  />
+                  <span className="hidden sm:inline text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                    Fajrul Mubarok
                   </span>
-                  <span className="text-xs font-bold opacity-85">{getTimezoneLabel()}</span>
-                </div>
-                <div className="text-xs sm:text-sm text-emerald-100 mt-1">
-                  {now.toLocaleDateString('id-ID', {
-                    weekday: 'long',
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  })}
-                </div>
-              </div>
+                </button>
 
-              <div className="text-left sm:text-right">
-                <div className="text-[11px] text-emerald-200">
-                  {afterMaghrib ? 'Sejak Magrib (Malam)' : 'Tanggal Hijriah'}
-                </div>
-                <div className="text-sm sm:text-base font-extrabold text-amber-200 tabular-nums">
-                  {hijriHero.day} {hijriHero.monthName} {hijriHero.year} H
-                </div>
-                <div className="text-xs text-emerald-100">
-                  {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
-                </div>
-              </div>
-            </div>
+                <button
+                  type="button"
+                  onClick={handleOpenPushCenter}
+                  aria-label="Notifikasi Push"
+                  className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  <Bell className="w-5 h-5" />
+                  {unreadNotifs > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold tabular-nums flex items-center justify-center">
+                      {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                    </span>
+                  )}
+                </button>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/15 text-xs">
-              <span className="text-emerald-100">{nextMilestone}</span>
-              <span className="font-bold text-amber-200 tabular-nums">
-                {nextPrayer
-                  ? `Mendekati ${nextPrayer.label} ${nextPrayer.timeStr} (${nextPrayer.countdown})`
-                  : 'Memuat waktu sholat...'}
-              </span>
-            </div>
-          </section>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextMode: 'auto' | 'light' | 'dark' =
+                      themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto';
+                    setThemeMode(nextMode);
+                    if (nextMode === 'auto') {
+                      showToast(
+                        timings?.Sunrise && timings?.Maghrib
+                          ? `Tema Ikut Matahari (Terang ${timings.Sunrise} – Maghrib ${timings.Maghrib})`
+                          : 'Tema Ikut Matahari (Otomatis siang/malam) aktif'
+                      );
+                    } else if (nextMode === 'light') {
+                      showToast('Tema Terang (Manual)');
+                    } else {
+                      showToast('Tema Gelap (Manual)');
+                    }
+                  }}
+                  aria-label={`Ganti Tema (${themeMode === 'auto' ? 'Ikut Matahari' : themeMode === 'light' ? 'Terang' : 'Gelap'})`}
+                  title={
+                    themeMode === 'auto'
+                      ? 'Tema Otomatis: Mengikuti matahari (Terang saat Terbit – Gelap saat Maghrib). Ketuk untuk ubah.'
+                      : themeMode === 'light'
+                        ? 'Tema Terang Manual. Ketuk untuk Gelap.'
+                        : 'Tema Gelap Manual. Ketuk untuk Ikut Matahari.'
+                  }
+                  className="min-h-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
+                >
+                  {resolvedTheme === 'dark' ? (
+                    <Moon className="w-4 h-4 text-amber-300 shrink-0" />
+                  ) : (
+                    <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                  )}
+                  <span className="text-[11px] font-bold whitespace-nowrap">
+                    {themeMode === 'auto' ? 'Auto' : themeMode === 'light' ? 'Terang' : 'Gelap'}
+                  </span>
+                </button>
+              </div>
+            </header>
+
+            {/* Hero Clock, Hijri & Live Weather Summary (isolated 1s clock ticker) */}
+            <HeroClockBanner
+              timings={timings}
+              hijriOffset={hijriOffset}
+              regionTimezoneLabel={regionTimezoneLabel}
+              weather={weather}
+              weatherLoading={weatherLoading}
+              onRefreshWeather={handleRefreshWeather}
+            />
+          </div>
 
           {/* Fasting Reminder Strip */}
-          {activeTab === 'sholat' && ((todayFast.length > 0 && !afterMaghrib) || tmrFast.length > 0) && (
+          {activeTab === 'sholat' && ((derived.todayFast.length > 0 && !derived.afterMaghrib) || derived.tmrFast.length > 0) && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs font-semibold text-amber-800 dark:text-amber-300">
               <span>
-                {todayFast.length > 0 && !afterMaghrib
-                  ? `Hari ini: ${todayFast.map((f) => f.label).join(' & ')}`
-                  : `Besok: ${tmrFast.map((f) => f.label).join(' & ')}`}
+                {derived.todayFast.length > 0 && !derived.afterMaghrib
+                  ? `Hari ini: ${derived.todayFast.map((f) => f.label).join(' & ')}`
+                  : `Besok: ${derived.tmrFast.map((f) => f.label).join(' & ')}`}
               </span>
               <button
                 type="button"
                 onClick={() => setActiveTab('kalender')}
-                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-semibold text-amber-800 dark:text-amber-300"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-semibold text-amber-800 dark:text-amber-300"
               >
                 Lihat Kalender
               </button>
@@ -1622,110 +1768,52 @@ export default function App() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
           {activeTab === 'sholat' && (
-            <div className="space-y-4">
-              <RealtimeWidgetHub
-                locationName={locationName}
-                regionTimezoneLabel={regionTimezoneLabel}
-                hijriText={hijriSummaryText}
-                timings={timings}
-                nextPrayer={nextPrayer}
-                dailyIbadah={dailyIbadah}
-                qiblaBearing={qiblaBearing}
-                handsFreeDzikirActive={dzikirMotionEnabled || dzikirVolumeEnabled}
-                onTogglePrayerDone={handleTogglePrayerDone}
-                onOpenPushCenter={() => setPushDrawerOpen(true)}
-                onSyncHomeWidget={() => {
-                  syncNativeAndroidSchedule({
-                    locationName,
-                    timezoneLabel: regionTimezoneLabel,
-                    hijriText: hijriSummaryText,
-                    alarmsEnabled,
-                    preAdzanMinutes,
-                    timings,
-                  });
-                  const synced = refreshNativeAndroidWidget();
-                  showToast(
-                    synced
-                      ? 'Widget layar depan Android disinkronkan'
-                      : 'Pratinjau widget disinkronkan dengan jadwal terbaru'
-                  );
-                }}
-              />
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+              <div className="xl:col-span-5">
+                <RealtimeWidgetHub
+                  locationName={locationName}
+                  regionTimezoneLabel={regionTimezoneLabel}
+                  hijriText={derived.hijriSummaryText}
+                  timings={timings}
+                  dailyIbadah={dailyIbadah}
+                  qiblaBearing={qiblaBearing}
+                  handsFreeDzikirActive={dzikirMotionEnabled || dzikirVolumeEnabled}
+                  weather={weather}
+                  weatherLoading={weatherLoading}
+                  onRefreshWeather={handleRefreshWeather}
+                  onTogglePrayerDone={handleTogglePrayerDone}
+                  onOpenPushCenter={handleOpenPushCenter}
+                  onSyncHomeWidget={handleSyncHomeWidget}
+                />
+              </div>
 
-              <SholatPanel
-                locationName={locationName}
-                regionTimezoneLabel={regionTimezoneLabel}
-                gpsLoading={gpsLoading}
-                sourceNote={sourceNote}
-                timings={timings}
-                nextPrayer={nextPrayer}
-                selectedPresetValue={selectedPresetValue}
-                alarmsEnabled={alarmsEnabled}
-                webSoundMode={webSoundMode}
-                adzanFileLabel={adzanFileLabel}
-                hasCustomAdzan={hasCustomAdzan}
-                adzanPlayingLabel={adzanPlayingLabel}
-                onSelectPreset={(v, k, l) => loadPreset(v, k, l)}
-                onUseGps={handleUseGps}
-                onSelectKemenagCity={(id, name) => loadByKemenagCity(id, name, null, null)}
-                onSelectCoords={(lat, lon, name) => loadByCoords(lat, lon, name, true)}
-                onToggleAlarms={handleToggleAlarms}
-                onChangeSoundMode={(m) => {
-                  setWebSoundMode(m);
-                  localStorage.setItem('webSoundMode', m);
-                }}
-                onPickAdzanFile={async (file) => {
-                  const prevLabel = adzanFileLabel;
-                  setAdzanFileLabel(`Memproses: ${file.name}...`);
-                  try {
-                    const { buffer, mimeType } = await saveCustomAdzanFile(file);
-                    if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
-                    const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mimeType }));
-                    customAdzanBlobRef.current = blobUrl;
-                    if (adzanAudioRef.current) {
-                      adzanAudioRef.current.src = blobUrl;
-                      adzanAudioRef.current.load();
-                    }
-                    localStorage.setItem('customAdzanFileName', file.name);
-                    setAdzanFileLabel(`Tersimpan: ${file.name}`);
-                    setHasCustomAdzan(true);
-                    showToast(`"${file.name}" tersimpan. Klik Tes Adzan untuk mencoba.`);
-                  } catch {
-                    setAdzanFileLabel(prevLabel);
-                    showToast('Gagal membaca file audio. Pilih file MP3/M4A/WAV dari memori HP.');
-                  }
-                }}
-                onClearAdzanFile={async () => {
-                  await clearSavedAdzanFile();
-                  if (customAdzanBlobRef.current) {
-                    URL.revokeObjectURL(customAdzanBlobRef.current);
-                    customAdzanBlobRef.current = null;
-                  }
-                  localStorage.removeItem('customAdzanDataUrl');
-                  localStorage.removeItem('customAdzanFileName');
-                  if (adzanAudioRef.current) {
-                    adzanAudioRef.current.removeAttribute('src');
-                    adzanAudioRef.current.load();
-                  }
-                  setAdzanFileLabel('Belum dipilih (Nada Lembut)');
-                  setHasCustomAdzan(false);
-                  showToast('Audio adzan dikembalikan ke nada lembut');
-                }}
-                onTestSound={async () => {
-                  getAudioCtx();
-                  const perm = await requestPushPermission();
-                  setNotifPerm(perm);
-                  if (webSoundMode === 'adzan_file') await playWebAdzan('Tes', true);
-                  else if (webSoundMode === 'chime') playGentleChime();
-                  await pushAndRecord(
-                    'Tes Pengingat Sholat',
-                    'Pengingat waktu sholat & push instan aktif.',
-                    'system'
-                  );
-                }}
-                onStopAdzan={stopWebAdzan}
-                onToast={showToast}
-              />
+              <div className="xl:col-span-7">
+                <SholatPanel
+                  locationName={locationName}
+                  regionTimezoneLabel={regionTimezoneLabel}
+                  gpsLoading={gpsLoading}
+                  sourceNote={sourceNote}
+                  timings={timings}
+                  nextPrayerKey={derived.nextPrayer?.key ?? null}
+                  selectedPresetValue={selectedPresetValue}
+                  alarmsEnabled={alarmsEnabled}
+                  webSoundMode={webSoundMode}
+                  adzanFileLabel={adzanFileLabel}
+                  hasCustomAdzan={hasCustomAdzan}
+                  adzanPlayingLabel={adzanPlayingLabel}
+                  onSelectPreset={loadPreset}
+                  onUseGps={handleUseGps}
+                  onSelectKemenagCity={handleSelectKemenagCity}
+                  onSelectCoords={handleSelectCoords}
+                  onToggleAlarms={handleToggleAlarms}
+                  onChangeSoundMode={handleChangeSoundMode}
+                  onPickAdzanFile={handlePickAdzanFile}
+                  onClearAdzanFile={handleClearAdzanFile}
+                  onTestSound={handleTestSound}
+                  onStopAdzan={stopWebAdzan}
+                  onToast={showToast}
+                />
+              </div>
             </div>
           )}
 
@@ -1846,110 +1934,6 @@ export default function App() {
             />
           )}
           </motion.div>
-
-          {/* Creator & Family Card */}
-          <footer className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row items-center sm:items-start gap-4">
-            <button
-              type="button"
-              onClick={() => setFamilyModalOpen(true)}
-              className="shrink-0 group relative rounded-2xl overflow-hidden border-2 border-emerald-500/30 hover:border-emerald-500 transition-colors"
-            >
-              <img
-                src="/assets/aistudio/file_00000000d7ac8207b61bf6532464a421_e96ed9d6.png"
-                alt="Foto Keluarga Fajrul Mubarok"
-                className="w-28 h-28 sm:w-24 sm:h-24 object-cover object-top group-hover:scale-105 transition-transform duration-300"
-              />
-            </button>
-            <div className="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                <Heart className="w-3.5 h-3.5" />
-                <span>Pembuat Aplikasi</span>
-              </div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                Fajrul Mubarok &amp; Keluarga
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Muslim Companion — Pendamping ibadah harian dengan jadwal sholat Kemenag RI, Al-Qur&apos;an
-                offline, pelacakan real-time, kompas kiblat, dan kajian langsung.
-              </p>
-              <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFamilyModalOpen(true)}
-                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
-                >
-                  Lihat Foto Keluarga
-                </button>
-                {typeof window !== 'undefined' && window.location.protocol !== 'file:' && !isNativeAndroidApk() && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={downloadingHtml}
-                      onClick={async () => {
-                        setDownloadingHtml(true);
-                        try {
-                          const res = await fetch('/downloads/muslim-companion.html');
-                          if (!res.ok) throw new Error('HTTP ' + res.status);
-                          const blob = new Blob([await res.arrayBuffer()], {
-                            type: 'text/html;charset=utf-8',
-                          });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = 'index.html';
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
-                          window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-                          showToast('File index.html siap disimpan ke perangkat.');
-                        } catch {
-                          showToast('Gagal mengunduh file HTML. Coba muat ulang halaman.');
-                        } finally {
-                          setDownloadingHtml(false);
-                        }
-                      }}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{downloadingHtml ? 'Menyiapkan...' : 'Unduh index.html'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={downloadingZip}
-                      onClick={async () => {
-                        setDownloadingZip(true);
-                        try {
-                          const res = await fetch('/downloads/muslim-companion-github-apk.zip');
-                          if (!res.ok) throw new Error('HTTP ' + res.status);
-                          const blob = new Blob([await res.arrayBuffer()], {
-                            type: 'application/zip',
-                          });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = 'muslim-companion-github-apk.zip';
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
-                          window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-                          showToast('Paket GitHub APK (.zip) siap diunggah ke GitHub.');
-                        } catch {
-                          showToast('Gagal mengunduh paket GitHub APK.');
-                        } finally {
-                          setDownloadingZip(false);
-                        }
-                      }}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{downloadingZip ? 'Menyiapkan...' : 'Paket APK GitHub (.zip)'}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </footer>
         </div>
       </div>
 
