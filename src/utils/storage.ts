@@ -200,18 +200,36 @@ function openAdzanDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveCustomAdzanFile(file: File): Promise<void> {
+export function inferAudioMimeType(fileName: string, rawType?: string): string {
+  if (rawType && rawType.startsWith('audio/') && rawType !== 'audio/mp3') return rawType;
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
+  if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.webm')) return 'audio/webm';
+  return 'audio/mpeg';
+}
+
+export async function saveCustomAdzanFile(file: File): Promise<{ buffer: ArrayBuffer; mimeType: string }> {
   const buffer = await file.arrayBuffer();
+  if (!buffer || buffer.byteLength === 0) {
+    throw new Error('File audio kosong atau tidak dapat dibaca');
+  }
+  const mimeType = inferAudioMimeType(file.name, file.type);
   const db = await openAdzanDB();
   await new Promise<void>((res, rej) => {
     const tx = db.transaction('audio', 'readwrite');
     tx.objectStore('audio').put(
-      { name: file.name, type: file.type || 'audio/mpeg', buffer },
+      { name: file.name, type: mimeType, buffer },
       'customAdzan'
     );
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
   });
+  return { buffer, mimeType };
 }
 
 export async function loadSavedAdzanFile(): Promise<{

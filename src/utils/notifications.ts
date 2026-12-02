@@ -8,6 +8,7 @@ interface AndroidBridgeApi {
   syncPrayerData?: (jsonStr: string) => void;
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
+  copyToClipboard?: (text: string) => boolean;
 }
 
 declare global {
@@ -241,5 +242,37 @@ export function setNativeVolumeDzikir(enabled: boolean): void {
     } catch {
       // ignore
     }
+  }
+}
+
+export async function copyTextSafe(text: string): Promise<boolean> {
+  if (typeof window !== 'undefined' && window.AndroidBridge?.copyToClipboard) {
+    try {
+      if (window.AndroidBridge.copyToClipboard(text)) return true;
+    } catch {
+      // fall through
+    }
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
   }
 }

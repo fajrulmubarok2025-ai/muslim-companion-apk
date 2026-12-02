@@ -1675,23 +1675,25 @@ export default function App() {
                   localStorage.setItem('webSoundMode', m);
                 }}
                 onPickAdzanFile={async (file) => {
+                  const prevLabel = adzanFileLabel;
                   setAdzanFileLabel(`Memproses: ${file.name}...`);
                   try {
-                    await saveCustomAdzanFile(file);
+                    const { buffer, mimeType } = await saveCustomAdzanFile(file);
+                    if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
+                    const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mimeType }));
+                    customAdzanBlobRef.current = blobUrl;
+                    if (adzanAudioRef.current) {
+                      adzanAudioRef.current.src = blobUrl;
+                      adzanAudioRef.current.load();
+                    }
+                    localStorage.setItem('customAdzanFileName', file.name);
+                    setAdzanFileLabel(`Tersimpan: ${file.name}`);
+                    setHasCustomAdzan(true);
+                    showToast(`"${file.name}" tersimpan. Klik Tes Adzan untuk mencoba.`);
                   } catch {
-                    // ignore
+                    setAdzanFileLabel(prevLabel);
+                    showToast('Gagal membaca file audio. Pilih file MP3/M4A/WAV dari memori HP.');
                   }
-                  if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
-                  const blobUrl = URL.createObjectURL(file);
-                  customAdzanBlobRef.current = blobUrl;
-                  if (adzanAudioRef.current) {
-                    adzanAudioRef.current.src = blobUrl;
-                    adzanAudioRef.current.load();
-                  }
-                  localStorage.setItem('customAdzanFileName', file.name);
-                  setAdzanFileLabel(`Tersimpan: ${file.name}`);
-                  setHasCustomAdzan(true);
-                  showToast(`"${file.name}" tersimpan. Klik Tes Adzan untuk mencoba.`);
                 }}
                 onClearAdzanFile={async () => {
                   await clearSavedAdzanFile();

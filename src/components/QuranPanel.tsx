@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Bookmark, Check, Copy, Download, Play, Repeat, Square } from 'lucide-react';
 import type { LastReadItem, SurahDetail, SurahSummary } from '../types/app';
 import { toArabicNum } from '../utils/hijriCalendar';
+import { copyTextSafe } from '../utils/notifications';
 import { getCachedSurahIds, idbGetSurah, idbGetTafsir, idbPutSurah, idbPutTafsir } from '../utils/storage';
 
 const JUZ_STARTS = [
@@ -281,12 +282,8 @@ export const QuranPanel: React.FC<QuranPanelProps> = ({
     const a = currentSurah?.ayat?.[idx];
     if (!currentSurah || !a) return;
     const text = `${a.teksArab}\n\n${a.teksLatin}\n"${a.teksIndonesia}"\n(QS. ${currentSurah.namaLatin} [${currentSurah.nomor}]: ${a.nomorAyat})`;
-    try {
-      await navigator.clipboard.writeText(text);
-      onToast(`Disalin: ${currentSurah.namaLatin} ${currentSurah.nomor}:${a.nomorAyat}`);
-    } catch {
-      onToast('Gagal menyalin ayat.');
-    }
+    const ok = await copyTextSafe(text);
+    onToast(ok ? `Disalin: ${currentSurah.namaLatin} ${currentSurah.nomor}:${a.nomorAyat}` : 'Gagal menyalin ayat.');
   };
 
   const handleDownloadAll = async () => {

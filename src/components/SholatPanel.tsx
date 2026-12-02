@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Bell, Copy, FolderOpen, Loader2, LocateFixed, MapPin, RotateCcw, Search, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import type { NextPrayerInfo, PrayerKey, PrayerTimings } from '../types/app';
 import { fetchAllKemenagCities } from '../utils/indonesiaLocation';
+import { copyTextSafe } from '../utils/notifications';
 
 export const PRESET_CITIES = [
   { value: '-2.6833,111.6167', kemenag: 'kotawaringin barat', label: 'Kab. Kotawaringin Barat (Pangkalan Bun)' },
@@ -178,12 +179,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
       (p) => `• ${p.label}: ${timings[p.key]}`
     );
     const text = `Jadwal Sholat — ${locationName}${tz}\n${tanggal}\n\n${lines.join('\n')}`;
-    try {
-      await navigator.clipboard.writeText(text);
-      onToast('Jadwal sholat hari ini disalin ke clipboard');
-    } catch {
-      onToast('Gagal menyalin jadwal sholat.');
-    }
+    const ok = await copyTextSafe(text);
+    onToast(ok ? 'Jadwal sholat hari ini disalin ke clipboard' : 'Gagal menyalin jadwal sholat.');
   };
 
   return (
@@ -414,8 +411,10 @@ export const SholatPanel: React.FC<SholatPanelProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="audio/mpeg,audio/mp3,audio/*"
-                className="hidden"
+                accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac"
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) onPickAdzanFile(f);
