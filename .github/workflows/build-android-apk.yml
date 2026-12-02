@@ -21,7 +21,7 @@ jobs:
 
       - name: Install web dependencies & build web app
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
           node scripts/build-android-assets.mjs
 
