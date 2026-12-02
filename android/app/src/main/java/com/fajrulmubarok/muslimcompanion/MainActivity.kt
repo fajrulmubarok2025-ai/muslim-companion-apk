@@ -28,11 +28,13 @@ import androidx.webkit.WebViewAssetLoader
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    @Volatile
     private var volumeInterceptEnabled = false
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var chromeClient: WebChromeClient? = null
     private lateinit var fullscreenContainer: FrameLayout
 
     private val requestLocationPermission =
@@ -91,7 +93,7 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            geolocationEnabled = true
+            setGeolocationEnabled(true)
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = true
@@ -126,7 +128,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
+        val customChromeClient = object : WebChromeClient() {
             override fun onGeolocationPermissionsShowPrompt(
                 origin: String,
                 callback: GeolocationPermissions.Callback
@@ -174,11 +176,13 @@ class MainActivity : AppCompatActivity() {
                 customViewCallback = null
             }
         }
+        chromeClient = customChromeClient
+        webView.webChromeClient = customChromeClient
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (customView != null) {
-                    webView.webChromeClient?.onHideCustomView()
+                    chromeClient?.onHideCustomView()
                 } else if (webView.canGoBack()) {
                     webView.goBack()
                 } else {
