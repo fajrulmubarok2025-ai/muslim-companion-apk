@@ -1,0 +1,511 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Smartphone, Volume2 } from 'lucide-react';
+import { DOA_STEPS, DZIKIR_STEPS, SHOLAT_STEPS, TASBIH_ARAB, WUDHU_STEPS } from '../data/guides';
+
+export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
+export type DzikirSensitivity = 'high' | 'medium' | 'low';
+
+interface PanduanPanelProps {
+  tasbihCount: number;
+  tasbihRound: number;
+  tasbihTotal: number;
+  tasbihTarget: number;
+  tasbihPhrase: string;
+  vibrateOn: boolean;
+  dzikirMotionEnabled: boolean;
+  dzikirVolumeEnabled: boolean;
+  dzikirAudioCue: boolean;
+  dzikirSensitivity: DzikirSensitivity;
+  lastTriggerLabel: string | null;
+  onDzikirIncrement: (source?: DzikirTriggerSource) => void;
+  onChangeTasbihTarget: (target: number) => void;
+  onChangeTasbihPhrase: (phrase: string) => void;
+  onResetTasbihRound: () => void;
+  onResetTasbihTotal: () => void;
+  onToggleVibrate: (val: boolean) => void;
+  onToggleMotionTrigger: (val: boolean) => void;
+  onToggleVolumeTrigger: (val: boolean) => void;
+  onToggleAudioCue: (val: boolean) => void;
+  onChangeSensitivity: (val: DzikirSensitivity) => void;
+  onToast: (msg: string) => void;
+}
+
+export const PanduanPanel: React.FC<PanduanPanelProps> = ({
+  tasbihCount,
+  tasbihRound,
+  tasbihTotal,
+  tasbihTarget,
+  tasbihPhrase,
+  vibrateOn,
+  dzikirMotionEnabled,
+  dzikirVolumeEnabled,
+  dzikirAudioCue,
+  dzikirSensitivity,
+  lastTriggerLabel,
+  onDzikirIncrement,
+  onChangeTasbihTarget,
+  onChangeTasbihPhrase,
+  onResetTasbihRound,
+  onResetTasbihTotal,
+  onToggleVibrate,
+  onToggleMotionTrigger,
+  onToggleVolumeTrigger,
+  onToggleAudioCue,
+  onChangeSensitivity,
+  onToast,
+}) => {
+  const [mode, setMode] = useState<'wudhu' | 'sholat' | 'dzikir' | 'doa' | 'tasbih'>('wudhu');
+  const [dzCounts, setDzCounts] = useState({ tasbih: 0, tahmid: 0, takbir: 0 });
+  const [justChangedRound, setJustChangedRound] = useState(false);
+  const prevRoundRef = useRef(tasbihRound);
+
+  useEffect(() => {
+    if (tasbihRound > prevRoundRef.current) {
+      setJustChangedRound(true);
+      const t = window.setTimeout(() => setJustChangedRound(false), 750);
+      prevRoundRef.current = tasbihRound;
+      return () => window.clearTimeout(t);
+    }
+    prevRoundRef.current = tasbihRound;
+  }, [tasbihRound]);
+
+  const vibrate = (ms: number) => {
+    if (!vibrateOn) return;
+    if ('vibrate' in navigator) navigator.vibrate(ms);
+  };
+
+  const handleTapTasbih = () => {
+    onDzikirIncrement('tasbih');
+  };
+
+  const tapMiniDzikir = (k: 'tasbih' | 'tahmid' | 'takbir') => {
+    onDzikirIncrement('tap');
+    setDzCounts((prev) => {
+      const nextVal = prev[k] < 33 ? prev[k] + 1 : 0;
+      vibrate(nextVal === 33 ? 120 : 30);
+      return { ...prev, [k]: nextVal };
+    });
+  };
+
+  const intros: Record<typeof mode, string> = {
+    wudhu: "Panduan Tata Cara Wudhu sesuai Al-Qur'an (QS. Al-Ma'idah: 6) dan Hadits Shahih.",
+    sholat: "Panduan Tata Cara Sholat sesuai Al-Qur'an dan Sifat Sholat Nabi SAW (HR. Bukhari & Muslim).",
+    dzikir: 'Urutan Dzikir Setelah Sholat Fardhu sesuai Sunnah & Hadits Shahih Rasulullah SAW.',
+    doa: "Kumpulan Doa Penting Setelah Sholat sesuai Al-Qur'an dan Hadits Shahih.",
+    tasbih: 'Tasbih Digital tanpa jeda sentuhan, mendukung goyangan perangkat & tombol volume agar bisa berdzikir tanpa melihat layar.',
+  };
+
+  const steps =
+    mode === 'wudhu'
+      ? WUDHU_STEPS
+      : mode === 'sholat'
+        ? SHOLAT_STEPS
+        : mode === 'dzikir'
+          ? DZIKIR_STEPS
+          : DOA_STEPS;
+
+  const handsFreeActive = dzikirMotionEnabled || dzikirVolumeEnabled;
+
+  return (
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+      <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+        {(
+          [
+            { id: 'wudhu', label: 'Wudhu' },
+            { id: 'sholat', label: 'Sholat' },
+            { id: 'dzikir', label: 'Dzikir' },
+            { id: 'doa', label: 'Doa' },
+            { id: 'tasbih', label: 'Tasbih' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setMode(tab.id)}
+            className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
+              mode === tab.id
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <p className="text-xs text-slate-500 dark:text-slate-400">{intros[mode]}</p>
+
+      {mode === 'tasbih' ? (
+        <div className="space-y-4">
+          <motion.div
+            animate={
+              justChangedRound
+                ? { scale: [1, 1.02, 1] }
+                : { scale: 1 }
+            }
+            transition={{ duration: 0.35, ease: 'easeOut' }}
+            className={`text-center py-6 px-4 rounded-2xl border transition-all duration-300 ${
+              justChangedRound
+                ? 'bg-emerald-100/80 dark:bg-emerald-900/40 border-emerald-400 dark:border-emerald-500 ring-2 ring-emerald-400/40'
+                : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
+            }`}
+          >
+            <div className="arab-font text-3xl font-bold text-slate-900 dark:text-slate-100 mb-2" dir="rtl">
+              {TASBIH_ARAB[tasbihPhrase] || ''}
+            </div>
+
+            <div className="relative h-14 flex items-center justify-center">
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.div
+                  key={`${tasbihRound}-${tasbihCount}`}
+                  initial={{ scale: 1.38, y: -4, opacity: 0.45 }}
+                  animate={{ scale: 1, y: 0, opacity: 1 }}
+                  exit={{ scale: 0.72, y: 6, opacity: 0, transition: { duration: 0.12 } }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.7 }}
+                  className="text-5xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 leading-none select-none"
+                >
+                  {tasbihCount}
+                </motion.div>
+              </AnimatePresence>
+            </div>
+
+            {tasbihTarget > 0 && (
+              <div className="mt-3 max-w-[220px] mx-auto h-1.5 rounded-full bg-emerald-200/70 dark:bg-emerald-900/60 overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400"
+                  animate={{ width: `${Math.min(100, (tasbihCount / tasbihTarget) * 100)}%` }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                />
+              </div>
+            )}
+
+            <div className="text-xs text-slate-600 dark:text-slate-400 mt-3 tabular-nums flex flex-wrap items-center justify-center gap-x-1.5">
+              <span>{tasbihPhrase}</span>
+              {tasbihTarget > 0 && (
+                <>
+                  <span>· Target {tasbihTarget}x ·</span>
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={tasbihRound}
+                      initial={{ opacity: 0, y: 6, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.9 }}
+                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      className={`inline-block font-bold ${
+                        justChangedRound
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      Putaran ke-{tasbihRound}
+                    </motion.span>
+                  </AnimatePresence>
+                </>
+              )}
+              {tasbihTarget === 0 && <span>· Tanpa Batas</span>}
+              <span>· Total {tasbihTotal}x</span>
+            </div>
+
+            {handsFreeActive && (
+              <div className="mt-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Mode Tanpa Layar Aktif
+                {lastTriggerLabel ? ` · Terakhir: ${lastTriggerLabel}` : ''}
+              </div>
+            )}
+          </motion.div>
+
+          <button
+            type="button"
+            onClick={handleTapTasbih}
+            className="w-full min-h-[60px] py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-base font-bold transition-transform select-none"
+          >
+            Ketuk untuk Berdzikir
+          </button>
+
+          {/* Hands-Free Dzikir Controls (Shake / Motion & Volume Keys) */}
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Dzikir Tanpa Lihat Layar
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Tambah hitungan dengan goyangan/ketukan HP atau tombol Volume (+/-).
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={dzikirMotionEnabled}
+                onClick={() => onToggleMotionTrigger(!dzikirMotionEnabled)}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-all active:scale-[0.98] ${
+                  dzikirMotionEnabled
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-xs font-semibold">
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <span>Getar / Goyang HP</span>
+                </span>
+                <span className="text-[11px] font-bold">
+                  {dzikirMotionEnabled ? 'Aktif' : 'Mati'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={dzikirVolumeEnabled}
+                onClick={() => onToggleVolumeTrigger(!dzikirVolumeEnabled)}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-all active:scale-[0.98] ${
+                  dzikirVolumeEnabled
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-xs font-semibold">
+                  <Volume2 className="w-4 h-4 shrink-0" />
+                  <span>Tombol Volume (+/-)</span>
+                </span>
+                <span className="text-[11px] font-bold">
+                  {dzikirVolumeEnabled ? 'Aktif' : 'Mati'}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <label htmlFor="dzikir-sens" className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Sensitivitas Gerak:
+                </label>
+                <select
+                  id="dzikir-sens"
+                  value={dzikirSensitivity}
+                  onChange={(e) => onChangeSensitivity(e.target.value as DzikirSensitivity)}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
+                >
+                  <option value="high">Sensitif (Ketuk ringan)</option>
+                  <option value="medium">Normal</option>
+                  <option value="low">Kuat (Anti-tersentuh)</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer min-h-[34px]">
+                <input
+                  type="checkbox"
+                  checked={dzikirAudioCue}
+                  onChange={(e) => onToggleAudioCue(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                <span>Suara ketukan lembut</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <select
+              value={tasbihTarget}
+              onChange={(e) => onChangeTasbihTarget(Number(e.target.value))}
+              className="flex-1 min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
+            >
+              <option value={33}>Target: 33x</option>
+              <option value={99}>Target: 99x</option>
+              <option value={100}>Target: 100x</option>
+              <option value={0}>Tanpa Batas</option>
+            </select>
+
+            <select
+              value={tasbihPhrase}
+              onChange={(e) => onChangeTasbihPhrase(e.target.value)}
+              className="flex-1 min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
+            >
+              <option value="Subhanallah">Subhanallah</option>
+              <option value="Alhamdulillah">Alhamdulillah</option>
+              <option value="Allahu Akbar">Allahu Akbar</option>
+              <option value="Astaghfirullah">Astaghfirullah</option>
+              <option value="Sholawat">Sholawat Nabi</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                vibrate(25);
+                onResetTasbihRound();
+                onToast('Hitungan putaran direset');
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+            >
+              Reset
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer min-h-[40px]">
+              <input
+                type="checkbox"
+                checked={vibrateOn}
+                onChange={(e) => onToggleVibrate(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              <span>Getar umpan balik (Haptic)</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                vibrate(25);
+                onResetTasbihTotal();
+                onToast('Total dzikir direset ke 0');
+              }}
+              className="min-h-[36px] px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              Reset Total
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Niat Puasa Wajib &amp; Sunnah
+            </h3>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                1. Niat Puasa Senin / Kamis
+              </div>
+              <div className="arab-font text-xl text-right" dir="rtl">
+                نَوَيْتُ صَوْمَ يَوْمِ الِاثْنَيْنِ / الْخَمِيْسِ لِلّٰهِ تَعَالٰى
+              </div>
+              <div className="text-xs italic text-slate-500 dark:text-slate-400">
+                Nawaitu shauma yaumil itsnaini / khamiisi lillaahi ta'aalaa.
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                2. Niat Puasa Ayyamul Bidh (13, 14, 15 Hijriah)
+              </div>
+              <div className="arab-font text-xl text-right" dir="rtl">
+                نَوَيْتُ صَوْمَ أَيَّامِ الْبِيْضِ لِلّٰهِ تَعَالٰى
+              </div>
+              <div className="text-xs italic text-slate-500 dark:text-slate-400">
+                Nawaitu shauma ayyaamil biidhi sunnatan lillaahi ta'aalaa.
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                3. Niat Puasa Ramadhan
+              </div>
+              <div className="arab-font text-xl text-right" dir="rtl">
+                نَوَيْتُ صَوْمَ غَدٍ عَنْ أَدَاءِ فَرْضِ شَهْرِ رَمَضَانَ هٰذِهِ السَّنَةِ لِلّٰهِ تَعَالٰى
+              </div>
+              <div className="text-xs italic text-slate-500 dark:text-slate-400">
+                Nawaitu shauma ghadin 'an adaa-i fardhi syahri ramadhaana haadzihis sanati lillaahi ta'aalaa.
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            {steps.map((s, i) => (
+              <button
+                key={s.title}
+                type="button"
+                onClick={() =>
+                  document.getElementById(`guide-step-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }
+                className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold shrink-0 whitespace-nowrap"
+              >
+                {i + 1}. {s.title.split('(')[0].trim()}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-3">
+            {steps.map((s, i) => (
+              <div
+                key={s.title}
+                id={`guide-step-${i}`}
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
+                      {i + 1}
+                    </span>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{s.title}</h3>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold shrink-0 ${
+                      s.type === 'rukun' ? 'text-amber-700 dark:text-amber-400' : 'text-sky-700 dark:text-sky-400'
+                    }`}
+                  >
+                    {s.badge}
+                  </span>
+                </div>
+
+                {s.svg && (
+                  <div
+                    className="w-full rounded-xl bg-slate-900/5 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 p-2 flex justify-center [&>svg]:w-full [&>svg]:max-w-[210px] [&>svg]:h-[118px]"
+                    dangerouslySetInnerHTML={{ __html: s.svg }}
+                  />
+                )}
+
+                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{s.desc}</p>
+
+                {(s.arab || s.latin || s.arti) && (
+                  <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                    {s.arab && (
+                      <div className="arab-font text-xl leading-[2.0] text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                        {s.arab}
+                      </div>
+                    )}
+                    {s.latin && <div className="text-xs italic text-emerald-700 dark:text-emerald-400">{s.latin}</div>}
+                    {s.arti && <div className="text-xs text-slate-600 dark:text-slate-400">{s.arti}</div>}
+                  </div>
+                )}
+
+                {s.hasCounter && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => tapMiniDzikir('tasbih')}
+                      className="flex-1 min-w-[110px] min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold tabular-nums"
+                    >
+                      Subḥānallāh ({dzCounts.tasbih}/33)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => tapMiniDzikir('tahmid')}
+                      className="flex-1 min-w-[110px] min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold tabular-nums"
+                    >
+                      Alḥamdulillāh ({dzCounts.tahmid}/33)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => tapMiniDzikir('takbir')}
+                      className="flex-1 min-w-[110px] min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold tabular-nums"
+                    >
+                      Allāhu Akbar ({dzCounts.takbir}/33)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDzCounts({ tasbih: 0, tahmid: 0, takbir: 0 })}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                )}
+
+                <div className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 rounded-lg">
+                  {s.dalil}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

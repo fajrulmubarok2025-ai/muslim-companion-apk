@@ -1,0 +1,131 @@
+export type TabId =
+  | 'sholat'
+  | 'quran'
+  | 'kalender'
+  | 'panduan'
+  | 'kiblat'
+  | 'kajian';
+
+export type PrayerKey =
+  | 'Imsak'
+  | 'Fajr'
+  | 'Sunrise'
+  | 'Dhuha'
+  | 'Dhuhr'
+  | 'Asr'
+  | 'Maghrib'
+  | 'Isha';
+
+export type WajibPrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
+
+export type PrayerTimings = Record<PrayerKey, string>;
+
+export interface SavedLocation {
+  mode: 'kemenag' | 'coords';
+  cityId?: string;
+  lat: number | null;
+  lon: number | null;
+  name: string;
+  isApprox?: boolean;
+}
+
+export interface NextPrayerInfo {
+  key: WajibPrayerKey;
+  label: string;
+  timeStr: string;
+  isTomorrow: boolean;
+  countdown: string;
+  remainingSeconds: number;
+  progressPercent: number;
+  prevLabel: string;
+  prevTimeStr: string;
+}
+
+export interface HijriDateInfo {
+  year: number;
+  month: number;
+  day: number;
+  monthName: string;
+}
+
+export interface HolidayInfo {
+  name: string;
+  type: 'libur' | 'cuti';
+}
+
+export interface FastingStatusItem {
+  label: string;
+  type: 'sunnah' | 'bidh' | 'wajib' | 'haram';
+}
+
+export interface SurahSummary {
+  nomor: number;
+  nama: string;
+  namaLatin: string;
+  jumlahAyat: number;
+  tempatTurun: string;
+  arti: string;
+}
+
+export interface AyahItem {
+  nomorAyat: number;
+  teksArab: string;
+  teksLatin: string;
+  teksIndonesia: string;
+  audio: Record<string, string>;
+}
+
+export interface SurahDetail extends SurahSummary {
+  ayat: AyahItem[];
+  suratSebelumnya?: { nomor: number; namaLatin: string } | false;
+  suratSelanjutnya?: { nomor: number; namaLatin: string } | false;
+}
+
+export interface LastReadItem {
+  nomor: number;
+  namaLatin: string;
+  ayat: number;
+}
+
+export interface TvChannel {
+  id: string;
+  name: string;
+  cat: 'haramain' | 'indonesia' | 'global';
+  badge: string;
+  sub: string;
+  hls: string[];
+  ytId?: string;
+  watchUrl: string;
+}
+
+export interface SavedKajianVideo {
+  title: string;
+  url: string;
+}
+
+export interface ActiveStreamSource {
+  type: 'hls' | 'yt';
+  url?: string;
+  ytId?: string;
+  listId?: string;
+  title: string;
+  liveBadge: boolean;
+  channelObj?: TvChannel | null;
+  serverIdx?: number;
+}
+
+export interface PushNotificationEntry {
+  id: string;
+  title: string;
+  body: string;
+  category: 'adzan' | 'pre-adzan' | 'puasa' | 'kajian' | 'system';
+  timestamp: number;
+  read: boolean;
+}
+
+export interface DailyIbadahState {
+  dateKey: string;
+  prayersDone: Record<WajibPrayerKey, boolean>;
+  dzikirToday: number;
+  quranReadToday: number;
+}

@@ -1,0 +1,246 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Compass, Loader2, LocateFixed } from 'lucide-react';
+
+interface KiblatPanelProps {
+  locationName: string;
+  lat: number;
+  lon: number;
+  isApprox: boolean;
+  qiblaBearing: number;
+  qiblaDistanceKm: number;
+  gpsLoading?: boolean;
+  onUseGps?: () => void;
+  onToast: (msg: string) => void;
+}
+
+function getDirName(d: number): string {
+  const dirs = ['Utara', 'Timur Laut', 'Timur', 'Tenggara', 'Selatan', 'Barat Daya', 'Barat', 'Barat Laut'];
+  return dirs[Math.round(d / 45) % 8];
+}
+
+export const KiblatPanel: React.FC<KiblatPanelProps> = ({
+  locationName,
+  lat,
+  lon,
+  isApprox,
+  qiblaBearing,
+  qiblaDistanceKm,
+  gpsLoading = false,
+  onUseGps,
+  onToast,
+}) => {
+  const [compassActive, setCompassActive] = useState(false);
+  const [heading, setHeading] = useState(0);
+  const [statusText, setStatusText] = useState('Sensor belum aktif (mode statis)');
+  const smoothedHeadingRef = useRef<number | null>(null);
+  const hasAbsoluteRef = useRef(false);
+  const wasAlignedRef = useRef(false);
+
+  const smoothHeading = (raw: number): number => {
+    const normalized = ((raw % 360) + 360) % 360;
+    if (smoothedHeadingRef.current === null) {
+      smoothedHeadingRef.current = normalized;
+      return normalized;
+    }
+    const prev = smoothedHeadingRef.current;
+    const delta = ((normalized - prev + 540) % 360) - 180;
+    const next = (prev + delta * 0.22 + 360) % 360;
+    smoothedHeadingRef.current = next;
+    return next;
+  };
+
+  useEffect(() => {
+    const handler = (e: DeviceOrientationEvent) => {
+      if (e.type === 'deviceorientation' && hasAbsoluteRef.current) return;
+      const webkitHeading = (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
+      let h: number | null = null;
+      if (typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading)) {
+        h = webkitHeading;
+      } else if (e.alpha !== null && !Number.isNaN(e.alpha)) {
+        const screenAngle = window.screen.orientation?.angle || 0;
+        h = 360 - e.alpha + screenAngle;
+        if (e.type === 'deviceorientationabsolute' || e.absolute === true) {
+          hasAbsoluteRef.current = true;
+        }
+      }
+      if (h !== null && !Number.isNaN(h)) {
+        setCompassActive(true);
+        setHeading(smoothHeading(h));
+      }
+    };
+
+    if (compassActive) {
+      window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
+      window.addEventListener('deviceorientation', handler, true);
+    }
+
+    return () => {
+      window.removeEventListener('deviceorientationabsolute', handler as EventListener, true);
+      window.removeEventListener('deviceorientation', handler, true);
+    };
+  }, [compassActive]);
+
+  const startCompass = async () => {
+    if (typeof DeviceOrientationEvent === 'undefined') {
+      onToast('Perangkat atau browser ini tidak mendukung sensor kompas.');
+      return;
+    }
+    const isIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const reqPerm = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> })
+      .requestPermission;
+    if (isIOS && typeof reqPerm === 'function') {
+      try {
+        const res = await reqPerm();
+        if (res !== 'granted') {
+          onToast('Izin sensor kompas ditolak.');
+          return;
+        }
+      } catch {
+        onToast('Sensor kompas memerlukan koneksi HTTPS di perangkat iOS.');
+        return;
+      }
+    }
+    setCompassActive(true);
+    setStatusText('Menunggu bacaan sensor magnetik...');
+  };
+
+  const stopCompass = () => {
+    setCompassActive(false);
+    smoothedHeadingRef.current = null;
+    hasAbsoluteRef.current = false;
+    wasAlignedRef.current = false;
+    setHeading(0);
+    setStatusText('Sensor dimatikan (mode statis)');
+  };
+
+  const diff = ((qiblaBearing - heading + 540) % 360) - 180;
+  const aligned = compassActive && Math.abs(diff) <= 5;
+  const computedStatus = !compassActive
+    ? statusText
+    : aligned
+      ? 'Perangkat menghadap ke arah Kiblat'
+      : `Putar ${Math.abs(Math.round(diff))}° ${diff > 0 ? 'ke kanan' : 'ke kiri'}`;
+
+  useEffect(() => {
+    if (aligned && !wasAlignedRef.current) {
+      if ('vibrate' in navigator) navigator.vibrate(45);
+    }
+    wasAlignedRef.current = aligned;
+  }, [aligned]);
+
+  return (
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col items-center text-center gap-4">
+      <div className="w-full flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Arah Kiblat</h2>
+        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          Ka&apos;bah · 21.42° LU, 39.83° BT
+        </span>
+      </div>
+
+      <div className="relative w-56 h-56 my-2">
+        <div
+          aria-hidden="true"
+          className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[11px] border-t-emerald-500 z-10"
+        />
+        <svg
+          viewBox="0 0 200 200"
+          className="w-full h-full transition-transform duration-100 ease-linear"
+          style={{ transform: `rotate(${compassActive ? -heading : 0}deg)` }}
+        >
+          <circle cx="100" cy="100" r="92" fill="#0f172a" stroke="#334155" strokeWidth="4" />
+          <circle cx="100" cy="100" r="72" fill="none" stroke="#334155" strokeWidth="1" strokeDasharray="4 4" />
+          <text x="100" y="24" textAnchor="middle" fill="#ef4444" fontSize="14" fontWeight="bold">
+            U
+          </text>
+          <text x="180" y="105" textAnchor="middle" fill="#94a3b8" fontSize="12" fontWeight="bold">
+            T
+          </text>
+          <text x="100" y="186" textAnchor="middle" fill="#94a3b8" fontSize="12" fontWeight="bold">
+            S
+          </text>
+          <text x="20" y="105" textAnchor="middle" fill="#94a3b8" fontSize="12" fontWeight="bold">
+            B
+          </text>
+          <g transform={`rotate(${qiblaBearing} 100 100)`}>
+            <line x1="100" y1="100" x2="100" y2="34" stroke="#f59e0b" strokeWidth="4" strokeLinecap="round" />
+            <polygon points="100,20 92,38 108,38" fill="#f59e0b" />
+            <rect x="93" y="42" width="14" height="14" rx="2" fill="#111827" stroke="#f59e0b" strokeWidth="2" />
+          </g>
+          <circle cx="100" cy="100" r="6" fill="#f8fafc" />
+        </svg>
+      </div>
+
+      <div className="w-full max-w-md rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 text-sm space-y-1">
+        <div className="text-slate-600 dark:text-slate-300">
+          Lokasi: <strong className="text-slate-900 dark:text-white">{locationName}</strong>
+        </div>
+        <div className="text-slate-600 dark:text-slate-300 tabular-nums">
+          Sudut Kiblat:{' '}
+          <strong className="text-amber-600 dark:text-amber-400">
+            {qiblaBearing.toFixed(1)}° ({getDirName(qiblaBearing)})
+          </strong>
+        </div>
+        <div className="text-slate-600 dark:text-slate-300 tabular-nums">
+          Jarak ke Ka&apos;bah:{' '}
+          <strong className="text-emerald-700 dark:text-emerald-400">
+            ~{Math.round(qiblaDistanceKm).toLocaleString('id-ID')} km
+          </strong>
+        </div>
+        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          Koordinat: {lat.toFixed(4)}, {lon.toFixed(4)}
+          {isApprox ? ' (perkiraan)' : ''}
+        </div>
+      </div>
+
+      <div
+        className={`px-4 py-2 rounded-xl text-xs font-semibold ${
+          aligned
+            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-400'
+            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+        }`}
+      >
+        {computedStatus}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {!compassActive ? (
+          <button
+            type="button"
+            onClick={startCompass}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2"
+          >
+            <Compass className="w-4 h-4" />
+            <span>Aktifkan Kompas Sensor</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={stopCompass}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center gap-2"
+          >
+            <Compass className="w-4 h-4" />
+            <span>Matikan Sensor</span>
+          </button>
+        )}
+        {onUseGps && (
+          <button
+            type="button"
+            disabled={gpsLoading}
+            onClick={onUseGps}
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center gap-2"
+          >
+            {gpsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+            <span>{gpsLoading ? 'Mencari GPS...' : 'Perbarui GPS'}</span>
+          </button>
+        )}
+      </div>
+
+      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
+        Di laptop/PC tanpa sensor magnetik, jarum menampilkan sudut arah Kiblat dari Utara sejati. Di perangkat HP,
+        kompas berputar otomatis dengan filter low-pass agar stabil.
+      </p>
+    </div>
+  );
+};

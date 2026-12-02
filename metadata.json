@@ -1,0 +1,6 @@
+{
+  "name": "Muslim Companion — Jadwal Sholat, Al-Qur'an & Flutter APK",
+  "description": "Aplikasi pendamping ibadah Muslim dengan pelacakan waktu sholat real-time, notifikasi push instan, Al-Qur'an offline Kemenag RI, kalender Hijriah & Indonesia, panduan ibadah, kiblat, kajian live TV, serta paket proyek Flutter Android APK lengkap.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

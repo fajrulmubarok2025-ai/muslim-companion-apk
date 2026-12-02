@@ -1,0 +1,255 @@
+package com.fajrulmubarok.muslimcompanion
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import java.util.Calendar
+
+object NotificationHelper {
+    const val CHANNEL_ADZAN = "adzan_alert_channel"
+    const val CHANNEL_REMINDER = "reminder_channel"
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val adzanChannel = NotificationChannel(
+            CHANNEL_ADZAN,
+            "Pengingat Waktu Sholat & Adzan",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Notifikasi prioritas tinggi saat waktu sholat wajib tiba"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 300, 150, 300)
+            setSound(
+                alarmSound,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+        }
+
+        val reminderChannel = NotificationChannel(
+            CHANNEL_REMINDER,
+            "Pra-Adzan, Puasa & Kajian",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Pengingat menjelang waktu sholat, puasa sunnah, dan kajian live"
+            enableVibration(true)
+        }
+
+        nm.createNotificationChannel(adzanChannel)
+        nm.createNotificationChannel(reminderChannel)
+    }
+
+    fun hasPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun showNotification(
+        context: Context,
+        title: String,
+        body: String,
+        category: String = "adzan",
+        notifId: Int = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+    ) {
+        ensureChannels(context)
+        if (!hasPermission(context)) return
+
+        val channelId = if (category == "adzan" || category == "pre-adzan") CHANNEL_ADZAN else CHANNEL_REMINDER
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tapPending = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(
+                if (channelId == CHANNEL_ADZAN) NotificationCompat.PRIORITY_HIGH
+                else NotificationCompat.PRIORITY_DEFAULT
+            )
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(tapPending)
+            .build()
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(notifId, notification)
+    }
+
+    fun scheduleAllPrayerAlarms(context: Context) {
+        val schedule = PrayerStorage.load(context) ?: return
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        // Cancel existing request codes 100..130 cleanly
+        for (reqCode in 100..130) {
+            val intent = Intent(context, PrayerAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) {
+                am.cancel(pi)
+                pi.cancel()
+            }
+        }
+
+        if (!schedule.alarmsEnabled) return
+
+        val now = System.currentTimeMillis()
+        val entries = listOf(
+            Triple("Fajr", "Subuh", schedule.subuh),
+            Triple("Dhuhr", "Dzuhur", schedule.dzuhur),
+            Triple("Asr", "Ashar", schedule.ashar),
+            Triple("Maghrib", "Maghrib", schedule.maghrib),
+            Triple("Isha", "Isya", schedule.isya)
+        )
+
+        var code = 100
+        for ((_, label, timeStr) in entries) {
+            // Schedule for today if in future, otherwise tomorrow
+            val todayMillis = PrayerStorage.parseTimeToday(timeStr, 0)
+            val targetMillis = if (todayMillis != null && todayMillis > now + 5_000L) {
+                todayMillis
+            } else {
+                PrayerStorage.parseTimeToday(timeStr, 1)
+            }
+
+            if (targetMillis != null) {
+                scheduleSingleAlarm(
+                    context = context,
+                    am = am,
+                    requestCode = code++,
+                    triggerAt = targetMillis,
+                    title = "Waktu $label Telah Tiba",
+                    body = "Sekarang pukul $timeStr (${schedule.locationName}).",
+                    category = "adzan"
+                )
+
+                if (schedule.preAdzanMinutes > 0) {
+                    val preMillis = targetMillis - schedule.preAdzanMinutes * 60_000L
+                    if (preMillis > now + 5_000L) {
+                        scheduleSingleAlarm(
+                            context = context,
+                            am = am,
+                            requestCode = code++,
+                            triggerAt = preMillis,
+                            title = "${schedule.preAdzanMinutes} Menit Menuju $label",
+                            body = "Bersiap menunaikan sholat $label pukul $timeStr.",
+                            category = "pre-adzan"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Extra Imsak reminder
+        val imsakToday = PrayerStorage.parseTimeToday(schedule.imsak, 0)
+        val imsakTarget = if (imsakToday != null && imsakToday > now + 5_000L) imsakToday
+        else PrayerStorage.parseTimeToday(schedule.imsak, 1)
+        if (imsakTarget != null) {
+            scheduleSingleAlarm(
+                context = context,
+                am = am,
+                requestCode = 128,
+                triggerAt = imsakTarget,
+                title = "Pengingat Imsak",
+                body = "Masuk waktu Imsak pukul ${schedule.imsak} (${schedule.locationName}).",
+                category = "reminder"
+            )
+        }
+
+        // Midnight rollover refresh (00:05 next day)
+        val cal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 5)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        scheduleSingleAlarm(
+            context = context,
+            am = am,
+            requestCode = 130,
+            triggerAt = cal.timeInMillis,
+            title = "",
+            body = "",
+            category = "refresh_only"
+        )
+    }
+
+    private fun scheduleSingleAlarm(
+        context: Context,
+        am: AlarmManager,
+        requestCode: Int,
+        triggerAt: Long,
+        title: String,
+        body: String,
+        category: String
+    ) {
+        val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
+            putExtra("title", title)
+            putExtra("body", body)
+            putExtra("category", category)
+            putExtra("notifId", 5000 + requestCode)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            am.canScheduleExactAlarms()
+        } else {
+            true
+        }
+
+        try {
+            if (canExact) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        }
+    }
+}
