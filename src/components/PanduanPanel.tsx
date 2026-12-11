@@ -426,7 +426,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
               <div
                 key={s.title}
                 id={`guide-step-${i}`}
-                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3"
+                className="[content-visibility:auto] contain-intrinsic-size-[auto_280px] p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">

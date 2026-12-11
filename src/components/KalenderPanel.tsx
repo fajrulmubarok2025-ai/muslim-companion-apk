@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   DAYS_ID,
@@ -22,9 +22,9 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
   hijriOffset,
   onChangeHijriOffset,
 }) => {
-  const today = new Date();
-  const todayKey = formatDateKey(today);
-  const initH = getHijriDate(today, hijriOffset);
+  const [today] = useState(() => new Date());
+  const todayKey = useMemo(() => formatDateKey(today), [today]);
+  const initH = useMemo(() => getHijriDate(today, hijriOffset), [today, hijriOffset]);
 
   const [calMode, setCalMode] = useState<'hijri' | 'indonesia'>('hijri');
   const [viewGregYear, setViewGregYear] = useState(today.getFullYear());
@@ -79,60 +79,75 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
     setSelectedDateKey(formatDateKey(n));
   };
 
-  let cellsData: Array<{ date: Date; hijri: ReturnType<typeof getHijriDate> }> = [];
-  let mainTitle = '';
-  let subTitle = '';
+  const { cellsData, mainTitle, subTitle, leadingEmpties, monthlyHolidays, monthlyFasting } = useMemo(() => {
+    let rawCells: Array<{ date: Date; hijri: ReturnType<typeof getHijriDate> }> = [];
+    let title = '';
+    let sub = '';
 
-  if (calMode === 'indonesia') {
-    mainTitle = `${MASEHI_MONTHS[viewGregMonth]} ${viewGregYear}`;
-    const dc = new Date(viewGregYear, viewGregMonth + 1, 0).getDate();
-    for (let d = 1; d <= dc; d++) {
-      const doj = new Date(viewGregYear, viewGregMonth, d);
-      cellsData.push({ date: doj, hijri: getHijriDate(doj, hijriOffset) });
+    if (calMode === 'indonesia') {
+      title = `${MASEHI_MONTHS[viewGregMonth]} ${viewGregYear}`;
+      const dc = new Date(viewGregYear, viewGregMonth + 1, 0).getDate();
+      for (let d = 1; d <= dc; d++) {
+        const doj = new Date(viewGregYear, viewGregMonth, d);
+        rawCells.push({ date: doj, hijri: getHijriDate(doj, hijriOffset) });
+      }
+      const fH = rawCells[0].hijri;
+      const lH = rawCells[rawCells.length - 1].hijri;
+      sub =
+        fH.month === lH.month
+          ? `${fH.monthName} ${fH.year} H`
+          : `${fH.day} ${fH.monthName} ${fH.year} – ${lH.day} ${lH.monthName} ${lH.year} H`;
+    } else {
+      rawCells = getDaysInHijriMonth(viewHijriYear, viewHijriMonth, hijriOffset);
+      title = `${HIJRI_MONTHS[viewHijriMonth - 1]} ${viewHijriYear} H`;
+      if (rawCells.length > 0) {
+        const ds = rawCells[0].date;
+        const de = rawCells[rawCells.length - 1].date;
+        sub = `${ds.getDate()} ${MASEHI_MONTHS[ds.getMonth()]} ${ds.getFullYear()} – ${de.getDate()} ${MASEHI_MONTHS[de.getMonth()]} ${de.getFullYear()}`;
+      }
     }
-    const fH = cellsData[0].hijri;
-    const lH = cellsData[cellsData.length - 1].hijri;
-    subTitle =
-      fH.month === lH.month
-        ? `${fH.monthName} ${fH.year} H`
-        : `${fH.day} ${fH.monthName} ${fH.year} – ${lH.day} ${lH.monthName} ${lH.year} H`;
-  } else {
-    cellsData = getDaysInHijriMonth(viewHijriYear, viewHijriMonth, hijriOffset);
-    mainTitle = `${HIJRI_MONTHS[viewHijriMonth - 1]} ${viewHijriYear} H`;
-    if (cellsData.length > 0) {
-      const ds = cellsData[0].date;
-      const de = cellsData[cellsData.length - 1].date;
-      subTitle = `${ds.getDate()} ${MASEHI_MONTHS[ds.getMonth()]} ${ds.getFullYear()} – ${de.getDate()} ${MASEHI_MONTHS[de.getMonth()]} ${de.getFullYear()}`;
-    }
-  }
 
-  const leadingEmpties = cellsData.length > 0 ? cellsData[0].date.getDay() : 0;
+    const enriched = rawCells.map((item) => ({
+      ...item,
+      key: formatDateKey(item.date),
+      hol: getHolidayInfo(item.date, item.hijri),
+      st: getFastingAndIslamicStatus(item.date, item.hijri),
+    }));
+
+    const mHolidays: Array<{ date: Date; name: string; type: 'libur' | 'cuti' }> = [];
+    const mFasting: Array<{
+      date: Date;
+      hijri: ReturnType<typeof getHijriDate>;
+      status: ReturnType<typeof getFastingAndIslamicStatus>;
+    }> = [];
+
+    enriched.forEach((item) => {
+      if (item.hol) mHolidays.push({ date: item.date, name: item.hol.name, type: item.hol.type });
+      if (
+        item.st.items.some((x) => x.label !== 'Puasa Senin' && x.label !== 'Puasa Kamis') ||
+        item.st.events.length > 0
+      ) {
+        mFasting.push({ date: item.date, hijri: item.hijri, status: item.st });
+      }
+    });
+
+    return {
+      cellsData: enriched,
+      mainTitle: title,
+      subTitle: sub,
+      leadingEmpties: enriched.length > 0 ? enriched[0].date.getDay() : 0,
+      monthlyHolidays: mHolidays,
+      monthlyFasting: mFasting,
+    };
+  }, [calMode, hijriOffset, viewGregMonth, viewGregYear, viewHijriMonth, viewHijriYear]);
+
   const selectedObj =
-    cellsData.find((c) => formatDateKey(c.date) === selectedDateKey) ||
-    cellsData.find((c) => formatDateKey(c.date) === todayKey) ||
+    cellsData.find((c) => c.key === selectedDateKey) ||
+    cellsData.find((c) => c.key === todayKey) ||
     cellsData[0];
 
-  const monthlyHolidays: Array<{ date: Date; name: string; type: 'libur' | 'cuti' }> = [];
-  const monthlyFasting: Array<{
-    date: Date;
-    hijri: ReturnType<typeof getHijriDate>;
-    status: ReturnType<typeof getFastingAndIslamicStatus>;
-  }> = [];
-
-  cellsData.forEach((item) => {
-    const hol = getHolidayInfo(item.date, item.hijri);
-    const st = getFastingAndIslamicStatus(item.date, item.hijri);
-    if (hol) monthlyHolidays.push({ date: item.date, name: hol.name, type: hol.type });
-    if (
-      st.items.some((x) => x.label !== 'Puasa Senin' && x.label !== 'Puasa Kamis') ||
-      st.events.length > 0
-    ) {
-      monthlyFasting.push({ date: item.date, hijri: item.hijri, status: st });
-    }
-  });
-
-  const selHol = selectedObj ? getHolidayInfo(selectedObj.date, selectedObj.hijri) : null;
-  const selStatus = selectedObj ? getFastingAndIslamicStatus(selectedObj.date, selectedObj.hijri) : null;
+  const selHol = selectedObj ? selectedObj.hol : null;
+  const selStatus = selectedObj ? selectedObj.st : null;
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">

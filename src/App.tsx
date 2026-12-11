@@ -26,10 +26,12 @@ import { PRAYER_LABELS, PRESET_CITIES, SholatPanel } from './components/SholatPa
 import { parseYouTubeOrStreamUrl } from './data/tvChannels';
 import type {
   ActiveStreamSource,
+  AdzanSlotTarget,
   DailyIbadahState,
   PrayerTimings,
   PushNotificationEntry,
   SavedLocation,
+  SunnahIbadahKey,
   TabId,
   TvChannel,
   WajibPrayerKey,
@@ -43,11 +45,14 @@ import {
 } from './utils/hijriCalendar';
 import {
   clearNativeAdzanAudio,
+  clearNativeSubuhAdzanAudio,
   dispatchSystemNotification,
   getAudioCtx,
   getNativeAdzanAudioName,
+  getNativeSubuhAdzanName,
   getNotificationPermissionState,
   hasNativeAdzanAudio,
+  hasNativeSubuhAdzanAudio,
   isNativeAndroidApk,
   playDzikirTick,
   playGentleChime,
@@ -56,6 +61,7 @@ import {
   registerServiceWorker,
   requestPushPermission,
   saveNativeAdzanBase64,
+  saveNativeSubuhAdzanBase64,
   setNativeVolumeDzikir,
   stopNativeAdzanAudio,
   syncNativeAndroidSchedule,
@@ -78,11 +84,14 @@ import {
   isValidHHMM,
 } from './utils/prayerClock';
 import {
+  buildAppBackupJson,
   clearSavedAdzanFile,
   getMonthlyCachedTimings,
+  getMonthlyScheduleDaysMap,
   loadDailyIbadah,
   loadPushHistory,
   loadSavedAdzanFile,
+  restoreAppBackupJson,
   saveCustomAdzanFile,
   saveDailyIbadah,
   saveMonthlyScheduleCache,
@@ -131,6 +140,10 @@ export default function App() {
     return m === 'light' || m === 'dark' ? m : 'auto';
   });
   const [activeTab, setActiveTab] = useState<TabId>('sholat');
+  const [hasOpenedQuran, setHasOpenedQuran] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'quran') setHasOpenedQuran(true);
+  }, [activeTab]);
   const [userName, setUserName] = useState(() => localStorage.getItem('userName') || 'Sahabat Muslim');
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [familyModalOpen, setFamilyModalOpen] = useState(false);
@@ -152,6 +165,15 @@ export default function App() {
     isApprox: false,
   });
   const [timings, setTimings] = useState<PrayerTimings | null>(null);
+  const [activeLocKey, setActiveLocKey] = useState<string>(() => {
+    try {
+      const raw = localStorage.getItem('cachedTimings');
+      if (raw) return (JSON.parse(raw) as { locKey?: string }).locKey || '';
+    } catch {
+      // ignore
+    }
+    return '';
+  });
   const [weather, setWeather] = useState<WeatherInfo | null>(() => getCachedWeather(-2.6833, 111.6167));
   const [weatherLoading, setWeatherLoading] = useState(false);
 
@@ -191,8 +213,14 @@ export default function App() {
     const m = localStorage.getItem('webSoundMode');
     return m === 'chime' || m === 'silent' ? m : 'adzan_file';
   });
+  const [adzanVolume, setAdzanVolume] = useState(() => {
+    const v = Number(localStorage.getItem('adzanVolume') || '1');
+    return Number.isFinite(v) ? Math.min(1, Math.max(0.1, v)) : 1;
+  });
   const [adzanFileLabel, setAdzanFileLabel] = useState('Belum dipilih (Nada Lembut)');
   const [hasCustomAdzan, setHasCustomAdzan] = useState(false);
+  const [subuhFileLabel, setSubuhFileLabel] = useState('Default (Ikut Adzan Utama)');
+  const [hasCustomSubuh, setHasCustomSubuh] = useState(false);
   const [adzanPlayingLabel, setAdzanPlayingLabel] = useState<string | null>(null);
   const [pushDrawerOpen, setPushDrawerOpen] = useState(false);
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -216,7 +244,9 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const toastTimerRef = useRef<number | null>(null);
   const adzanAudioRef = useRef<HTMLAudioElement | null>(null);
+  const adzanFadeTimerRef = useRef<number | null>(null);
   const customAdzanBlobRef = useRef<string | null>(null);
+  const customSubuhBlobRef = useRef<string | null>(null);
   const customAdzanDataRef = useRef<string | null>(localStorage.getItem('customAdzanDataUrl'));
   const locationTokenRef = useRef(0);
   const currentScheduleDateRef = useRef(formatDateKey(new Date()));
@@ -288,27 +318,47 @@ export default function App() {
       setAdzanFileLabel(`Tersimpan: ${fname}`);
       setHasCustomAdzan(true);
     };
+    const onNativeSubuhAdzanSaved = (e: CustomEvent<string>) => {
+      const fname = e.detail || 'Adzan Subuh.mp3';
+      localStorage.setItem('customSubuhAdzanFileName', fname);
+      setSubuhFileLabel(`Tersimpan: ${fname}`);
+      setHasCustomSubuh(true);
+    };
     const onNativeAdzanEnded = () => {
       setAdzanPlayingLabel(null);
     };
+    const onAndroidResumed = () => {
+      setNotifPerm(getNotificationPermissionState());
+    };
     window.addEventListener('androidPermissionResult', onAndroidPerm as EventListener);
     window.addEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
+    window.addEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
     window.addEventListener('nativeAdzanEnded', onNativeAdzanEnded);
+    window.addEventListener('androidAppResumed', onAndroidResumed);
     return () => {
       window.removeEventListener('androidPermissionResult', onAndroidPerm as EventListener);
       window.removeEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
+      window.removeEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
       window.removeEventListener('nativeAdzanEnded', onNativeAdzanEnded);
+      window.removeEventListener('androidAppResumed', onAndroidResumed);
     };
   }, []);
 
-  // Load saved custom Adzan MP3 (Native storage inside APK or IndexedDB on web)
+  // Load saved custom Adzan MP3s (Regular + Subuh)
   useEffect(() => {
-    if (isNativeAndroidApk() && hasNativeAdzanAudio()) {
-      const nativeName = getNativeAdzanAudioName() || localStorage.getItem('customAdzanFileName') || 'Adzan Pilihan.mp3';
-      setAdzanFileLabel(`Tersimpan: ${nativeName}`);
-      setHasCustomAdzan(true);
+    if (isNativeAndroidApk()) {
+      if (hasNativeAdzanAudio()) {
+        const nativeName = getNativeAdzanAudioName() || localStorage.getItem('customAdzanFileName') || 'Adzan Pilihan.mp3';
+        setAdzanFileLabel(`Tersimpan: ${nativeName}`);
+        setHasCustomAdzan(true);
+      }
+      if (hasNativeSubuhAdzanAudio()) {
+        const subuhName = getNativeSubuhAdzanName() || localStorage.getItem('customSubuhAdzanFileName') || 'Adzan Subuh.mp3';
+        setSubuhFileLabel(`Tersimpan: ${subuhName}`);
+        setHasCustomSubuh(true);
+      }
     }
-    loadSavedAdzanFile().then((s) => {
+    loadSavedAdzanFile('regular').then((s) => {
       if (s?.buffer && adzanAudioRef.current) {
         const blobUrl = URL.createObjectURL(new Blob([s.buffer], { type: s.type || 'audio/mpeg' }));
         customAdzanBlobRef.current = blobUrl;
@@ -321,12 +371,26 @@ export default function App() {
         setHasCustomAdzan(true);
       }
     });
+    loadSavedAdzanFile('subuh').then((s) => {
+      if (s?.buffer) {
+        const blobUrl = URL.createObjectURL(new Blob([s.buffer], { type: s.type || 'audio/mpeg' }));
+        customSubuhBlobRef.current = blobUrl;
+        setSubuhFileLabel(`Tersimpan: ${s.name}`);
+        setHasCustomSubuh(true);
+      }
+    });
     return () => {
+      if (adzanFadeTimerRef.current) window.clearInterval(adzanFadeTimerRef.current);
       if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
+      if (customSubuhBlobRef.current) URL.revokeObjectURL(customSubuhBlobRef.current);
     };
   }, []);
 
   const stopWebAdzan = useCallback(() => {
+    if (adzanFadeTimerRef.current) {
+      window.clearInterval(adzanFadeTimerRef.current);
+      adzanFadeTimerRef.current = null;
+    }
     stopNativeAdzanAudio();
     if (adzanAudioRef.current) {
       try {
@@ -339,17 +403,36 @@ export default function App() {
     setAdzanPlayingLabel(null);
   }, []);
 
+  const startWebFadeIn = useCallback((audio: HTMLAudioElement, targetVol: number) => {
+    if (adzanFadeTimerRef.current) {
+      window.clearInterval(adzanFadeTimerRef.current);
+      adzanFadeTimerRef.current = null;
+    }
+    let step = 1;
+    const totalSteps = 10;
+    audio.volume = Math.max(0.05, targetVol * 0.15);
+    adzanFadeTimerRef.current = window.setInterval(() => {
+      step++;
+      const frac = Math.min(1, step / totalSteps);
+      audio.volume = Math.max(0.05, Math.min(1, targetVol * frac));
+      if (step >= totalSteps && adzanFadeTimerRef.current) {
+        window.clearInterval(adzanFadeTimerRef.current);
+        adzanFadeTimerRef.current = null;
+      }
+    }, 220);
+  }, []);
+
   const playWebAdzan = useCallback(
-    async (label: string, isTest = false) => {
+    async (label: string, isTest = false, isSubuh = false) => {
       try {
         setQuranStopSignal((s) => s + 1);
         setActiveStream(null);
         setActiveTvId(null);
         getAudioCtx();
 
-        // Inside Android APK: play natively via MediaPlayer + USAGE_ALARM so it works reliably
-        if (isNativeAndroidApk() && hasNativeAdzanAudio()) {
-          if (playNativeAdzanAudio(label)) {
+        // Inside Android APK: play natively via MediaPlayer + USAGE_ALARM (Subuh file prioritized when Fajr)
+        if (isNativeAndroidApk() && ((isSubuh && hasNativeSubuhAdzanAudio()) || hasNativeAdzanAudio())) {
+          if (playNativeAdzanAudio(label, isSubuh)) {
             setAdzanPlayingLabel(label);
             return;
           }
@@ -358,44 +441,73 @@ export default function App() {
         const audio = adzanAudioRef.current;
         if (!audio) return;
 
-        let savedRecord: Awaited<ReturnType<typeof loadSavedAdzanFile>> | null = null;
-        if (!audio.getAttribute('src')) {
-          savedRecord = await loadSavedAdzanFile();
-          if (savedRecord?.buffer) {
-            if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
-            customAdzanBlobRef.current = URL.createObjectURL(
-              new Blob([savedRecord.buffer], { type: savedRecord.type || 'audio/mpeg' })
-            );
-            audio.src = customAdzanBlobRef.current;
-          } else if (customAdzanDataRef.current) {
-            audio.src = customAdzanDataRef.current;
+        let chosenUrl: string | null = null;
+        let fallbackRecord: Awaited<ReturnType<typeof loadSavedAdzanFile>> | null = null;
+
+        if (isSubuh) {
+          if (customSubuhBlobRef.current) {
+            chosenUrl = customSubuhBlobRef.current;
           } else {
-            setAdzanPlayingLabel(null);
-            playGentleChime();
-            if (isTest) {
-              showToast('Belum ada MP3 dipilih. Nada lembut bawaan diputar.');
+            fallbackRecord = await loadSavedAdzanFile('subuh');
+            if (fallbackRecord?.buffer) {
+              customSubuhBlobRef.current = URL.createObjectURL(
+                new Blob([fallbackRecord.buffer], { type: fallbackRecord.type || 'audio/mpeg' })
+              );
+              chosenUrl = customSubuhBlobRef.current;
             }
-            return;
           }
+        }
+
+        if (!chosenUrl) {
+          if (customAdzanBlobRef.current) {
+            chosenUrl = customAdzanBlobRef.current;
+          } else {
+            fallbackRecord = await loadSavedAdzanFile('regular');
+            if (fallbackRecord?.buffer) {
+              customAdzanBlobRef.current = URL.createObjectURL(
+                new Blob([fallbackRecord.buffer], { type: fallbackRecord.type || 'audio/mpeg' })
+              );
+              chosenUrl = customAdzanBlobRef.current;
+            } else if (customAdzanDataRef.current) {
+              chosenUrl = customAdzanDataRef.current;
+            }
+          }
+        }
+
+        if (!chosenUrl) {
+          setAdzanPlayingLabel(null);
+          playGentleChime(adzanVolume);
+          if (isTest) {
+            showToast('Belum ada MP3 dipilih. Nada lembut bawaan diputar.');
+          }
+          return;
+        }
+
+        if (audio.src !== chosenUrl) {
+          audio.src = chosenUrl;
         }
         audio.muted = false;
         audio.currentTime = 0;
+        startWebFadeIn(audio, adzanVolume);
         try {
           await audio.play();
           setAdzanPlayingLabel(label);
         } catch {
           // Fallback if Android browser/WebView rejects blob: URL inside <audio>
-          if (!savedRecord) savedRecord = await loadSavedAdzanFile();
-          if (savedRecord?.buffer && savedRecord.buffer.byteLength <= 12 * 1024 * 1024) {
+          if (!fallbackRecord) {
+            fallbackRecord = await loadSavedAdzanFile(isSubuh && customSubuhBlobRef.current ? 'subuh' : 'regular');
+          }
+          if (fallbackRecord?.buffer && fallbackRecord.buffer.byteLength <= 12 * 1024 * 1024) {
             const dataUrl = await new Promise<string>((res, rej) => {
               const reader = new FileReader();
               reader.onload = () => res(String(reader.result || ''));
               reader.onerror = () => rej(reader.error);
-              reader.readAsDataURL(new Blob([savedRecord!.buffer!], { type: savedRecord!.type || 'audio/mpeg' }));
+              reader.readAsDataURL(new Blob([fallbackRecord!.buffer!], { type: fallbackRecord!.type || 'audio/mpeg' }));
             });
             if (dataUrl) {
               audio.src = dataUrl;
               audio.currentTime = 0;
+              startWebFadeIn(audio, adzanVolume);
               await audio.play();
               setAdzanPlayingLabel(label);
               return;
@@ -405,13 +517,13 @@ export default function App() {
         }
       } catch {
         setAdzanPlayingLabel(null);
-        playGentleChime();
+        playGentleChime(adzanVolume);
         if (isTest) {
           showToast('Tidak dapat memutar MP3. Nada lembut bawaan diputar.');
         }
       }
     },
-    [showToast]
+    [adzanVolume, showToast, startWebFadeIn]
   );
 
   const pushAndRecord = useCallback(
@@ -436,6 +548,7 @@ export default function App() {
     (newTimings: PrayerTimings, name: string, note: string, locKey: string) => {
       const todayKey = formatDateKey(new Date());
       setTimings(newTimings);
+      setActiveLocKey(locKey);
       setLocationName(name);
       setSourceNote(note);
       localStorage.setItem(
@@ -452,6 +565,7 @@ export default function App() {
       const monthly = locKey ? getMonthlyCachedTimings(locKey, todayKey) : null;
       if (monthly) {
         setTimings(monthly);
+        setActiveLocKey(locKey);
         setLocationName(`${name} (Offline)`);
         setSourceNote(`Mode Offline: Menggunakan jadwal tersimpan akurat untuk tanggal ${todayKey}.`);
         return;
@@ -459,9 +573,10 @@ export default function App() {
       try {
         const raw = localStorage.getItem('cachedTimings');
         if (raw) {
-          const parsed = JSON.parse(raw) as { timings?: PrayerTimings };
+          const parsed = JSON.parse(raw) as { locKey?: string; timings?: PrayerTimings };
           if (parsed.timings) {
             setTimings(parsed.timings);
+            if (parsed.locKey) setActiveLocKey(parsed.locKey);
             setLocationName(`${name} (Cache)`);
             setSourceNote('Mode Offline: Menggunakan cache jadwal terakhir yang tersimpan.');
           }
@@ -891,8 +1006,8 @@ export default function App() {
         if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
           markFired(todayKey, fireId);
           pushAndRecord(`Waktu ${lbl} Telah Tiba`, `Sekarang pukul ${tStr} (${locationName}).`, 'adzan', fireId);
-          if (webSoundMode === 'adzan_file') playWebAdzan(lbl, false);
-          else if (webSoundMode === 'chime') playGentleChime();
+          if (webSoundMode === 'adzan_file') playWebAdzan(lbl, false, k === 'Fajr');
+          else if (webSoundMode === 'chime') playGentleChime(adzanVolume);
         }
 
         if (preAdzanMinutes > 0) {
@@ -911,7 +1026,7 @@ export default function App() {
               'pre-adzan',
               preId
             );
-            if (webSoundMode !== 'silent') playGentleChime();
+            if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
           }
         }
       }
@@ -926,7 +1041,7 @@ export default function App() {
         if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
           markFired(todayKey, fireId);
           pushAndRecord(`Pengingat ${lbl}`, `Masuk waktu ${lbl} (${tStr}).`, 'adzan', fireId);
-          if (webSoundMode !== 'silent') playGentleChime();
+          if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
         }
       }
     };
@@ -955,7 +1070,7 @@ export default function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [alarmsEnabled, initLocation, locationName, playWebAdzan, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
+  }, [adzanVolume, alarmsEnabled, initLocation, locationName, playWebAdzan, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
 
   // Derived minute-level hero & widget metrics
   const derived = useMemo(() => {
@@ -992,15 +1107,25 @@ export default function App() {
       locationName,
       timezoneLabel: regionTimezoneLabel,
       hijriText: derived.hijriSummaryText,
+      hijriOffset,
       weatherText: weatherWidgetText,
+      lat: coords.lat,
+      lon: coords.lon,
       alarmsEnabled,
       preAdzanMinutes,
       webSoundMode,
+      adzanVolume,
       timings,
+      monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
     });
   }, [
+    activeLocKey,
+    adzanVolume,
     alarmsEnabled,
+    coords.lat,
+    coords.lon,
     derived.hijriSummaryText,
+    hijriOffset,
     locationName,
     preAdzanMinutes,
     regionTimezoneLabel,
@@ -1019,6 +1144,23 @@ export default function App() {
         ...prev,
         dateKey: formatDateKey(new Date()),
         prayersDone: { ...prev.prayersDone, [key]: !prev.prayersDone[key] },
+      };
+      saveDailyIbadah(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSunnahDone = useCallback((key: SunnahIbadahKey) => {
+    setDailyIbadah((prev) => {
+      const next: DailyIbadahState = {
+        ...prev,
+        dateKey: formatDateKey(new Date()),
+        sunnahDone: {
+          dhuha: prev.sunnahDone?.dhuha ?? false,
+          tahajud: prev.sunnahDone?.tahajud ?? false,
+          rawatib: prev.sunnahDone?.rawatib ?? false,
+          [key]: !(prev.sunnahDone?.[key] ?? false),
+        },
       };
       saveDailyIbadah(next);
       return next;
@@ -1406,21 +1548,31 @@ export default function App() {
       locationName,
       timezoneLabel: regionTimezoneLabel,
       hijriText: derived.hijriSummaryText,
+      hijriOffset,
       weatherText: weatherWidgetText,
+      lat: coords.lat,
+      lon: coords.lon,
       alarmsEnabled,
       preAdzanMinutes,
       webSoundMode,
+      adzanVolume,
       timings,
+      monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
     });
     const synced = refreshNativeAndroidWidget();
     showToast(
       synced
-        ? 'Widget layar depan Android disinkronkan (jadwal & cuaca)'
-        : 'Pratinjau widget disinkronkan dengan jadwal & cuaca terbaru'
+        ? 'Widget layar depan Android disinkronkan (jam, tanggal, jadwal & cuaca)'
+        : 'Pratinjau widget disinkronkan dengan jam, jadwal & cuaca terbaru'
     );
   }, [
+    activeLocKey,
+    adzanVolume,
     alarmsEnabled,
+    coords.lat,
+    coords.lon,
     derived.hijriSummaryText,
+    hijriOffset,
     locationName,
     preAdzanMinutes,
     regionTimezoneLabel,
@@ -1431,10 +1583,17 @@ export default function App() {
   ]);
 
   const handleOpenPushCenter = useCallback(() => setPushDrawerOpen(true), []);
-  const handleClosePushCenter = useCallback(() => setPushDrawerOpen(false), []);
   const handleChangeSoundMode = useCallback((m: 'adzan_file' | 'chime' | 'silent') => {
     setWebSoundMode(m);
     localStorage.setItem('webSoundMode', m);
+  }, []);
+  const handleChangeAdzanVolume = useCallback((vol: number) => {
+    const clamped = Math.min(1, Math.max(0.1, Number(vol.toFixed(2))));
+    setAdzanVolume(clamped);
+    localStorage.setItem('adzanVolume', String(clamped));
+    if (adzanAudioRef.current) {
+      adzanAudioRef.current.volume = clamped;
+    }
   }, []);
   const handleSelectKemenagCity = useCallback(
     (id: string, name: string) => loadByKemenagCity(id, name, null, null),
@@ -1444,62 +1603,145 @@ export default function App() {
     (lat: number, lon: number, name: string) => loadByCoords(lat, lon, name, true),
     [loadByCoords]
   );
-  const handlePickAdzanFile = useCallback(async (file: File) => {
-    const prevLabel = adzanFileLabel;
-    setAdzanFileLabel(`Memproses: ${file.name}...`);
-    try {
-      const { buffer, mimeType } = await saveCustomAdzanFile(file);
-      if (isNativeAndroidApk() && !hasNativeAdzanAudio() && buffer.byteLength <= 12 * 1024 * 1024) {
-        const dataUrl = await new Promise<string>((res) => {
-          const reader = new FileReader();
-          reader.onload = () => res(String(reader.result || ''));
-          reader.onerror = () => res('');
-          reader.readAsDataURL(new Blob([buffer], { type: mimeType }));
-        });
-        if (dataUrl) saveNativeAdzanBase64(file.name, dataUrl);
+
+  const handlePickAdzanFile = useCallback(
+    async (file: File, slot: AdzanSlotTarget = 'regular') => {
+      const isSubuh = slot === 'subuh';
+      const prevLabel = isSubuh ? subuhFileLabel : adzanFileLabel;
+      if (isSubuh) setSubuhFileLabel(`Memproses: ${file.name}...`);
+      else setAdzanFileLabel(`Memproses: ${file.name}...`);
+
+      try {
+        const { buffer, mimeType } = await saveCustomAdzanFile(file, slot);
+        if (isNativeAndroidApk() && buffer.byteLength <= 12 * 1024 * 1024) {
+          const alreadyNative = isSubuh ? hasNativeSubuhAdzanAudio() : hasNativeAdzanAudio();
+          if (!alreadyNative) {
+            const dataUrl = await new Promise<string>((res) => {
+              const reader = new FileReader();
+              reader.onload = () => res(String(reader.result || ''));
+              reader.onerror = () => res('');
+              reader.readAsDataURL(new Blob([buffer], { type: mimeType }));
+            });
+            if (dataUrl) {
+              if (isSubuh) saveNativeSubuhAdzanBase64(file.name, dataUrl);
+              else saveNativeAdzanBase64(file.name, dataUrl);
+            }
+          }
+        }
+
+        const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mimeType }));
+        if (isSubuh) {
+          if (customSubuhBlobRef.current) URL.revokeObjectURL(customSubuhBlobRef.current);
+          customSubuhBlobRef.current = blobUrl;
+          localStorage.setItem('customSubuhAdzanFileName', file.name);
+          setSubuhFileLabel(`Tersimpan: ${file.name}`);
+          setHasCustomSubuh(true);
+          showToast(`Adzan Subuh "${file.name}" tersimpan.`);
+        } else {
+          if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
+          customAdzanBlobRef.current = blobUrl;
+          if (adzanAudioRef.current) {
+            adzanAudioRef.current.src = blobUrl;
+            adzanAudioRef.current.load();
+          }
+          localStorage.setItem('customAdzanFileName', file.name);
+          setAdzanFileLabel(`Tersimpan: ${file.name}`);
+          setHasCustomAdzan(true);
+          showToast(`"${file.name}" tersimpan. Klik Tes Adzan untuk mencoba.`);
+        }
+      } catch {
+        if (isNativeAndroidApk() && (isSubuh ? hasNativeSubuhAdzanAudio() : hasNativeAdzanAudio())) {
+          const nativeName = (isSubuh ? getNativeSubuhAdzanName() : getNativeAdzanAudioName()) || file.name;
+          if (isSubuh) {
+            localStorage.setItem('customSubuhAdzanFileName', nativeName);
+            setSubuhFileLabel(`Tersimpan: ${nativeName}`);
+            setHasCustomSubuh(true);
+            showToast(`Adzan Subuh "${nativeName}" tersimpan di APK.`);
+          } else {
+            localStorage.setItem('customAdzanFileName', nativeName);
+            setAdzanFileLabel(`Tersimpan: ${nativeName}`);
+            setHasCustomAdzan(true);
+            showToast(`"${nativeName}" tersimpan di APK. Klik Tes Adzan untuk mencoba.`);
+          }
+        } else {
+          if (isSubuh) setSubuhFileLabel(prevLabel);
+          else setAdzanFileLabel(prevLabel);
+          showToast('Gagal membaca file audio. Pilih file MP3/M4A/WAV dari memori HP.');
+        }
       }
-      if (customAdzanBlobRef.current) URL.revokeObjectURL(customAdzanBlobRef.current);
-      const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mimeType }));
-      customAdzanBlobRef.current = blobUrl;
+    },
+    [adzanFileLabel, showToast, subuhFileLabel]
+  );
+
+  const handleClearAdzanFile = useCallback(
+    async (slot: AdzanSlotTarget = 'regular') => {
+      if (slot === 'subuh') {
+        clearNativeSubuhAdzanAudio();
+        await clearSavedAdzanFile('subuh');
+        if (customSubuhBlobRef.current) {
+          URL.revokeObjectURL(customSubuhBlobRef.current);
+          customSubuhBlobRef.current = null;
+        }
+        localStorage.removeItem('customSubuhAdzanFileName');
+        setSubuhFileLabel('Default (Ikut Adzan Utama)');
+        setHasCustomSubuh(false);
+        showToast('Audio Adzan Subuh dikembalikan ke default');
+        return;
+      }
+
+      clearNativeAdzanAudio();
+      await clearSavedAdzanFile('regular');
+      if (customAdzanBlobRef.current) {
+        URL.revokeObjectURL(customAdzanBlobRef.current);
+        customAdzanBlobRef.current = null;
+      }
+      localStorage.removeItem('customAdzanDataUrl');
+      localStorage.removeItem('customAdzanFileName');
       if (adzanAudioRef.current) {
-        adzanAudioRef.current.src = blobUrl;
+        adzanAudioRef.current.removeAttribute('src');
         adzanAudioRef.current.load();
       }
-      localStorage.setItem('customAdzanFileName', file.name);
-      setAdzanFileLabel(`Tersimpan: ${file.name}`);
-      setHasCustomAdzan(true);
-      showToast(`"${file.name}" tersimpan. Klik Tes Adzan untuk mencoba.`);
-    } catch {
-      if (isNativeAndroidApk() && hasNativeAdzanAudio()) {
-        const nativeName = getNativeAdzanAudioName() || file.name;
-        localStorage.setItem('customAdzanFileName', nativeName);
-        setAdzanFileLabel(`Tersimpan: ${nativeName}`);
-        setHasCustomAdzan(true);
-        showToast(`"${nativeName}" tersimpan di APK. Klik Tes Adzan untuk mencoba.`);
-      } else {
-        setAdzanFileLabel(prevLabel);
-        showToast('Gagal membaca file audio. Pilih file MP3/M4A/WAV dari memori HP.');
-      }
-    }
-  }, [adzanFileLabel, showToast]);
+      setAdzanFileLabel('Belum dipilih (Nada Lembut)');
+      setHasCustomAdzan(false);
+      showToast('Audio adzan utama dikembalikan ke nada lembut');
+    },
+    [showToast]
+  );
 
-  const handleClearAdzanFile = useCallback(async () => {
-    clearNativeAdzanAudio();
-    await clearSavedAdzanFile();
-    if (customAdzanBlobRef.current) {
-      URL.revokeObjectURL(customAdzanBlobRef.current);
-      customAdzanBlobRef.current = null;
+  const handleExportBackup = useCallback(() => {
+    try {
+      const json = buildAppBackupJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `muslim-companion-backup-${formatDateKey(new Date())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Cadangan data berhasil diunduh (.json)');
+    } catch {
+      showToast('Gagal membuat file cadangan.');
     }
-    localStorage.removeItem('customAdzanDataUrl');
-    localStorage.removeItem('customAdzanFileName');
-    if (adzanAudioRef.current) {
-      adzanAudioRef.current.removeAttribute('src');
-      adzanAudioRef.current.load();
-    }
-    setAdzanFileLabel('Belum dipilih (Nada Lembut)');
-    setHasCustomAdzan(false);
-    showToast('Audio adzan dikembalikan ke nada lembut');
   }, [showToast]);
+
+  const handleImportBackup = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const { restoredKeys } = restoreAppBackupJson(text);
+        showToast(`Memulihkan ${restoredKeys} data ibadah & pengaturan...`);
+        window.setTimeout(() => {
+          window.location.reload();
+        }, 650);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'File cadangan tidak valid.';
+        showToast(msg);
+      }
+    },
+    [showToast]
+  );
 
   const handleTestSound = useCallback(async () => {
     getAudioCtx();
@@ -1507,8 +1749,8 @@ export default function App() {
     setNotifPerm(perm);
     const willPlayNative =
       isNativeAndroidApk() && webSoundMode === 'adzan_file' && hasNativeAdzanAudio();
-    if (webSoundMode === 'adzan_file') await playWebAdzan('Tes', true);
-    else if (webSoundMode === 'chime') playGentleChime();
+    if (webSoundMode === 'adzan_file') await playWebAdzan('Tes', true, false);
+    else if (webSoundMode === 'chime') playGentleChime(adzanVolume);
     if (willPlayNative) {
       const entry: PushNotificationEntry = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1530,7 +1772,7 @@ export default function App() {
         'system'
       );
     }
-  }, [playWebAdzan, pushAndRecord, webSoundMode]);
+  }, [adzanVolume, playWebAdzan, pushAndRecord, webSoundMode]);
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = useMemo(() => [
     { id: 'sholat', label: 'Sholat', icon: <Watch className="w-5 h-5" /> },
@@ -1773,7 +2015,7 @@ export default function App() {
                 <RealtimeWidgetHub
                   locationName={locationName}
                   regionTimezoneLabel={regionTimezoneLabel}
-                  hijriText={derived.hijriSummaryText}
+                  hijriOffset={hijriOffset}
                   timings={timings}
                   dailyIbadah={dailyIbadah}
                   qiblaBearing={qiblaBearing}
@@ -1782,6 +2024,7 @@ export default function App() {
                   weatherLoading={weatherLoading}
                   onRefreshWeather={handleRefreshWeather}
                   onTogglePrayerDone={handleTogglePrayerDone}
+                  onToggleSunnahDone={handleToggleSunnahDone}
                   onOpenPushCenter={handleOpenPushCenter}
                   onSyncHomeWidget={handleSyncHomeWidget}
                 />
@@ -1798,8 +2041,11 @@ export default function App() {
                   selectedPresetValue={selectedPresetValue}
                   alarmsEnabled={alarmsEnabled}
                   webSoundMode={webSoundMode}
+                  adzanVolume={adzanVolume}
                   adzanFileLabel={adzanFileLabel}
                   hasCustomAdzan={hasCustomAdzan}
+                  subuhFileLabel={subuhFileLabel}
+                  hasCustomSubuh={hasCustomSubuh}
                   adzanPlayingLabel={adzanPlayingLabel}
                   onSelectPreset={loadPreset}
                   onUseGps={handleUseGps}
@@ -1807,37 +2053,43 @@ export default function App() {
                   onSelectCoords={handleSelectCoords}
                   onToggleAlarms={handleToggleAlarms}
                   onChangeSoundMode={handleChangeSoundMode}
+                  onChangeAdzanVolume={handleChangeAdzanVolume}
                   onPickAdzanFile={handlePickAdzanFile}
                   onClearAdzanFile={handleClearAdzanFile}
                   onTestSound={handleTestSound}
                   onStopAdzan={stopWebAdzan}
+                  onExportBackup={handleExportBackup}
+                  onImportBackup={handleImportBackup}
                   onToast={showToast}
                 />
               </div>
             </div>
           )}
 
-          {activeTab === 'quran' && (
-            <QuranPanel
-              onBeforePlayAudio={() => {
-                stopWebAdzan();
-                setActiveStream(null);
-                setActiveTvId(null);
-              }}
-              onAyahBookmarked={() => {
-                setDailyIbadah((prev) => {
-                  const next = {
-                    ...prev,
-                    dateKey: formatDateKey(new Date()),
-                    quranReadToday: prev.quranReadToday + 1,
-                  };
-                  saveDailyIbadah(next);
-                  return next;
-                });
-              }}
-              onToast={showToast}
-              stopSignal={quranStopSignal}
-            />
+          {(activeTab === 'quran' || hasOpenedQuran) && (
+            <div className={activeTab === 'quran' ? 'block' : 'hidden'}>
+              <QuranPanel
+                quranReadToday={dailyIbadah.quranReadToday}
+                onBeforePlayAudio={() => {
+                  stopWebAdzan();
+                  setActiveStream(null);
+                  setActiveTvId(null);
+                }}
+                onAyahBookmarked={() => {
+                  setDailyIbadah((prev) => {
+                    const next = {
+                      ...prev,
+                      dateKey: formatDateKey(new Date()),
+                      quranReadToday: prev.quranReadToday + 1,
+                    };
+                    saveDailyIbadah(next);
+                    return next;
+                  });
+                }}
+                onToast={showToast}
+                stopSignal={quranStopSignal}
+              />
+            </div>
           )}
 
           {activeTab === 'kalender' && (

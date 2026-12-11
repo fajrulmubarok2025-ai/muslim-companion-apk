@@ -3,16 +3,25 @@ package com.fajrulmubarok.muslimcompanion
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.floor
 
 data class StoredPrayerSchedule(
     val locationName: String,
     val timezoneLabel: String,
     val hijriText: String,
+    val hijriOffset: Int,
     val weatherText: String,
+    val lat: Double?,
+    val lon: Double?,
     val alarmsEnabled: Boolean,
     val preAdzanMinutes: Int,
     val webSoundMode: String,
+    val adzanVolume: Float,
     val imsak: String,
     val subuh: String,
     val terbit: String,
@@ -30,13 +39,36 @@ data class NextPrayerEntry(
     val triggerAtMillis: Long
 )
 
+data class IndonesianHijriSummary(
+    val kicker: String,
+    val hijriLabel: String,
+    val pasaranLabel: String,
+    val gregorianLabel: String
+)
+
 object PrayerStorage {
     private const val PREF_NAME = "MuslimCompanionPrefs"
     private const val KEY_JSON = "prayer_schedule_json"
+    private const val KEY_WEATHER_OVERRIDE = "widget_weather_override"
     private const val KEY_ADZAN_NAME = "custom_adzan_file_name"
+    private const val KEY_SUBUH_NAME = "custom_adzan_subuh_file_name"
     private const val FILE_CUSTOM_ADZAN = "custom_adzan_audio"
+    private const val FILE_SUBUH_ADZAN = "custom_adzan_subuh_audio"
+
+    private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
+    private val MONTHS_ID = arrayOf(
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    )
+    private val HIJRI_MONTHS = arrayOf(
+        "Muharram", "Safar", "Rabiul Awal", "Rabiul Akhir",
+        "Jumadil Awal", "Jumadil Akhir", "Rajab", "Sya'ban",
+        "Ramadhan", "Syawal", "Dzulqa'dah", "Dzulhijjah"
+    )
+    private val PASARAN_CYCLE = arrayOf("Wage", "Kliwon", "Legi", "Pahing", "Pon")
 
     fun getCustomAdzanFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_ADZAN)
+    fun getSubuhAdzanFile(context: Context): File = File(context.filesDir, FILE_SUBUH_ADZAN)
 
     fun getCustomAdzanName(context: Context): String {
         val f = getCustomAdzanFile(context)
@@ -49,6 +81,20 @@ object PrayerStorage {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ADZAN_NAME, name)
+            .apply()
+    }
+
+    fun getSubuhAdzanName(context: Context): String {
+        val f = getSubuhAdzanFile(context)
+        if (!f.exists() || f.length() <= 0L) return ""
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SUBUH_NAME, "Adzan Subuh.mp3") ?: "Adzan Subuh.mp3"
+    }
+
+    fun setSubuhAdzanName(context: Context, name: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SUBUH_NAME, name)
             .apply()
     }
 
@@ -65,27 +111,71 @@ object PrayerStorage {
             .apply()
     }
 
+    fun clearSubuhAdzan(context: Context) {
+        try {
+            val f = getSubuhAdzanFile(context)
+            if (f.exists()) f.delete()
+        } catch (_: Exception) {
+            // ignore
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SUBUH_NAME)
+            .apply()
+    }
+
     fun saveFromJson(context: Context, jsonStr: String) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_JSON, jsonStr)
+            .remove(KEY_WEATHER_OVERRIDE)
             .apply()
     }
 
+    fun updateWeatherOverride(context: Context, weatherText: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WEATHER_OVERRIDE, weatherText)
+            .apply()
+    }
+
+    fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        return sdf.format(Date(nowMillis))
+    }
+
     fun load(context: Context): StoredPrayerSchedule? {
-        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_JSON, null) ?: return null
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_JSON, null) ?: return null
         return try {
             val obj = JSONObject(raw)
-            val timings = obj.optJSONObject("timings") ?: JSONObject()
+            val dateKey = todayDateKey()
+            val monthly = obj.optJSONObject("monthlyDays")
+            val dayTimings = monthly?.optJSONObject(dateKey)
+            val timings = dayTimings ?: obj.optJSONObject("timings") ?: JSONObject()
+
+            val weatherOverride = prefs.getString(KEY_WEATHER_OVERRIDE, null)
+            val weatherText = if (!weatherOverride.isNullOrBlank()) {
+                weatherOverride
+            } else {
+                obj.optString("weatherText", "")
+            }
+
+            val lat = if (obj.has("lat") && !obj.isNull("lat")) obj.optDouble("lat") else null
+            val lon = if (obj.has("lon") && !obj.isNull("lon")) obj.optDouble("lon") else null
+
             StoredPrayerSchedule(
                 locationName = obj.optString("locationName", "Muslim Companion"),
                 timezoneLabel = obj.optString("timezoneLabel", ""),
                 hijriText = obj.optString("hijriText", ""),
-                weatherText = obj.optString("weatherText", ""),
+                hijriOffset = obj.optInt("hijriOffset", 0),
+                weatherText = weatherText,
+                lat = lat?.takeIf { !it.isNaN() },
+                lon = lon?.takeIf { !it.isNaN() },
                 alarmsEnabled = obj.optBoolean("alarmsEnabled", true),
                 preAdzanMinutes = obj.optInt("preAdzanMinutes", 10),
                 webSoundMode = obj.optString("webSoundMode", "adzan_file"),
+                adzanVolume = obj.optDouble("adzanVolume", 1.0).toFloat().coerceIn(0.1f, 1.0f),
                 imsak = timings.optString("Imsak", "--:--"),
                 subuh = timings.optString("Fajr", "--:--"),
                 terbit = timings.optString("Sunrise", "--:--"),
@@ -132,5 +222,82 @@ object PrayerStorage {
         }
         val tmr = parseTimeToday(schedule.subuh, 1) ?: return null
         return NextPrayerEntry("Fajr", "Subuh", schedule.subuh, tmr)
+    }
+
+    fun buildIndonesianDates(
+        schedule: StoredPrayerSchedule?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): IndonesianHijriSummary {
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dowName = DAYS_ID[nowCal.get(Calendar.DAY_OF_WEEK) - 1]
+        val monthName = MONTHS_ID[nowCal.get(Calendar.MONTH)]
+        val gregorianLabel = "$dowName, ${nowCal.get(Calendar.DAY_OF_MONTH)} $monthName ${nowCal.get(Calendar.YEAR)}"
+
+        var afterMaghrib = false
+        if (schedule != null) {
+            val maghribMs = parseTimeToday(schedule.maghrib, 0)
+            if (maghribMs != null && nowMillis >= maghribMs) {
+                afterMaghrib = true
+            }
+        }
+
+        val offset = schedule?.hijriOffset ?: 0
+        val extraDays = if (afterMaghrib) 1 else 0
+
+        val hijriCal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, offset + extraDays)
+        }
+        val (hy, hm, hd) = gregorianToHijriTabular(
+            hijriCal.get(Calendar.YEAR),
+            hijriCal.get(Calendar.MONTH) + 1,
+            hijriCal.get(Calendar.DAY_OF_MONTH)
+        )
+        val hijriMonthName = HIJRI_MONTHS[(hm - 1).coerceIn(0, 11)]
+        val hijriLabel = "$hd $hijriMonthName $hy H"
+
+        val pasCal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            if (afterMaghrib) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val pasDayName = DAYS_ID[pasCal.get(Calendar.DAY_OF_WEEK) - 1]
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(pasCal.get(Calendar.YEAR), pasCal.get(Calendar.MONTH), pasCal.get(Calendar.DAY_OF_MONTH))
+        }
+        val epochDays = utcCal.timeInMillis / 86_400_000L
+        val pasIdx = (((epochDays % 5L).toInt() + 5) % 5)
+        val pasaranLabel = "$pasDayName ${PASARAN_CYCLE[pasIdx]}"
+
+        return IndonesianHijriSummary(
+            kicker = if (afterMaghrib) "Malam Hijriah" else "Kalender Hijriah",
+            hijriLabel = hijriLabel,
+            pasaranLabel = pasaranLabel,
+            gregorianLabel = gregorianLabel
+        )
+    }
+
+    private fun gregorianToHijriTabular(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {
+        var day = gd
+        var month = gm
+        var year = gy
+        if (month < 3) {
+            year -= 1
+            month += 12
+        }
+        val a = year / 100
+        val b = 2 - a + (a / 4)
+        val jd = floor(365.25 * (year + 4716)) + floor(30.6001 * (month + 1)) + day + b - 1524
+        val iy0 = 10631.0 / 30.0
+        var z = jd - 1948084.0
+        val cyc = floor(z / 10631.0)
+        z -= 10631.0 * cyc
+        val j = floor((z - 8.01 / 60.0) / iy0)
+        val iy = (30.0 * cyc + j).toInt()
+        z -= floor(j * iy0 + 8.01 / 60.0)
+        var im = floor((z + 28.5001) / 29.5).toInt()
+        if (im == 13) im = 12
+        val id = (z - floor(29.5001 * im - 29.0)).toInt().coerceIn(1, 30)
+        return Triple(iy, im.coerceIn(1, 12), id)
     }
 }

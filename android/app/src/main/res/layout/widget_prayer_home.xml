@@ -7,10 +7,11 @@
     android:orientation="vertical"
     android:padding="12dp">
 
+    <!-- Top Hero Row: Clock + Masehi Date + Location (Left) | Hijri + Pasaran (Right) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
+        android:gravity="top"
         android:orientation="horizontal">
 
         <LinearLayout
@@ -19,93 +20,182 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/widget_location"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Muslim Companion"
-                android:textColor="#ECFDF5"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:gravity="bottom"
+                android:orientation="horizontal">
+
+                <TextClock
+                    android:id="@+id/widget_clock"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="HH:mm"
+                    android:format24Hour="HH:mm"
+                    android:includeFontPadding="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="25sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_tz"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_marginBottom="2dp"
+                    android:text="WIB"
+                    android:textColor="#A7F3D0"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
-                android:id="@+id/widget_hijri"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Buka aplikasi untuk sinkron jadwal"
-                android:textColor="#A7F3D0"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/widget_weather"
+                android:id="@+id/widget_gregorian_date"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Cuaca: --°C"
-                android:textColor="#BAE6FD"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                android:text="Jadwal Sholat Harian"
+                android:textColor="#ECFDF5"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/widget_location"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Muslim Companion"
+                android:textColor="#A7F3D0"
+                android:textSize="10sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/widget_refresh_btn"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_cell_bg"
-            android:paddingLeft="10dp"
-            android:paddingTop="6dp"
-            android:paddingRight="10dp"
-            android:paddingBottom="6dp"
-            android:text="Segarkan"
-            android:textColor="#ECFDF5"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_hijri_kicker"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Kalender Hijriah"
+                android:textColor="#A7F3D0"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/widget_hijri"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Muslim Companion"
+                android:textColor="#FDE68A"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_pasaran"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="#D1FAE5"
+                android:textSize="10sp" />
+        </LinearLayout>
     </LinearLayout>
 
+    <!-- Hairline Divider (RemoteViews-safe TextView) -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="7dp"
+        android:layout_marginBottom="7dp"
+        android:background="#26FFFFFF" />
+
+    <!-- Middle Strip: Weather Chip + Refresh (Left) | Next Prayer Highlight (Right) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="@drawable/widget_cell_bg"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingLeft="10dp"
-        android:paddingTop="6dp"
-        android:paddingRight="10dp"
-        android:paddingBottom="6dp">
+        android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_next_title"
+        <LinearLayout
+            android:id="@+id/widget_weather_chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_weather_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="4dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="4dp">
+
+            <TextView
+                android:id="@+id/widget_weather"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:maxWidth="148dp"
+                android:text="Cuaca · --°C"
+                android:textColor="#ECFDF5"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_refresh_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="↻"
+                android:textColor="#A7F3D0"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Sholat Berikutnya"
-            android:textColor="#D1FAE5"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_next_time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="--:--"
-            android:textColor="#FDE68A"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/widget_next_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Berikutnya"
+                android:textColor="#FDE68A"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_next_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="--:--"
+                android:textColor="#FDE68A"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
+    <!-- Bottom 5 Prayer Time Cells -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="7dp"
         android:layout_weight="1"
         android:orientation="horizontal">
 
@@ -124,14 +214,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Subuh"
-                android:textColor="#CBD5E1"
+                android:textColor="#D1FAE5"
                 android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/widget_subuh_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
                 android:text="--:--"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -153,14 +243,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Dzuhur"
-                android:textColor="#CBD5E1"
+                android:textColor="#D1FAE5"
                 android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/widget_dzuhur_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
                 android:text="--:--"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -182,14 +272,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Ashar"
-                android:textColor="#CBD5E1"
+                android:textColor="#D1FAE5"
                 android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/widget_ashar_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
                 android:text="--:--"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -211,14 +301,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Maghrib"
-                android:textColor="#CBD5E1"
+                android:textColor="#D1FAE5"
                 android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/widget_maghrib_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
                 android:text="--:--"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -239,14 +329,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Isya"
-                android:textColor="#CBD5E1"
+                android:textColor="#D1FAE5"
                 android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/widget_isya_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
                 android:text="--:--"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"

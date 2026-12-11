@@ -1,7 +1,10 @@
 import type {
+  AdzanSlotTarget,
   DailyIbadahState,
+  IbadahHistoryEntry,
   PrayerTimings,
   PushNotificationEntry,
+  SunnahIbadahKey,
   SurahDetail,
   WajibPrayerKey,
 } from '../types/app';
@@ -15,38 +18,128 @@ const DEFAULT_PRAYERS_DONE: Record<WajibPrayerKey, boolean> = {
   Isha: false,
 };
 
+const DEFAULT_SUNNAH_DONE: Record<SunnahIbadahKey, boolean> = {
+  dhuha: false,
+  tahajud: false,
+  rawatib: false,
+};
+
+const HISTORY_STORAGE_KEY = 'ibadahHistoryLog';
+
+function syncHistoryEntry(state: DailyIbadahState): void {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const map = (raw ? JSON.parse(raw) : {}) as Record<string, IbadahHistoryEntry>;
+    const wajibCount = Object.values(state.prayersDone).filter(Boolean).length;
+    const sunnahCount = Object.values(state.sunnahDone || DEFAULT_SUNNAH_DONE).filter(Boolean).length;
+    map[state.dateKey] = {
+      dateKey: state.dateKey,
+      wajibCount,
+      sunnahCount,
+      dzikir: state.dzikirToday,
+      quranRead: state.quranReadToday,
+    };
+    const sortedKeys = Object.keys(map).sort();
+    while (sortedKeys.length > 45) {
+      const oldest = sortedKeys.shift();
+      if (oldest) delete map[oldest];
+    }
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadDailyIbadah(): DailyIbadahState {
   const todayKey = formatDateKey(new Date());
   try {
     const raw = localStorage.getItem('dailyIbadahLog');
     if (raw) {
-      const parsed = JSON.parse(raw) as DailyIbadahState;
+      const parsed = JSON.parse(raw) as Partial<DailyIbadahState>;
       if (parsed.dateKey === todayKey) {
-        return {
+        const normalized: DailyIbadahState = {
           dateKey: todayKey,
           prayersDone: { ...DEFAULT_PRAYERS_DONE, ...parsed.prayersDone },
+          sunnahDone: { ...DEFAULT_SUNNAH_DONE, ...parsed.sunnahDone },
           dzikirToday: parsed.dzikirToday || 0,
           quranReadToday: parsed.quranReadToday || 0,
         };
+        syncHistoryEntry(normalized);
+        return normalized;
       }
     }
   } catch {
     // ignore corrupted cache
   }
-  return {
+  const fresh: DailyIbadahState = {
     dateKey: todayKey,
     prayersDone: { ...DEFAULT_PRAYERS_DONE },
+    sunnahDone: { ...DEFAULT_SUNNAH_DONE },
     dzikirToday: 0,
     quranReadToday: 0,
   };
+  return fresh;
 }
 
 export function saveDailyIbadah(state: DailyIbadahState): void {
   try {
     localStorage.setItem('dailyIbadahLog', JSON.stringify(state));
+    syncHistoryEntry(state);
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function getWeeklyIbadahStats(todayState: DailyIbadahState): {
+  days: Array<{ dateKey: string; shortLabel: string; wajibCount: number; isToday: boolean }>;
+  streakDays: number;
+} {
+  let map: Record<string, IbadahHistoryEntry> = {};
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (raw) map = JSON.parse(raw) as Record<string, IbadahHistoryEntry>;
+  } catch {
+    map = {};
+  }
+
+  const todayWajib = Object.values(todayState.prayersDone).filter(Boolean).length;
+  map[todayState.dateKey] = {
+    dateKey: todayState.dateKey,
+    wajibCount: todayWajib,
+    sunnahCount: Object.values(todayState.sunnahDone || DEFAULT_SUNNAH_DONE).filter(Boolean).length,
+    dzikir: todayState.dzikirToday,
+    quranRead: todayState.quranReadToday,
+  };
+
+  const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+  const now = new Date();
+  const days: Array<{ dateKey: string; shortLabel: string; wajibCount: number; isToday: boolean }> = [];
+
+  for (let offset = 6; offset >= 0; offset--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+    const key = formatDateKey(d);
+    const entry = map[key];
+    days.push({
+      dateKey: key,
+      shortLabel: dayNames[d.getDay()],
+      wajibCount: entry ? Math.min(5, Math.max(0, entry.wajibCount)) : 0,
+      isToday: offset === 0,
+    });
+  }
+
+  let streakDays = 0;
+  const startOffset = todayWajib === 5 ? 0 : 1;
+  for (let off = startOffset; off < 45; off++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - off);
+    const entry = map[formatDateKey(d)];
+    if (entry && entry.wajibCount >= 5) {
+      streakDays++;
+    } else {
+      break;
+    }
+  }
+
+  return { days, streakDays };
 }
 
 export function loadPushHistory(): PushNotificationEntry[] {
@@ -94,6 +187,18 @@ export function getMonthlyCachedTimings(locKey: string, dateKey: string): Prayer
       { days?: Record<string, PrayerTimings> }
     >;
     return store[locKey]?.days?.[dateKey] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function getMonthlyScheduleDaysMap(locKey: string): Record<string, PrayerTimings> | null {
+  try {
+    const store = JSON.parse(localStorage.getItem('cachedMonthlySchedules') || '{}') as Record<
+      string,
+      { days?: Record<string, PrayerTimings> }
+    >;
+    return store[locKey]?.days || null;
   } catch {
     return null;
   }
@@ -200,6 +305,10 @@ function openAdzanDB(): Promise<IDBDatabase> {
   });
 }
 
+function slotKey(slot: AdzanSlotTarget): string {
+  return slot === 'subuh' ? 'customAdzanSubuh' : 'customAdzan';
+}
+
 export function inferAudioMimeType(fileName: string, rawType?: string): string {
   if (rawType && rawType.startsWith('audio/') && rawType !== 'audio/mp3') return rawType;
   const lower = fileName.toLowerCase();
@@ -213,7 +322,10 @@ export function inferAudioMimeType(fileName: string, rawType?: string): string {
   return 'audio/mpeg';
 }
 
-export async function saveCustomAdzanFile(file: File): Promise<{ buffer: ArrayBuffer; mimeType: string }> {
+export async function saveCustomAdzanFile(
+  file: File,
+  slot: AdzanSlotTarget = 'regular'
+): Promise<{ buffer: ArrayBuffer; mimeType: string }> {
   const buffer = await file.arrayBuffer();
   if (!buffer || buffer.byteLength === 0) {
     throw new Error('File audio kosong atau tidak dapat dibaca');
@@ -224,7 +336,7 @@ export async function saveCustomAdzanFile(file: File): Promise<{ buffer: ArrayBu
     const tx = db.transaction('audio', 'readwrite');
     tx.objectStore('audio').put(
       { name: file.name, type: mimeType, buffer },
-      'customAdzan'
+      slotKey(slot)
     );
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
@@ -232,7 +344,7 @@ export async function saveCustomAdzanFile(file: File): Promise<{ buffer: ArrayBu
   return { buffer, mimeType };
 }
 
-export async function loadSavedAdzanFile(): Promise<{
+export async function loadSavedAdzanFile(slot: AdzanSlotTarget = 'regular'): Promise<{
   name: string;
   type: string;
   buffer?: ArrayBuffer;
@@ -241,7 +353,7 @@ export async function loadSavedAdzanFile(): Promise<{
   try {
     const db = await openAdzanDB();
     return await new Promise((res) => {
-      const rq = db.transaction('audio', 'readonly').objectStore('audio').get('customAdzan');
+      const rq = db.transaction('audio', 'readonly').objectStore('audio').get(slotKey(slot));
       rq.onsuccess = () => res(rq.result || null);
       rq.onerror = () => res(null);
     });
@@ -250,16 +362,82 @@ export async function loadSavedAdzanFile(): Promise<{
   }
 }
 
-export async function clearSavedAdzanFile(): Promise<void> {
+export async function clearSavedAdzanFile(slot: AdzanSlotTarget = 'regular'): Promise<void> {
   try {
     const db = await openAdzanDB();
     await new Promise<void>((res) => {
       const tx = db.transaction('audio', 'readwrite');
-      tx.objectStore('audio').delete('customAdzan');
+      tx.objectStore('audio').delete(slotKey(slot));
       tx.oncomplete = () => res();
       tx.onerror = () => res();
     });
   } catch {
     // ignore
   }
+}
+
+const BACKUP_KEYS = [
+  'userName',
+  'hijriOffset',
+  'appThemeMode',
+  'dailyIbadahLog',
+  HISTORY_STORAGE_KEY,
+  'quranLastRead',
+  'quranSettings',
+  'quranDailyTarget',
+  'tasbihCount',
+  'tasbihRound',
+  'tasbihTotal',
+  'tasbihTarget',
+  'tasbihPhrase',
+  'tasbihVibrate',
+  'dzikirAudioCue',
+  'dzikirSensitivity',
+  'alarmsEnabled',
+  'preAdzanMinutes',
+  'webSoundMode',
+  'adzanVolume',
+  'savedLocation',
+  'customKajianList',
+  'pushNotifHistory',
+] as const;
+
+export function buildAppBackupJson(): string {
+  const data: Record<string, string> = {};
+  for (const key of BACKUP_KEYS) {
+    const val = localStorage.getItem(key);
+    if (val !== null) data[key] = val;
+  }
+  return JSON.stringify(
+    {
+      app: 'Muslim Companion',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      data,
+    },
+    null,
+    2
+  );
+}
+
+export function restoreAppBackupJson(rawText: string): { restoredKeys: number } {
+  const parsed = JSON.parse(rawText) as {
+    app?: string;
+    data?: Record<string, unknown>;
+  };
+  if (!parsed || parsed.app !== 'Muslim Companion' || !parsed.data || typeof parsed.data !== 'object') {
+    throw new Error('Format file cadangan Muslim Companion tidak valid.');
+  }
+  const allowed = new Set<string>(BACKUP_KEYS);
+  let restoredKeys = 0;
+  for (const [k, v] of Object.entries(parsed.data)) {
+    if (allowed.has(k) && typeof v === 'string') {
+      localStorage.setItem(k, v);
+      restoredKeys++;
+    }
+  }
+  if (restoredKeys === 0) {
+    throw new Error('File cadangan tidak berisi data yang dapat dipulihkan.');
+  }
+  return { restoredKeys };
 }

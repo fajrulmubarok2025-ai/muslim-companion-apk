@@ -1,11 +1,35 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Bookmark, Check, Copy, Download, Play, Repeat, Square } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Bookmark,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  Pause,
+  Play,
+  Repeat,
+  Search,
+  SkipBack,
+  SkipForward,
+  Square,
+  Target,
+  Volume2,
+} from 'lucide-react';
 import type { LastReadItem, SurahDetail, SurahSummary } from '../types/app';
 import { toArabicNum } from '../utils/hijriCalendar';
 import { copyTextSafe } from '../utils/notifications';
 import { getCachedSurahIds, idbGetSurah, idbGetTafsir, idbPutSurah, idbPutTafsir } from '../utils/storage';
 
-const JUZ_STARTS = [
+interface JuzEntry {
+  j: number;
+  s: number;
+  a: number;
+  t: string;
+}
+
+const JUZ_STARTS: JuzEntry[] = [
   { j: 1, s: 1, a: 1, t: 'Al-Fatihah 1 – Al-Baqarah 141' },
   { j: 2, s: 2, a: 142, t: 'Al-Baqarah 142 – Al-Baqarah 252' },
   { j: 3, s: 2, a: 253, t: "Al-Baqarah 253 – Ali 'Imran 92" },
@@ -38,6 +62,20 @@ const JUZ_STARTS = [
   { j: 30, s: 78, a: 1, t: "An-Naba' 1 – An-Nas 6" },
 ];
 
+function isPastJuzEnd(juzNum: number, surahNum: number, ayatNum: number): boolean {
+  if (juzNum >= 30) return surahNum > 114 || (surahNum === 114 && ayatNum > 6);
+  const next = JUZ_STARTS[juzNum];
+  return surahNum > next.s || (surahNum === next.s && ayatNum >= next.a);
+}
+
+function getJuzSurahRange(juzNum: number): { startS: number; startA: number; endS: number } {
+  const cur = JUZ_STARTS[juzNum - 1];
+  if (juzNum >= 30) return { startS: cur.s, startA: cur.a, endS: 114 };
+  const next = JUZ_STARTS[juzNum];
+  const endS = next.a > 1 ? next.s : next.s - 1;
+  return { startS: cur.s, startA: cur.a, endS };
+}
+
 const QUICK_ACCESS = [
   { label: 'AL-MULK', s: 67, a: 1 },
   { label: 'AS-SAJDAH', s: 32, a: 1 },
@@ -48,11 +86,34 @@ const QUICK_ACCESS = [
   { label: 'AYAT KURSI', s: 2, a: 255 },
 ];
 
+const QARI_NAMES: Record<string, string> = {
+  '05': 'Misyari Rasyid',
+  '03': 'Abdurrahman As-Sudais',
+  '01': 'Abdullah Al-Juhany',
+  '02': 'Abdul Muhsin Al-Qasim',
+  '04': 'Ibrahim Al-Dossari',
+  '06': 'Yasser Al-Dosari',
+};
+
 function normalizeSearchStr(s: string): string {
   return s.toLowerCase().replace(/['`’\-_.\s]+/g, '');
 }
 
+async function fetchOrGetSurah(nomor: number): Promise<SurahDetail | null> {
+  let data = await idbGetSurah(nomor);
+  if (!data) {
+    const res = await fetch(`https://equran.id/api/v2/surat/${nomor}`);
+    const json = await res.json();
+    if (json.code === 200 && json.data) {
+      data = json.data as SurahDetail;
+      await idbPutSurah(data);
+    }
+  }
+  return data;
+}
+
 interface QuranPanelProps {
+  quranReadToday: number;
   onBeforePlayAudio: () => void;
   onAyahBookmarked: () => void;
   onToast: (msg: string) => void;
@@ -60,6 +121,7 @@ interface QuranPanelProps {
 }
 
 export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
+  quranReadToday,
   onBeforePlayAudio,
   onAyahBookmarked,
   onToast,
@@ -75,10 +137,21 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   });
   const [subMode, setSubMode] = useState<'surat' | 'juz'>('surat');
   const [searchQuery, setSearchQuery] = useState('');
+  const [ayahSearchQuery, setAyahSearchQuery] = useState('');
   const [cachedIds, setCachedIds] = useState<Set<number>>(new Set());
   const [downloading, setDownloading] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('Memuat daftar surat...');
   const downloadCancelledRef = useRef(false);
+
+  const [audioCaching, setAudioCaching] = useState(false);
+  const [audioCacheProgress, setAudioCacheProgress] = useState<string | null>(null);
+  const [downloadingJuzNum, setDownloadingJuzNum] = useState<number | null>(null);
+  const juzAudioCancelRef = useRef(false);
+
+  const [dailyTarget, setDailyTarget] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('quranDailyTarget') || '10');
+    return saved > 0 ? saved : 10;
+  });
 
   const [lastRead, setLastRead] = useState<LastReadItem[]>(() => {
     try {
@@ -100,6 +173,8 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     showArti: boolean;
     qari: string;
     repeatAyah: boolean;
+    autoAdvanceSurah: boolean;
+    playbackRate: number;
   }>(() => {
     try {
       return {
@@ -108,36 +183,67 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         showArti: true,
         qari: '05',
         repeatAyah: false,
+        autoAdvanceSurah: true,
+        playbackRate: 1,
         ...JSON.parse(localStorage.getItem('quranSettings') || '{}'),
       };
     } catch {
-      return { fontSize: 1.65, showLatin: true, showArti: true, qari: '05', repeatAyah: false };
+      return {
+        fontSize: 1.65,
+        showLatin: true,
+        showArti: true,
+        qari: '05',
+        repeatAyah: false,
+        autoAdvanceSurah: true,
+        playbackRate: 1,
+      };
     }
   });
 
+  // Independent audio playback state (survives switching between Reader and List views)
+  const [playingSurah, setPlayingSurah] = useState<SurahDetail | null>(null);
   const [playingIdx, setPlayingIdx] = useState(-1);
+  const [isPaused, setIsPaused] = useState(false);
   const [autoNext, setAutoNext] = useState(false);
+  const [activeJuzNum, setActiveJuzNum] = useState<number | null>(null);
+  const [loadingNextAudio, setLoadingNextAudio] = useState(false);
+  const [sleepMinutesLeft, setSleepMinutesLeft] = useState<number | null>(null);
+
   const [openTafsirAyat, setOpenTafsirAyat] = useState<Record<number, boolean>>({});
   const [tafsirMap, setTafsirMap] = useState<Record<number, string>>({});
   const [tafsirError, setTafsirError] = useState(false);
   const [currentSurahNum, setCurrentSurahNum] = useState<number>(1);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const cachedAudioBlobRef = useRef<string | null>(null);
   const loadTokenRef = useRef(0);
+  const playTokenRef = useRef(0);
+  const readerOpenRef = useRef(readerOpen);
+  const currentSurahRef = useRef(currentSurah);
+  readerOpenRef.current = readerOpen;
+  currentSurahRef.current = currentSurah;
+
+  const playFromSurahRef = useRef<
+    (surah: SurahDetail, idx: number, opts?: { cont?: boolean; juzNum?: number | null; qariOverride?: string }) => void
+  >(() => {});
+  const stopAudioRef = useRef<() => void>(() => {});
 
   const updateSettings = (patch: Partial<typeof settings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       localStorage.setItem('quranSettings', JSON.stringify(next));
+      if (patch.playbackRate !== undefined && audioRef.current) {
+        audioRef.current.playbackRate = patch.playbackRate;
+      }
       return next;
     });
   };
 
-  const refreshCachedCount = async () => {
+  const refreshCachedCount = useCallback(async () => {
     const ids = await getCachedSurahIds();
     setCachedIds(ids);
     setDownloadMsg(`Tersimpan offline: ${ids.size}/114 surat`);
-  };
+  }, []);
 
   useEffect(() => {
     refreshCachedCount();
@@ -155,42 +261,73 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const stopAudio = () => {
+  const clearCachedBlob = () => {
+    if (cachedAudioBlobRef.current) {
+      URL.revokeObjectURL(cachedAudioBlobRef.current);
+      cachedAudioBlobRef.current = null;
+    }
+  };
+
+  const stopAudio = useCallback(() => {
+    playTokenRef.current++;
     setAutoNext(false);
     setPlayingIdx(-1);
+    setPlayingSurah(null);
+    setIsPaused(false);
+    setActiveJuzNum(null);
+    setLoadingNextAudio(false);
+    setSleepMinutesLeft(null);
+    clearCachedBlob();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
-  };
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = 'none';
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+  stopAudioRef.current = stopAudio;
 
   useEffect(() => {
     if (stopSignal > 0) stopAudio();
+    return () => clearCachedBlob();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stopSignal]);
 
-  const openSurah = async (nomor: number, ayatTarget = 1) => {
+  // Sleep timer countdown
+  useEffect(() => {
+    if (sleepMinutesLeft === null) return;
+    if (sleepMinutesLeft <= 0) {
+      stopAudio();
+      onToast('Timer murottal selesai. Audio dihentikan.');
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setSleepMinutesLeft((m) => (m !== null ? m - 1 : null));
+    }, 60000);
+    return () => window.clearTimeout(id);
+  }, [onToast, sleepMinutesLeft, stopAudio]);
+
+  const openSurah = useCallback(async (nomor: number, ayatTarget = 1, keepAudio = true) => {
     const token = ++loadTokenRef.current;
-    stopAudio();
+    if (!keepAudio) stopAudio();
     setReaderOpen(true);
     setLoadingSurah(true);
     setSurahError('');
     setCurrentSurahNum(nomor);
     setTargetAyat(ayatTarget);
+    setAyahSearchQuery('');
     setOpenTafsirAyat({});
     setTafsirMap({});
     setTafsirError(false);
 
     try {
-      let data = await idbGetSurah(nomor);
-      if (!data) {
-        const res = await fetch(`https://equran.id/api/v2/surat/${nomor}`);
-        const json = await res.json();
-        if (json.code === 200 && json.data) {
-          data = json.data as SurahDetail;
-          await idbPutSurah(data);
-          refreshCachedCount();
-        }
-      }
+      const data = await fetchOrGetSurah(nomor);
+      refreshCachedCount();
       if (token !== loadTokenRef.current) return;
       if (!data) throw new Error('Data surat kosong');
       setCurrentSurah(data);
@@ -206,30 +343,378 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         setSurahError('Gagal memuat surat. Periksa koneksi internet Anda.');
       }
     }
-  };
+  }, [refreshCachedCount, stopAudio]);
 
-  const playAyah = (idx: number, continueNext = true, qariOverride?: string) => {
-    if (!currentSurah?.ayat?.[idx]) {
+  const playFromSurah = useCallback(async (
+    surah: SurahDetail,
+    idx: number,
+    opts?: { cont?: boolean; juzNum?: number | null; qariOverride?: string }
+  ) => {
+    const continueNext = opts?.cont ?? true;
+    const juzNum = opts?.juzNum !== undefined ? opts.juzNum : activeJuzNum;
+    const qariCode = opts?.qariOverride || settings.qari;
+
+    if (!surah?.ayat?.[idx]) {
       stopAudio();
       return;
     }
+
+    const ayat = surah.ayat[idx];
+    if (juzNum !== null && isPastJuzEnd(juzNum, surah.nomor, ayat.nomorAyat)) {
+      stopAudio();
+      onToast(`Alhamdulillah, Juz ${juzNum} selesai diputar`);
+      return;
+    }
+
+    const token = ++playTokenRef.current;
     onBeforePlayAudio();
-    const qariCode = qariOverride || settings.qari;
-    const ayat = currentSurah.ayat[idx];
     const url = ayat.audio?.[qariCode] || ayat.audio?.['05'];
     if (!url || !audioRef.current) {
       stopAudio();
       return;
     }
+
+    setPlayingSurah(surah);
     setPlayingIdx(idx);
+    setIsPaused(false);
     setAutoNext(continueNext);
-    document.getElementById(`q-ayah-${ayat.nomorAyat}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    audioRef.current.src = url;
+    if (opts?.juzNum !== undefined) setActiveJuzNum(opts.juzNum);
+
+    if (readerOpenRef.current && currentSurahRef.current?.nomor === surah.nomor) {
+      document.getElementById(`q-ayah-${ayat.nomorAyat}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    if ('mediaSession' in navigator) {
+      try {
+        const titlePrefix = juzNum ? `Juz ${juzNum} · ` : '';
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: `${titlePrefix}QS. ${surah.namaLatin} : Ayat ${ayat.nomorAyat}`,
+          artist: `Qari ${QARI_NAMES[qariCode] || 'Murottal'}`,
+          album: "Al-Qur'an — Muslim Companion",
+        });
+        navigator.mediaSession.playbackState = 'playing';
+        navigator.mediaSession.setActionHandler('play', () => {
+          audioRef.current?.play().catch(() => {});
+          setIsPaused(false);
+          navigator.mediaSession.playbackState = 'playing';
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          audioRef.current?.pause();
+          setIsPaused(true);
+          navigator.mediaSession.playbackState = 'paused';
+        });
+        navigator.mediaSession.setActionHandler('stop', () => stopAudioRef.current());
+        navigator.mediaSession.setActionHandler('previoustrack', () => {
+          if (idx > 0) playFromSurahRef.current(surah, idx - 1, { cont: true, juzNum });
+        });
+        navigator.mediaSession.setActionHandler('nexttrack', () => {
+          if (idx + 1 < surah.ayat.length) {
+            playFromSurahRef.current(surah, idx + 1, { cont: true, juzNum });
+          }
+        });
+      } catch {
+        // ignore unsupported mediaSession actions
+      }
+    }
+
+    let playSrc = url;
+    clearCachedBlob();
+    try {
+      if ('caches' in window) {
+        const cache = await caches.open('quran-murottal-v1');
+        const hit = await cache.match(url);
+        if (hit) {
+          const blob = await hit.blob();
+          if (token !== playTokenRef.current) return;
+          cachedAudioBlobRef.current = URL.createObjectURL(blob);
+          playSrc = cachedAudioBlobRef.current;
+        }
+      }
+    } catch {
+      // ignore Cache API error
+    }
+
+    if (token !== playTokenRef.current || !audioRef.current) return;
+    audioRef.current.src = playSrc;
+    audioRef.current.playbackRate = settings.playbackRate || 1;
     audioRef.current.play().catch((err) => {
       if (err?.name === 'AbortError') return;
       stopAudio();
-      onToast('Gagal memutar murottal. Cek koneksi internet.');
+      onToast('Gagal memutar murottal. Cek koneksi atau unduh audio surat/juz.');
     });
+  }, [activeJuzNum, onBeforePlayAudio, onToast, settings.playbackRate, settings.qari, stopAudio]);
+
+  playFromSurahRef.current = (surah, idx, opts) => {
+    void playFromSurah(surah, idx, opts);
+  };
+
+  const handleAudioEnded = useCallback(async () => {
+    if (!playingSurah || playingIdx === -1) return;
+
+    if (settings.repeatAyah) {
+      void playFromSurah(playingSurah, playingIdx, { cont: autoNext, juzNum: activeJuzNum });
+      return;
+    }
+
+    if (!autoNext) {
+      stopAudio();
+      return;
+    }
+
+    const nextIdx = playingIdx + 1;
+    if (nextIdx < playingSurah.ayat.length) {
+      const nextAyat = playingSurah.ayat[nextIdx];
+      if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, playingSurah.nomor, nextAyat.nomorAyat)) {
+        stopAudio();
+        onToast(`Alhamdulillah, Juz ${activeJuzNum} selesai diputar`);
+        return;
+      }
+      void playFromSurah(playingSurah, nextIdx, { cont: true, juzNum: activeJuzNum });
+      return;
+    }
+
+    // End of current surah: check if we should advance to the next surah (Juz mode OR autoAdvanceSurah)
+    if (activeJuzNum !== null || settings.autoAdvanceSurah) {
+      const nextSurahNum = playingSurah.nomor + 1;
+      if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, nextSurahNum, 1)) {
+        stopAudio();
+        onToast(`Alhamdulillah, Juz ${activeJuzNum} selesai diputar`);
+        return;
+      }
+      if (nextSurahNum > 114) {
+        stopAudio();
+        onToast('MasyaAllah, khatam 114 surat selesai diputar');
+        return;
+      }
+
+      const token = playTokenRef.current;
+      setLoadingNextAudio(true);
+      try {
+        const nextSurahData = await fetchOrGetSurah(nextSurahNum);
+        refreshCachedCount();
+        if (token !== playTokenRef.current) return;
+        setLoadingNextAudio(false);
+        if (!nextSurahData || nextSurahData.ayat.length === 0) {
+          stopAudio();
+          return;
+        }
+        // Keep Reader UI synced with the advancing Juz / next surah if currently reading the previous surah
+        if (readerOpenRef.current && currentSurahRef.current?.nomor === playingSurah.nomor) {
+          setCurrentSurah(nextSurahData);
+          setCurrentSurahNum(nextSurahNum);
+          setTargetAyat(1);
+          setOpenTafsirAyat({});
+          setTafsirMap({});
+        }
+        void playFromSurah(nextSurahData, 0, { cont: true, juzNum: activeJuzNum });
+      } catch {
+        setLoadingNextAudio(false);
+        stopAudio();
+        onToast('Gagal memuat surat berikutnya. Periksa koneksi atau unduh audio offline.');
+      }
+      return;
+    }
+
+    stopAudio();
+  }, [
+    activeJuzNum,
+    autoNext,
+    onToast,
+    playFromSurah,
+    playingIdx,
+    playingSurah,
+    refreshCachedCount,
+    settings.autoAdvanceSurah,
+    settings.repeatAyah,
+    stopAudio,
+  ]);
+
+  const handlePlayJuz = async (juz: JuzEntry, openReaderToo = true) => {
+    if (activeJuzNum === juz.j && playingSurah) {
+      stopAudio();
+      return;
+    }
+    const token = ++playTokenRef.current;
+    setLoadingNextAudio(true);
+    try {
+      const surahData = await fetchOrGetSurah(juz.s);
+      refreshCachedCount();
+      if (token !== playTokenRef.current || !surahData) {
+        setLoadingNextAudio(false);
+        return;
+      }
+      setLoadingNextAudio(false);
+      const startIdx = Math.max(
+        0,
+        surahData.ayat.findIndex((x) => x.nomorAyat >= juz.a)
+      );
+      if (openReaderToo) {
+        setReaderOpen(true);
+        setLoadingSurah(false);
+        setSurahError('');
+        setCurrentSurah(surahData);
+        setCurrentSurahNum(juz.s);
+        setTargetAyat(surahData.ayat[startIdx]?.nomorAyat || juz.a);
+        setOpenTafsirAyat({});
+        setTafsirMap({});
+      }
+      setActiveJuzNum(juz.j);
+      void playFromSurah(surahData, startIdx, { cont: true, juzNum: juz.j });
+      onToast(`Memutar Juz ${juz.j} (${surahData.namaLatin} ayat ${juz.a})`);
+    } catch {
+      setLoadingNextAudio(false);
+      onToast(`Gagal memulai murottal Juz ${juz.j}. Cek koneksi internet.`);
+    }
+  };
+
+  const handleTogglePause = () => {
+    const el = audioRef.current;
+    if (!el || !playingSurah) return;
+    if (el.paused) {
+      el.play().catch(() => {});
+      setIsPaused(false);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    } else {
+      el.pause();
+      setIsPaused(true);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    }
+  };
+
+  const handleSkipPrevAyat = () => {
+    if (!playingSurah || playingIdx <= 0) return;
+    void playFromSurah(playingSurah, playingIdx - 1, { cont: true, juzNum: activeJuzNum });
+  };
+
+  const handleSkipNextAyat = () => {
+    if (!playingSurah) return;
+    if (playingIdx + 1 < playingSurah.ayat.length) {
+      const nextAyat = playingSurah.ayat[playingIdx + 1];
+      if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, playingSurah.nomor, nextAyat.nomorAyat)) {
+        stopAudio();
+        onToast(`Akhir batas Juz ${activeJuzNum}`);
+        return;
+      }
+      void playFromSurah(playingSurah, playingIdx + 1, { cont: true, juzNum: activeJuzNum });
+    } else {
+      void handleAudioEnded();
+    }
+  };
+
+  const handleDownloadSurahAudio = async () => {
+    if (!currentSurah || audioCaching) return;
+    if (!('caches' in window)) {
+      onToast('Perangkat tidak mendukung simpan audio offline.');
+      return;
+    }
+    setAudioCaching(true);
+    const total = currentSurah.ayat.length;
+    let done = 0;
+    let failed = 0;
+    try {
+      const cache = await caches.open('quran-murottal-v1');
+      for (let i = 0; i < total; i += 4) {
+        const batch = currentSurah.ayat.slice(i, i + 4);
+        await Promise.all(
+          batch.map(async (ayat) => {
+            const url = ayat.audio?.[settings.qari] || ayat.audio?.['05'];
+            if (!url) return;
+            try {
+              const existing = await cache.match(url);
+              if (!existing) {
+                const resp = await fetch(url);
+                if (resp.ok) await cache.put(url, resp);
+                else failed++;
+              }
+            } catch {
+              failed++;
+            }
+            done++;
+          })
+        );
+        setAudioCacheProgress(`${done}/${total}`);
+      }
+      onToast(
+        failed === 0
+          ? `Audio ${currentSurah.namaLatin} (${total} ayat) tersimpan offline`
+          : `Tersimpan ${total - failed}/${total} audio (${failed} gagal)`
+      );
+    } finally {
+      setAudioCaching(false);
+      setAudioCacheProgress(null);
+    }
+  };
+
+  const handleDownloadJuzOffline = async (juzNum: number) => {
+    if (downloadingJuzNum === juzNum) {
+      juzAudioCancelRef.current = true;
+      setDownloadingJuzNum(null);
+      setAudioCacheProgress(null);
+      return;
+    }
+    if (downloadingJuzNum !== null || !('caches' in window)) {
+      if (!('caches' in window)) onToast('Perangkat tidak mendukung simpan audio offline.');
+      return;
+    }
+    juzAudioCancelRef.current = false;
+    setDownloadingJuzNum(juzNum);
+    const { startS, startA, endS } = getJuzSurahRange(juzNum);
+    let savedAudio = 0;
+    let failedAudio = 0;
+
+    try {
+      const cache = await caches.open('quran-murottal-v1');
+      for (let s = startS; s <= endS; s++) {
+        if (juzAudioCancelRef.current) break;
+        const surahData = await fetchOrGetSurah(s);
+        if (!surahData) continue;
+        const ayats = surahData.ayat.filter((a) => {
+          if (s === startS && a.nomorAyat < startA) return false;
+          if (isPastJuzEnd(juzNum, s, a.nomorAyat)) return false;
+          return true;
+        });
+        for (let i = 0; i < ayats.length; i += 4) {
+          if (juzAudioCancelRef.current) break;
+          const batch = ayats.slice(i, i + 4);
+          await Promise.all(
+            batch.map(async (ayat) => {
+              const url = ayat.audio?.[settings.qari] || ayat.audio?.['05'];
+              if (!url) return;
+              try {
+                const hit = await cache.match(url);
+                if (!hit) {
+                  const r = await fetch(url);
+                  if (r.ok) {
+                    await cache.put(url, r);
+                    savedAudio++;
+                  } else {
+                    failedAudio++;
+                  }
+                } else {
+                  savedAudio++;
+                }
+              } catch {
+                failedAudio++;
+              }
+            })
+          );
+          setAudioCacheProgress(`Juz ${juzNum}: QS.${s} (${savedAudio} ayat)`);
+        }
+      }
+      refreshCachedCount();
+      if (!juzAudioCancelRef.current) {
+        onToast(
+          failedAudio === 0
+            ? `Teks & audio Juz ${juzNum} (${savedAudio} ayat) siap diputar offline`
+            : `Juz ${juzNum}: ${savedAudio} ayat tersimpan, ${failedAudio} gagal`
+        );
+      }
+    } catch {
+      onToast(`Gagal mengunduh Juz ${juzNum}. Periksa koneksi internet.`);
+    } finally {
+      setDownloadingJuzNum(null);
+      setAudioCacheProgress(null);
+    }
   };
 
   const fetchTafsirForSurah = async (nomor: number) => {
@@ -278,12 +763,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     onToast(`Ditandai: ${currentSurah.namaLatin} ${currentSurah.nomor}:${ayatNum}`);
   };
 
-  const handleCopy = async (idx: number) => {
-    const a = currentSurah?.ayat?.[idx];
-    if (!currentSurah || !a) return;
-    const text = `${a.teksArab}\n\n${a.teksLatin}\n"${a.teksIndonesia}"\n(QS. ${currentSurah.namaLatin} [${currentSurah.nomor}]: ${a.nomorAyat})`;
+  const handleCopy = async (ayatObj: SurahDetail['ayat'][number]) => {
+    if (!currentSurah) return;
+    const text = `${ayatObj.teksArab}\n\n${ayatObj.teksLatin}\n"${ayatObj.teksIndonesia}"\n(QS. ${currentSurah.namaLatin} [${currentSurah.nomor}]: ${ayatObj.nomorAyat})`;
     const ok = await copyTextSafe(text);
-    onToast(ok ? `Disalin: ${currentSurah.namaLatin} ${currentSurah.nomor}:${a.nomorAyat}` : 'Gagal menyalin ayat.');
+    onToast(ok ? `Disalin: ${currentSurah.namaLatin} ${currentSurah.nomor}:${ayatObj.nomorAyat}` : 'Gagal menyalin ayat.');
   };
 
   const handleDownloadAll = async () => {
@@ -338,479 +822,776 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
   };
 
-  const rawQ = searchQuery.trim().toLowerCase();
-  const normQ = normalizeSearchStr(rawQ);
-  const filteredSurahs = surahList.filter(
-    (s) =>
-      !rawQ ||
-      s.namaLatin.toLowerCase().includes(rawQ) ||
-      normalizeSearchStr(s.namaLatin).includes(normQ) ||
-      s.arti.toLowerCase().includes(rawQ) ||
-      String(s.nomor) === rawQ
-  );
-  const filteredJuz = JUZ_STARTS.filter(
-    (j) =>
-      !rawQ ||
-      `juz ${j.j}`.includes(rawQ) ||
-      String(j.j) === rawQ ||
-      j.t.toLowerCase().includes(rawQ) ||
-      normalizeSearchStr(j.t).includes(normQ)
-  );
-
-  if (readerOpen) {
-    return (
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-        <audio
-          ref={audioRef}
-          preload="none"
-          onEnded={() => {
-            if (playingIdx !== -1 && settings.repeatAyah) {
-              playAyah(playingIdx, autoNext);
-            } else if (autoNext && currentSurah && playingIdx + 1 < currentSurah.ayat.length) {
-              playAyah(playingIdx + 1, true);
-            } else {
-              stopAudio();
-            }
-          }}
-          onError={() => {
-            if (playingIdx !== -1) stopAudio();
-          }}
-        />
-
-        {/* Sticky Reader Toolbar */}
-        <div className="sticky top-2 z-20 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                stopAudio();
-                setReaderOpen(false);
-              }}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Daftar</span>
-            </button>
-            <strong className="text-sm font-bold text-emerald-700 dark:text-emerald-400 truncate">
-              {currentSurah ? `${currentSurah.nomor}. ${currentSurah.namaLatin}` : "Al-Qur'an"}
-            </strong>
-            <button
-              type="button"
-              onClick={() => (playingIdx !== -1 ? stopAudio() : playAyah(0, true))}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
-            >
-              {playingIdx !== -1 ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>
-                {playingIdx !== -1 && currentSurah
-                  ? `${playingIdx + 1}/${currentSurah.jumlahAyat}`
-                  : 'Murottal'}
-              </span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <select
-              value={settings.qari}
-              onChange={(e) => {
-                const q = e.target.value;
-                updateSettings({ qari: q });
-                if (playingIdx !== -1) playAyah(playingIdx, autoNext, q);
-              }}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
-            >
-              <option value="05">Qari: Misyari Rasyid</option>
-              <option value="03">Qari: Abd. As-Sudais</option>
-              <option value="01">Qari: Al-Juhany</option>
-              <option value="02">Qari: Al-Qasim</option>
-              <option value="04">Qari: Ad-Dossari</option>
-              <option value="06">Qari: Yasser Al-Dosari</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => updateSettings({ fontSize: Math.max(1.15, Number((settings.fontSize - 0.12).toFixed(2))) })}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
-            >
-              A−
-            </button>
-            <button
-              type="button"
-              onClick={() => updateSettings({ fontSize: Math.min(2.4, Number((settings.fontSize + 0.12).toFixed(2))) })}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
-            >
-              A+
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !settings.repeatAyah;
-                updateSettings({ repeatAyah: next });
-                onToast(next ? 'Mode ulang ayat aktif' : 'Mode ulang ayat dimatikan');
-              }}
-              className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
-                settings.repeatAyah
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <Repeat className="w-3 h-3" />
-              <span>Ulang: {settings.repeatAyah ? 'ON' : 'OFF'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => updateSettings({ showLatin: !settings.showLatin })}
-              className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                settings.showLatin
-                  ? 'bg-slate-800 text-white dark:bg-slate-700'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Latin: {settings.showLatin ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              onClick={() => updateSettings({ showArti: !settings.showArti })}
-              className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                settings.showArti
-                  ? 'bg-slate-800 text-white dark:bg-slate-700'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Arti: {settings.showArti ? 'ON' : 'OFF'}
-            </button>
-          </div>
-        </div>
-
-        {loadingSurah ? (
-          <div className="py-10 text-center text-sm text-slate-500">Memuat surat...</div>
-        ) : surahError ? (
-          <div className="py-8 text-center space-y-3">
-            <div className="text-sm text-rose-600 dark:text-rose-400">{surahError}</div>
-            <button
-              type="button"
-              onClick={() => openSurah(currentSurahNum, targetAyat)}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-            >
-              Coba Lagi
-            </button>
-          </div>
-        ) : (
-          currentSurah && (
-            <div className="space-y-4">
-              <div className="text-center p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50">
-                <div className="arab-font text-2xl font-bold text-slate-900 dark:text-slate-100">
-                  {currentSurah.nama}
-                </div>
-                <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 mt-1">
-                  {currentSurah.nomor}. {currentSurah.namaLatin} ({currentSurah.arti})
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {currentSurah.tempatTurun} · {currentSurah.jumlahAyat} Ayat
-                </div>
-              </div>
-
-              {currentSurah.nomor !== 1 && currentSurah.nomor !== 9 && (
-                <div className="arab-font text-2xl text-center py-2 text-slate-900 dark:text-slate-100" dir="rtl">
-                  بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ
-                </div>
-              )}
-
-              <div className="space-y-3">
-                {currentSurah.ayat.map((a, idx) => {
-                  const isPlaying = playingIdx === idx;
-                  const isHighlighted = a.nomorAyat === targetAyat && targetAyat > 1;
-                  return (
-                    <div
-                      key={a.nomorAyat}
-                      id={`q-ayah-${a.nomorAyat}`}
-                      className={`p-4 rounded-xl border space-y-3 transition-colors ${
-                        isPlaying
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500'
-                          : isHighlighted
-                            ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-400'
-                            : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                          QS. {currentSurah.nomor}:{a.nomorAyat}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => (isPlaying ? stopAudio() : playAyah(idx, false))}
-                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 ${
-                              isPlaying
-                                ? 'bg-emerald-600 border-emerald-600 text-white'
-                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            {isPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                            {isPlaying ? 'Stop' : 'Putar'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTafsir(currentSurah.nomor, a.nomorAyat)}
-                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 ${
-                              openTafsirAyat[a.nomorAyat]
-                                ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <BookOpen className="w-3 h-3" />
-                            Tafsir
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(idx)}
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
-                          >
-                            <Copy className="w-3 h-3" />
-                            Salin
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleBookmark(a.nomorAyat)}
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
-                          >
-                            <Bookmark className="w-3 h-3" />
-                            Tandai
-                          </button>
-                        </div>
-                      </div>
-
-                      <div
-                        className="arab-font text-right leading-[2.25] text-slate-900 dark:text-slate-100"
-                        dir="rtl"
-                        style={{ fontSize: `${settings.fontSize}rem` }}
-                      >
-                        {a.teksArab}{' '}
-                        <span className="text-emerald-600 dark:text-emerald-400 text-[0.86em] whitespace-nowrap mr-1.5">
-                          ﴿{toArabicNum(a.nomorAyat)}﴾
-                        </span>
-                      </div>
-
-                      {settings.showLatin && (
-                        <div className="text-sm italic text-emerald-700 dark:text-emerald-400 leading-relaxed">
-                          {a.teksLatin}
-                        </div>
-                      )}
-
-                      {settings.showArti && (
-                        <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                          {a.teksIndonesia}
-                        </div>
-                      )}
-
-                      {openTafsirAyat[a.nomorAyat] && (
-                        <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs leading-relaxed text-slate-600 dark:text-slate-300 whitespace-pre-line">
-                          {tafsirMap[a.nomorAyat] ? (
-                            `Tafsir Kemenag RI (${currentSurah.nomor}:${a.nomorAyat}):\n${tafsirMap[a.nomorAyat]}`
-                          ) : tafsirError ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-rose-600 dark:text-rose-400">
-                              <span>Gagal memuat tafsir. Periksa koneksi internet Anda.</span>
-                              <button
-                                type="button"
-                                onClick={() => fetchTafsirForSurah(currentSurah.nomor)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
-                              >
-                                Coba Lagi
-                              </button>
-                            </div>
-                          ) : (
-                            'Memuat tafsir Kemenag RI...'
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                {currentSurah.suratSebelumnya && (
-                  <button
-                    type="button"
-                    onClick={() => openSurah((currentSurah.suratSebelumnya as { nomor: number }).nomor, 1)}
-                    className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold"
-                  >
-                    ❮ {(currentSurah.suratSebelumnya as { namaLatin: string }).namaLatin}
-                  </button>
-                )}
-                {currentSurah.suratSelanjutnya && (
-                  <button
-                    type="button"
-                    onClick={() => openSurah((currentSurah.suratSelanjutnya as { nomor: number }).nomor, 1)}
-                    className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-                  >
-                    {(currentSurah.suratSelanjutnya as { namaLatin: string }).namaLatin} ❯
-                  </button>
-                )}
-              </div>
-            </div>
-          )
-        )}
-      </div>
+  const filteredSurahs = useMemo(() => {
+    const rawQ = searchQuery.trim().toLowerCase();
+    const normQ = normalizeSearchStr(rawQ);
+    if (!rawQ) return surahList;
+    return surahList.filter(
+      (s) =>
+        s.namaLatin.toLowerCase().includes(rawQ) ||
+        normalizeSearchStr(s.namaLatin).includes(normQ) ||
+        s.arti.toLowerCase().includes(rawQ) ||
+        String(s.nomor) === rawQ
     );
-  }
+  }, [searchQuery, surahList]);
+
+  const filteredJuz = useMemo(() => {
+    const rawQ = searchQuery.trim().toLowerCase();
+    const normQ = normalizeSearchStr(rawQ);
+    if (!rawQ) return JUZ_STARTS;
+    return JUZ_STARTS.filter(
+      (j) =>
+        `juz ${j.j}`.includes(rawQ) ||
+        String(j.j) === rawQ ||
+        j.t.toLowerCase().includes(rawQ) ||
+        normalizeSearchStr(j.t).includes(normQ)
+    );
+  }, [searchQuery]);
+
+  const visibleAyats = useMemo(() => {
+    if (!currentSurah) return [];
+    const q = ayahSearchQuery.trim().toLowerCase();
+    return currentSurah.ayat
+      .map((item, origIdx) => ({ item, origIdx }))
+      .filter(({ item }) => {
+        if (!q) return true;
+        return (
+          String(item.nomorAyat) === q ||
+          item.teksIndonesia.toLowerCase().includes(q) ||
+          item.teksLatin.toLowerCase().includes(q)
+        );
+      });
+  }, [ayahSearchQuery, currentSurah]);
+
+  const targetPct = Math.min(100, Math.round((quranReadToday / dailyTarget) * 100));
+  const currentPlayingAyatNum =
+    playingSurah && playingIdx >= 0 ? playingSurah.ayat[playingIdx]?.nomorAyat : null;
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            Al-Qur&apos;an (Kemenag RI)
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{downloadMsg}</p>
-        </div>
-        <button
-          type="button"
-          onClick={handleDownloadAll}
-          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5"
-        >
-          {downloading ? (
-            <>
-              <Square className="w-3.5 h-3.5 text-rose-500" />
-              <span>Batal</span>
-            </>
-          ) : cachedIds.size >= 114 ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Lengkap (114)</span>
-            </>
-          ) : (
-            <>
-              <Download className="w-3.5 h-3.5" />
-              <span>Unduh Offline</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      <input
-        type="text"
-        value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
-        placeholder={
-          subMode === 'surat'
-            ? 'Cari surat atau arti (misal: Al Kahfi, Gua, Yasin)...'
-            : 'Cari juz atau surat di dalam juz (misal: 30, Yasin)...'
-        }
-        className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+      {/* Persistent audio element (remains mounted when toggling list <-> reader) */}
+      <audio
+        ref={audioRef}
+        preload="none"
+        onEnded={() => void handleAudioEnded()}
+        onError={() => {
+          if (playingIdx !== -1) stopAudio();
+        }}
       />
 
-      {lastRead.length > 0 && (
-        <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Terakhir Dibaca</div>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-            {lastRead.map((item) => (
-              <button
-                key={item.nomor}
-                type="button"
-                onClick={() => openSurah(item.nomor, item.ayat)}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold shrink-0 whitespace-nowrap"
-              >
-                {item.namaLatin} {item.nomor}:{item.ayat}
-              </button>
-            ))}
+      {/* Active Juz / Murottal Docked Controller (shown when browsing list during playback) */}
+      {!readerOpen && playingSurah && playingIdx !== -1 && (
+        <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 p-3 flex flex-wrap items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => openSurah(playingSurah.nomor, currentPlayingAyatNum || 1, true)}
+            className="text-left min-w-0 flex-1"
+          >
+            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+              {activeJuzNum ? `Memutar Juz ${activeJuzNum}` : 'Sedang Memutar Murottal'}
+              {loadingNextAudio ? ' · Memuat surat...' : ''}
+              {sleepMinutesLeft !== null ? ` · Timer ${sleepMinutesLeft}m` : ''}
+            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+              QS. {playingSurah.namaLatin} : Ayat {currentPlayingAyatNum}/{playingSurah.jumlahAyat}
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleSkipPrevAyat}
+              aria-label="Ayat sebelumnya"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-slate-700 dark:text-slate-200"
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleTogglePause}
+              aria-label={isPaused ? 'Lanjutkan murottal' : 'Jeda murottal'}
+              className="min-h-[38px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1"
+            >
+              {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              <span>{isPaused ? 'Lanjut' : 'Jeda'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSkipNextAyat}
+              aria-label="Ayat berikutnya"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-slate-700 dark:text-slate-200"
+            >
+              <SkipForward className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={stopAudio}
+              aria-label="Hentikan murottal"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-rose-600 text-white"
+            >
+              <Square className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
 
-      <div className="space-y-1.5">
-        <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Akses Cepat</div>
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-          {QUICK_ACCESS.map((q) => (
-            <button
-              key={q.label}
-              type="button"
-              onClick={() => openSurah(q.s, q.a)}
-              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-xs font-semibold shrink-0 whitespace-nowrap"
-            >
-              {q.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-        <button
-          type="button"
-          onClick={() => setSubMode('surat')}
-          className={`min-h-[36px] px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-            subMode === 'surat'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          Surat (114)
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubMode('juz')}
-          className={`min-h-[36px] px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-            subMode === 'juz'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          Juz (1–30)
-        </button>
-      </div>
-
-      {subMode === 'juz' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {filteredJuz.length === 0 ? (
-            <div className="text-xs text-slate-500 col-span-full py-4">Juz tidak ditemukan.</div>
-          ) : (
-            filteredJuz.map((j) => (
+      {readerOpen ? (
+        <div className="space-y-4">
+          {/* Sticky Reader Toolbar */}
+          <div className="sticky top-2 z-20 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <button
-                key={j.j}
                 type="button"
-                onClick={() => openSurah(j.s, j.a)}
-                className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/50 text-left transition-colors"
+                onClick={() => setReaderOpen(false)}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5"
               >
-                <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-sm font-bold shrink-0 tabular-nums">
-                  {j.j}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">Juz {j.j}</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{j.t}</div>
-                </div>
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Daftar</span>
               </button>
-            ))
+              <div className="text-center min-w-0 flex-1">
+                <strong className="block text-sm font-bold text-emerald-700 dark:text-emerald-400 truncate">
+                  {currentSurah ? `${currentSurah.nomor}. ${currentSurah.namaLatin}` : "Al-Qur'an"}
+                </strong>
+                {activeJuzNum && playingSurah && (
+                  <span className="block text-[11px] font-semibold text-amber-600 dark:text-amber-400 tabular-nums truncate">
+                    Putar Juz {activeJuzNum} · {playingSurah.namaLatin}:{currentPlayingAyatNum || 1}
+                    {loadingNextAudio ? ' (memuat...)' : ''}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {currentSurah && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadSurahAudio}
+                    disabled={audioCaching}
+                    title="Unduh murottal surat ini agar bisa diputar offline"
+                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="hidden sm:inline tabular-nums">
+                      {audioCacheProgress ? audioCacheProgress : 'Audio Offline'}
+                    </span>
+                  </button>
+                )}
+                {playingIdx !== -1 ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleTogglePause}
+                      aria-label={isPaused ? 'Lanjut' : 'Jeda'}
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 tabular-nums"
+                    >
+                      {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                      <span>
+                        {playingSurah
+                          ? `${playingIdx + 1}/${playingSurah.jumlahAyat}`
+                          : 'Jeda'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopAudio}
+                      aria-label="Stop"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-rose-600 hover:bg-rose-700 text-white"
+                    >
+                      <Square className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!currentSurah) return;
+                      setActiveJuzNum(null);
+                      const idx =
+                        targetAyat > 1
+                          ? Math.max(
+                              0,
+                              currentSurah.ayat.findIndex((x) => x.nomorAyat >= targetAyat)
+                            )
+                          : 0;
+                      void playFromSurah(currentSurah, idx, { cont: true, juzNum: null });
+                    }}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Murottal</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <select
+                value={settings.qari}
+                onChange={(e) => {
+                  const q = e.target.value;
+                  updateSettings({ qari: q });
+                  if (playingIdx !== -1 && playingSurah) {
+                    void playFromSurah(playingSurah, playingIdx, {
+                      cont: autoNext,
+                      juzNum: activeJuzNum,
+                      qariOverride: q,
+                    });
+                  }
+                }}
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+              >
+                <option value="05">Qari: Misyari Rasyid</option>
+                <option value="03">Qari: Abd. As-Sudais</option>
+                <option value="01">Qari: Al-Juhany</option>
+                <option value="02">Qari: Al-Qasim</option>
+                <option value="04">Qari: Ad-Dossari</option>
+                <option value="06">Qari: Yasser Al-Dosari</option>
+              </select>
+
+              <select
+                value={String(settings.playbackRate)}
+                onChange={(e) => updateSettings({ playbackRate: Number(e.target.value) })}
+                aria-label="Kecepatan murottal"
+                className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums"
+              >
+                <option value="0.85">0.85x</option>
+                <option value="1">1.0x</option>
+                <option value="1.15">1.15x</option>
+                <option value="1.25">1.25x</option>
+              </select>
+
+              <select
+                value={sleepMinutesLeft === null ? '0' : String(sleepMinutesLeft)}
+                onChange={(e) => {
+                  const mins = Number(e.target.value);
+                  setSleepMinutesLeft(mins > 0 ? mins : null);
+                  onToast(mins > 0 ? `Timer tidur murottal disetel ${mins} menit` : 'Timer tidur dimatikan');
+                }}
+                aria-label="Timer tidur murottal"
+                className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                <option value="0">Timer: Off</option>
+                <option value="15">15 mnt</option>
+                <option value="30">30 mnt</option>
+                <option value="60">60 mnt</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({ fontSize: Math.max(1.15, Number((settings.fontSize - 0.12).toFixed(2))) })
+                }
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                A−
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({ fontSize: Math.min(2.4, Number((settings.fontSize + 0.12).toFixed(2))) })
+                }
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                A+
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !settings.autoAdvanceSurah;
+                  updateSettings({ autoAdvanceSurah: next });
+                  onToast(
+                    next
+                      ? 'Auto-lanjut ke surat berikutnya diaktifkan'
+                      : 'Berhenti setelah surat selesai'
+                  );
+                }}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                  settings.autoAdvanceSurah
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <SkipForward className="w-3 h-3" />
+                <span>Lanjut Surat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !settings.repeatAyah;
+                  updateSettings({ repeatAyah: next });
+                  onToast(next ? 'Mode ulang ayat aktif' : 'Mode ulang ayat dimatikan');
+                }}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                  settings.repeatAyah
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Repeat className="w-3 h-3" />
+                <span>Ulang</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ showLatin: !settings.showLatin })}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                  settings.showLatin
+                    ? 'bg-slate-800 text-white dark:bg-slate-700'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Latin
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ showArti: !settings.showArti })}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                  settings.showArti
+                    ? 'bg-slate-800 text-white dark:bg-slate-700'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Arti
+              </button>
+            </div>
+
+            {currentSurah && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={ayahSearchQuery}
+                  onChange={(e) => setAyahSearchQuery(e.target.value)}
+                  placeholder="Cari nomor ayat atau kata terjemahan dalam surat ini..."
+                  className="w-full min-h-[36px] pl-8 pr-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+          </div>
+
+          {loadingSurah ? (
+            <div className="py-10 text-center text-sm text-slate-500">Memuat surat...</div>
+          ) : surahError ? (
+            <div className="py-8 text-center space-y-3">
+              <div className="text-sm text-rose-600 dark:text-rose-400">{surahError}</div>
+              <button
+                type="button"
+                onClick={() => openSurah(currentSurahNum, targetAyat)}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          ) : (
+            currentSurah && (
+              <div className="space-y-4">
+                <div className="text-center p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50">
+                  <div className="arab-font text-2xl font-bold text-slate-900 dark:text-slate-100">
+                    {currentSurah.nama}
+                  </div>
+                  <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 mt-1">
+                    {currentSurah.nomor}. {currentSurah.namaLatin} ({currentSurah.arti})
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    {currentSurah.tempatTurun} · {currentSurah.jumlahAyat} Ayat
+                  </div>
+                </div>
+
+                {currentSurah.nomor !== 1 && currentSurah.nomor !== 9 && !ayahSearchQuery.trim() && (
+                  <div className="arab-font text-2xl text-center py-2 text-slate-900 dark:text-slate-100" dir="rtl">
+                    بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {visibleAyats.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Tidak ada ayat yang cocok dengan pencarian &quot;{ayahSearchQuery}&quot;.
+                    </div>
+                  ) : (
+                    visibleAyats.map(({ item: a, origIdx }) => {
+                      const isPlaying =
+                        playingSurah?.nomor === currentSurah.nomor && playingIdx === origIdx;
+                      const isHighlighted = a.nomorAyat === targetAyat && targetAyat > 1;
+                      return (
+                        <div
+                          key={a.nomorAyat}
+                          id={`q-ayah-${a.nomorAyat}`}
+                          className={`[content-visibility:auto] contain-intrinsic-size-[auto_210px] p-4 rounded-xl border space-y-3 transition-colors ${
+                            isPlaying
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500'
+                              : isHighlighted
+                                ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-400'
+                                : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                              QS. {currentSurah.nomor}:{a.nomorAyat}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isPlaying) {
+                                    stopAudio();
+                                  } else {
+                                    setActiveJuzNum(null);
+                                    void playFromSurah(currentSurah, origIdx, { cont: true, juzNum: null });
+                                  }
+                                }}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 ${
+                                  isPlaying
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                {isPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                                {isPlaying ? 'Stop' : 'Putar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleTafsir(currentSurah.nomor, a.nomorAyat)}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 ${
+                                  openTafsirAyat[a.nomorAyat]
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                <BookOpen className="w-3 h-3" />
+                                Tafsir
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(a)}
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                              >
+                                <Copy className="w-3 h-3" />
+                                Salin
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleBookmark(a.nomorAyat)}
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                              >
+                                <Bookmark className="w-3 h-3" />
+                                Tandai
+                              </button>
+                            </div>
+                          </div>
+
+                          <div
+                            className="arab-font text-right leading-[2.25] text-slate-900 dark:text-slate-100"
+                            dir="rtl"
+                            style={{ fontSize: `${settings.fontSize}rem` }}
+                          >
+                            {a.teksArab}{' '}
+                            <span className="text-emerald-600 dark:text-emerald-400 text-[0.86em] whitespace-nowrap mr-1.5">
+                              ﴿{toArabicNum(a.nomorAyat)}﴾
+                            </span>
+                          </div>
+
+                          {settings.showLatin && (
+                            <div className="text-sm italic text-emerald-700 dark:text-emerald-400 leading-relaxed">
+                              {a.teksLatin}
+                            </div>
+                          )}
+
+                          {settings.showArti && (
+                            <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                              {a.teksIndonesia}
+                            </div>
+                          )}
+
+                          {openTafsirAyat[a.nomorAyat] && (
+                            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs leading-relaxed text-slate-600 dark:text-slate-300 whitespace-pre-line">
+                              {tafsirMap[a.nomorAyat] ? (
+                                `Tafsir Kemenag RI (${currentSurah.nomor}:${a.nomorAyat}):\n${tafsirMap[a.nomorAyat]}`
+                              ) : tafsirError ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-rose-600 dark:text-rose-400">
+                                  <span>Gagal memuat tafsir. Periksa koneksi internet Anda.</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => fetchTafsirForSurah(currentSurah.nomor)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
+                                  >
+                                    Coba Lagi
+                                  </button>
+                                </div>
+                              ) : (
+                                'Memuat tafsir Kemenag RI...'
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  {currentSurah.suratSebelumnya && (
+                    <button
+                      type="button"
+                      onClick={() => openSurah((currentSurah.suratSebelumnya as { nomor: number }).nomor, 1)}
+                      className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold"
+                    >
+                      ❮ {(currentSurah.suratSebelumnya as { namaLatin: string }).namaLatin}
+                    </button>
+                  )}
+                  {currentSurah.suratSelanjutnya && (
+                    <button
+                      type="button"
+                      onClick={() => openSurah((currentSurah.suratSelanjutnya as { nomor: number }).nomor, 1)}
+                      className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                    >
+                      {(currentSurah.suratSelanjutnya as { namaLatin: string }).namaLatin} ❯
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {filteredSurahs.length === 0 ? (
-            <div className="text-xs text-slate-500 col-span-full py-4">Surat tidak ditemukan.</div>
-          ) : (
-            filteredSurahs.map((s) => (
-              <button
-                key={s.nomor}
-                type="button"
-                onClick={() => openSurah(s.nomor, 1)}
-                className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/50 text-left transition-colors"
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Al-Qur&apos;an (Kemenag RI)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {audioCacheProgress ? `Audio: ${audioCacheProgress}` : downloadMsg}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownloadAll}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {downloading ? (
+                <>
+                  <Square className="w-3.5 h-3.5 text-rose-500" />
+                  <span>Batal</span>
+                </>
+              ) : cachedIds.size >= 114 ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Lengkap (114)</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh Offline</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Daily Tilawah / Khatam Target Strip */}
+          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5 tabular-nums">
+                <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                Target Tilawah Hari Ini: {quranReadToday}/{dailyTarget} tanda baca ({targetPct}%)
+              </span>
+              <select
+                value={dailyTarget}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setDailyTarget(v);
+                  localStorage.setItem('quranDailyTarget', String(v));
+                }}
+                aria-label="Target tilawah harian"
+                className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
               >
-                <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-sm font-bold shrink-0 tabular-nums">
-                  {s.nomor}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    <span className="truncate">{s.namaLatin}</span>
-                    {cachedIds.has(s.nomor) && (
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {s.arti} · {s.jumlahAyat} Ayat
-                  </div>
-                </div>
-                <div className="arab-font text-lg font-bold text-slate-800 dark:text-slate-200 shrink-0">
-                  {s.nama}
-                </div>
+                <option value={5}>5 tanda / hari</option>
+                <option value={10}>10 tanda / hari</option>
+                <option value={20}>20 tanda / hari</option>
+                <option value={50}>50 tanda / hari</option>
+              </select>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-emerald-200/70 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400 transition-all duration-300"
+                style={{ width: `${targetPct}%` }}
+              />
+            </div>
+          </div>
+
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              subMode === 'surat'
+                ? 'Cari surat atau arti (misal: Al Kahfi, Gua, Yasin)...'
+                : 'Cari juz atau surat di dalam juz (misal: 30, Yasin)...'
+            }
+            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+          />
+
+          {lastRead.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Terakhir Dibaca</div>
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                {lastRead.map((item) => (
+                  <button
+                    key={item.nomor}
+                    type="button"
+                    onClick={() => openSurah(item.nomor, item.ayat)}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold shrink-0 whitespace-nowrap"
+                  >
+                    {item.namaLatin} {item.nomor}:{item.ayat}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Akses Cepat</div>
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              {QUICK_ACCESS.map((q) => (
+                <button
+                  key={q.label}
+                  type="button"
+                  onClick={() => openSurah(q.s, q.a)}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-xs font-semibold shrink-0 whitespace-nowrap"
+                >
+                  {q.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setSubMode('surat')}
+                className={`min-h-[36px] px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  subMode === 'surat'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Surat (114)
               </button>
-            ))
+              <button
+                type="button"
+                onClick={() => setSubMode('juz')}
+                className={`min-h-[36px] px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  subMode === 'juz'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Juz (1–30)
+              </button>
+            </div>
+
+            {subMode === 'juz' && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                Putar berantai otomatis lintas surat per Juz
+              </span>
+            )}
+          </div>
+
+          {subMode === 'juz' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {filteredJuz.length === 0 ? (
+                <div className="text-xs text-slate-500 col-span-full py-4">Juz tidak ditemukan.</div>
+              ) : (
+                filteredJuz.map((j) => {
+                  const isJuzPlaying = activeJuzNum === j.j && playingSurah !== null;
+                  const isJuzDownloading = downloadingJuzNum === j.j;
+                  return (
+                    <div
+                      key={j.j}
+                      className={`p-3 rounded-xl border transition-colors flex flex-col justify-between gap-2.5 ${
+                        isJuzPlaying
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500'
+                          : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openSurah(j.s, j.a)}
+                        className="flex items-center gap-3 text-left w-full"
+                      >
+                        <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-sm font-bold shrink-0 tabular-nums">
+                          {j.j}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-slate-900 dark:text-slate-100">Juz {j.j}</div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{j.t}</div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                        <button
+                          type="button"
+                          onClick={() => void handlePlayJuz(j, true)}
+                          className={`flex-1 min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                            isJuzPlaying
+                              ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          }`}
+                        >
+                          {isJuzPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                          <span>{isJuzPlaying ? 'Stop Juz' : `Putar Juz ${j.j}`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadJuzOffline(j.j)}
+                          title={`Unduh audio murottal Juz ${j.j} untuk mode offline`}
+                          className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 ${
+                            isJuzDownloading
+                              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-400 text-rose-700 dark:text-rose-300'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {isJuzDownloading ? <Square className="w-3 h-3" /> : <Download className="w-3.5 h-3.5" />}
+                          <span>{isJuzDownloading ? 'Batal' : 'Offline'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {filteredSurahs.length === 0 ? (
+                <div className="text-xs text-slate-500 col-span-full py-4">Surat tidak ditemukan.</div>
+              ) : (
+                filteredSurahs.map((s) => (
+                  <button
+                    key={s.nomor}
+                    type="button"
+                    onClick={() => openSurah(s.nomor, 1)}
+                    className="[content-visibility:auto] contain-intrinsic-size-[auto_68px] flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/50 text-left transition-colors"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-sm font-bold shrink-0 tabular-nums">
+                      {s.nomor}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <span className="truncate">{s.namaLatin}</span>
+                        {cachedIds.has(s.nomor) && (
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {s.arti} · {s.jumlahAyat} Ayat
+                      </div>
+                    </div>
+                    <div className="arab-font text-lg font-bold text-slate-800 dark:text-slate-200 shrink-0">
+                      {s.nama}
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
           )}
         </div>
       )}

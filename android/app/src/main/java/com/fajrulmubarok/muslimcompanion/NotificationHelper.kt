@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.util.Calendar
@@ -75,6 +76,18 @@ object NotificationHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return am.canScheduleExactAlarms()
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
     fun showNotification(
         context: Context,
         title: String,
@@ -118,8 +131,8 @@ object NotificationHelper {
         val schedule = PrayerStorage.load(context) ?: return
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        // Cancel existing request codes 100..130 cleanly
-        for (reqCode in 100..130) {
+        // Cancel existing request codes 100..135 cleanly
+        for (reqCode in 100..135) {
             val intent = Intent(context, PrayerAlarmReceiver::class.java)
             val pi = PendingIntent.getBroadcast(
                 context,
@@ -145,8 +158,7 @@ object NotificationHelper {
         )
 
         var code = 100
-        for ((_, label, timeStr) in entries) {
-            // Schedule for today if in future, otherwise tomorrow
+        for ((key, label, timeStr) in entries) {
             val todayMillis = PrayerStorage.parseTimeToday(timeStr, 0)
             val targetMillis = if (todayMillis != null && todayMillis > now + 5_000L) {
                 todayMillis
@@ -162,7 +174,8 @@ object NotificationHelper {
                     triggerAt = targetMillis,
                     title = "Waktu $label Telah Tiba",
                     body = "Sekarang pukul $timeStr (${schedule.locationName}).",
-                    category = "adzan"
+                    category = "adzan",
+                    isSubuh = key == "Fajr"
                 )
 
                 if (schedule.preAdzanMinutes > 0) {
@@ -175,7 +188,8 @@ object NotificationHelper {
                             triggerAt = preMillis,
                             title = "${schedule.preAdzanMinutes} Menit Menuju $label",
                             body = "Bersiap menunaikan sholat $label pukul $timeStr.",
-                            category = "pre-adzan"
+                            category = "pre-adzan",
+                            isSubuh = false
                         )
                     }
                 }
@@ -194,11 +208,12 @@ object NotificationHelper {
                 triggerAt = imsakTarget,
                 title = "Pengingat Imsak",
                 body = "Masuk waktu Imsak pukul ${schedule.imsak} (${schedule.locationName}).",
-                category = "reminder"
+                category = "reminder",
+                isSubuh = false
             )
         }
 
-        // Midnight rollover refresh (00:05 next day)
+        // Midnight rollover refresh (00:05 next day) so widget dates & cached month timings update cleanly
         val cal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)
             set(Calendar.HOUR_OF_DAY, 0)
@@ -213,7 +228,8 @@ object NotificationHelper {
             triggerAt = cal.timeInMillis,
             title = "",
             body = "",
-            category = "refresh_only"
+            category = "refresh_only",
+            isSubuh = false
         )
     }
 
@@ -224,13 +240,15 @@ object NotificationHelper {
         triggerAt: Long,
         title: String,
         body: String,
-        category: String
+        category: String,
+        isSubuh: Boolean
     ) {
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             putExtra("title", title)
             putExtra("body", body)
             putExtra("category", category)
             putExtra("notifId", 5000 + requestCode)
+            putExtra("isSubuh", isSubuh)
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -239,11 +257,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            am.canScheduleExactAlarms()
-        } else {
-            true
-        }
+        val canExact = canScheduleExactAlarms(context)
 
         try {
             if (category == "adzan" && canExact) {

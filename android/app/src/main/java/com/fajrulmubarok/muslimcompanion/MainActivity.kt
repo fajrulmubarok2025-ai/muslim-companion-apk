@@ -9,12 +9,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import android.view.KeyEvent
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
@@ -34,19 +40,31 @@ import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private lateinit var webView: WebView
     @Volatile
     private var volumeInterceptEnabled = false
+    @Volatile
+    private var pendingAudioTarget = "regular"
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingAudioCopy = false
+    private var audioCopyTarget = "regular"
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var chromeClient: WebChromeClient? = null
     private lateinit var fullscreenContainer: FrameLayout
+
+    private var sensorManager: SensorManager? = null
+    private var compassActive = false
+    private var compassAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
+    private var lastCompassPushMs = 0L
+    private val accelValues = FloatArray(3)
+    private val magValues = FloatArray(3)
+    private var hasAccel = false
+    private var hasMag = false
 
     private val adzanStoppedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -79,8 +97,10 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val callback = pendingFileCallback
             val shouldCopyAudio = pendingAudioCopy
+            val copyTarget = audioCopyTarget
             pendingFileCallback = null
             pendingAudioCopy = false
+            audioCopyTarget = "regular"
             if (callback == null) return@registerForActivityResult
 
             if (result.resultCode == RESULT_OK) {
@@ -98,24 +118,34 @@ class MainActivity : AppCompatActivity() {
                     Thread {
                         try {
                             val fileName = resolveDisplayName(uri)
-                            val targetFile = PrayerStorage.getCustomAdzanFile(this@MainActivity)
+                            val isSubuh = copyTarget == "subuh"
+                            val targetFile = if (isSubuh) {
+                                PrayerStorage.getSubuhAdzanFile(this@MainActivity)
+                            } else {
+                                PrayerStorage.getCustomAdzanFile(this@MainActivity)
+                            }
                             contentResolver.openInputStream(uri)?.use { input ->
                                 targetFile.outputStream().use { output ->
                                     input.copyTo(output)
                                 }
                             }
                             if (targetFile.exists() && targetFile.length() > 0L) {
-                                PrayerStorage.setCustomAdzanName(this@MainActivity, fileName)
+                                if (isSubuh) {
+                                    PrayerStorage.setSubuhAdzanName(this@MainActivity, fileName)
+                                } else {
+                                    PrayerStorage.setCustomAdzanName(this@MainActivity, fileName)
+                                }
                                 val quoted = JSONObject.quote(fileName)
+                                val evName = if (isSubuh) "nativeSubuhAdzanSaved" else "nativeAdzanSaved"
                                 webView.post {
                                     webView.evaluateJavascript(
-                                        "window.dispatchEvent(new CustomEvent('nativeAdzanSaved',{detail:$quoted}));",
+                                        "window.dispatchEvent(new CustomEvent('$evName',{detail:$quoted}));",
                                         null
                                     )
                                 }
                             }
                         } catch (_: Exception) {
-                            // ignore; WebView file input still handles fallback
+                            // ignore; WebView file input handles fallback
                         }
                     }.start()
                 }
@@ -152,6 +182,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannels(this)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         val root = FrameLayout(this)
         webView = WebView(this)
@@ -256,6 +287,8 @@ class MainActivity : AppCompatActivity() {
                     it.contains("audio", ignoreCase = true) || it.contains("mp3", ignoreCase = true)
                 }
                 pendingAudioCopy = wantsAudio
+                audioCopyTarget = pendingAudioTarget
+                pendingAudioTarget = "regular"
 
                 val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -285,7 +318,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 return try {
-                    fileChooserLauncher.launch(Intent.createChooser(openDocIntent, "Pilih File Audio Adzan"))
+                    val title = if (wantsAudio) "Pilih File Audio Adzan" else "Pilih File Cadangan"
+                    fileChooserLauncher.launch(Intent.createChooser(openDocIntent, title))
                     true
                 } catch (_: Exception) {
                     try {
@@ -358,7 +392,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (compassActive) {
+            sensorManager?.unregisterListener(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PrayerHomeWidgetProvider.updateAllWidgets(this)
+        if (compassActive) {
+            registerCompassListeners()
+        }
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript("window.dispatchEvent(new Event('androidAppResumed'));", null)
+            }
+        }
+    }
+
     override fun onDestroy() {
+        stopCompassInternal()
         try {
             unregisterReceiver(adzanStoppedReceiver)
         } catch (_: Exception) {
@@ -367,9 +422,87 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    override fun onResume() {
-        super.onResume()
-        PrayerHomeWidgetProvider.updateAllWidgets(this)
+    private fun registerCompassListeners(): Boolean {
+        val sm = sensorManager ?: return false
+        val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (rot != null) {
+            sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_UI)
+            return true
+        }
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        if (accel != null && mag != null) {
+            sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+            sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_UI)
+            return true
+        }
+        return false
+    }
+
+    private fun stopCompassInternal() {
+        compassActive = false
+        hasAccel = false
+        hasMag = false
+        sensorManager?.unregisterListener(this)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD || sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+            compassAccuracy = accuracy
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (!compassActive || event == null || !::webView.isInitialized) return
+        val rMat = FloatArray(9)
+        var ready = false
+        when (event.sensor.type) {
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                SensorManager.getRotationMatrixFromVector(rMat, event.values)
+                ready = true
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                System.arraycopy(event.values, 0, accelValues, 0, 3)
+                hasAccel = true
+                if (hasMag) ready = SensorManager.getRotationMatrix(rMat, null, accelValues, magValues)
+            }
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+                System.arraycopy(event.values, 0, magValues, 0, 3)
+                hasMag = true
+                if (hasAccel) ready = SensorManager.getRotationMatrix(rMat, null, accelValues, magValues)
+            }
+        }
+        if (!ready) return
+
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastCompassPushMs < 55L) return
+        lastCompassPushMs = nowMs
+
+        val orient = FloatArray(3)
+        SensorManager.getOrientation(rMat, orient)
+        var deg = Math.toDegrees(orient[0].toDouble()).toFloat()
+
+        @Suppress("DEPRECATION")
+        val displayRot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_0
+        } else {
+            windowManager.defaultDisplay.rotation
+        }
+        val offsetDeg = when (displayRot) {
+            Surface.ROTATION_90 -> 90f
+            Surface.ROTATION_180 -> 180f
+            Surface.ROTATION_270 -> 270f
+            else -> 0f
+        }
+        deg = ((deg + offsetDeg) % 360f + 360f) % 360f
+
+        val acc = compassAccuracy
+        webView.post {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('androidCompassHeading',{detail:{heading:$deg,accuracy:$acc}}));",
+                null
+            )
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -394,6 +527,66 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun hasNotificationPermission(): Boolean = NotificationHelper.hasPermission(this@MainActivity)
+
+        @JavascriptInterface
+        fun canScheduleExactAlarms(): Boolean = NotificationHelper.canScheduleExactAlarms(this@MainActivity)
+
+        @JavascriptInterface
+        fun isIgnoringBatteryOptimizations(): Boolean =
+            NotificationHelper.isIgnoringBatteryOptimizations(this@MainActivity)
+
+        @JavascriptInterface
+        fun openExactAlarmSettings() {
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } else {
+                        openAppNotificationSettings()
+                    }
+                } catch (_: Exception) {
+                    openAppNotificationSettings()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openBatteryOptimizationSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                    openAppNotificationSettings()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppNotificationSettings() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    try {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    } catch (_: Exception) {
+                        // ignore
+                    }
+                }
+            }
+        }
 
         @JavascriptInterface
         fun requestNotificationPermission() {
@@ -435,6 +628,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun setAdzanPickTarget(target: String) {
+            pendingAudioTarget = if (target == "subuh") "subuh" else "regular"
+        }
+
+        @JavascriptInterface
         fun copyToClipboard(text: String): Boolean {
             return try {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -455,11 +653,32 @@ class MainActivity : AppCompatActivity() {
         fun getNativeCustomAdzanName(): String = PrayerStorage.getCustomAdzanName(this@MainActivity)
 
         @JavascriptInterface
+        fun hasNativeSubuhAdzan(): Boolean {
+            val f = PrayerStorage.getSubuhAdzanFile(this@MainActivity)
+            return f.exists() && f.length() > 0L
+        }
+
+        @JavascriptInterface
+        fun getNativeSubuhAdzanName(): String = PrayerStorage.getSubuhAdzanName(this@MainActivity)
+
+        @JavascriptInterface
         fun playNativeAdzan(label: String): Boolean {
+            val isSubuh = label.equals("Subuh", ignoreCase = true)
             return AdzanPlayerService.startAdzan(
                 this@MainActivity,
                 "Adzan $label",
-                "Mengumandangkan Adzan $label"
+                "Mengumandangkan Adzan $label",
+                isSubuh
+            )
+        }
+
+        @JavascriptInterface
+        fun playNativeAdzanForKey(label: String, isSubuh: Boolean): Boolean {
+            return AdzanPlayerService.startAdzan(
+                this@MainActivity,
+                "Adzan $label",
+                "Mengumandangkan Adzan $label",
+                isSubuh
             )
         }
 
@@ -475,6 +694,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun clearNativeSubuhAdzan() {
+            AdzanPlayerService.stopAdzan(this@MainActivity)
+            PrayerStorage.clearSubuhAdzan(this@MainActivity)
+        }
+
+        @JavascriptInterface
         fun saveCustomAdzanBase64(fileName: String, base64Data: String): Boolean {
             return try {
                 val clean = base64Data.substringAfter("base64,", base64Data)
@@ -486,6 +711,69 @@ class MainActivity : AppCompatActivity() {
                 true
             } catch (_: Exception) {
                 false
+            }
+        }
+
+        @JavascriptInterface
+        fun saveSubuhAdzanBase64(fileName: String, base64Data: String): Boolean {
+            return try {
+                val clean = base64Data.substringAfter("base64,", base64Data)
+                val bytes = Base64.decode(clean, Base64.DEFAULT)
+                if (bytes.isEmpty()) return false
+                val targetFile = PrayerStorage.getSubuhAdzanFile(this@MainActivity)
+                targetFile.writeBytes(bytes)
+                PrayerStorage.setSubuhAdzanName(this@MainActivity, fileName)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun startCompassSensor(): Boolean {
+            var ok = false
+            runOnUiThread {
+                compassActive = true
+                ok = registerCompassListeners()
+                if (!ok) compassActive = false
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopCompassSensor() {
+            runOnUiThread {
+                stopCompassInternal()
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersionName(): String {
+            return try {
+                val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(packageName, 0)
+                }
+                pInfo.versionName ?: "1.3.0"
+            } catch (_: Exception) {
+                "1.3.0"
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersionCode(): Int {
+            return try {
+                val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(packageName, 0)
+                }
+                androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pInfo).toInt()
+            } catch (_: Exception) {
+                4
             }
         }
     }

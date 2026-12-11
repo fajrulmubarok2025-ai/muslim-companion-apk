@@ -10,7 +10,9 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -18,6 +20,8 @@ import androidx.core.app.ServiceCompat
 class AdzanPlayerService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var fadeRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -29,6 +33,7 @@ class AdzanPlayerService : Service() {
 
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Waktu Sholat Telah Tiba"
         val body = intent?.getStringExtra(EXTRA_BODY) ?: "Mengumandangkan Adzan..."
+        val isSubuh = intent?.getBooleanExtra(EXTRA_IS_SUBUH, false) ?: false
 
         NotificationHelper.ensureChannels(this)
 
@@ -71,14 +76,59 @@ class AdzanPlayerService : Service() {
         }
         ServiceCompat.startForeground(this, NOTIF_ID, notification, fgType)
 
-        startAudioPlayback()
+        startAudioPlayback(isSubuh)
         return START_NOT_STICKY
     }
 
-    private fun startAudioPlayback() {
+    private fun startFadeIn(player: MediaPlayer, targetVol: Float) {
+        cancelFade()
+        val steps = 12
+        var step = 1
+        val startVol = (targetVol * 0.2f).coerceIn(0.05f, targetVol)
+        try {
+            player.setVolume(startVol, startVol)
+        } catch (_: Exception) {
+            return
+        }
+        val r = object : Runnable {
+            override fun run() {
+                val mp = mediaPlayer ?: return
+                if (mp !== player) return
+                val frac = step.toFloat() / steps.toFloat()
+                val vol = startVol + (targetVol - startVol) * frac
+                try {
+                    mp.setVolume(vol, vol)
+                } catch (_: Exception) {
+                    return
+                }
+                if (step < steps) {
+                    step++
+                    mainHandler.postDelayed(this, 200L)
+                }
+            }
+        }
+        fadeRunnable = r
+        mainHandler.postDelayed(r, 200L)
+    }
+
+    private fun cancelFade() {
+        fadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeRunnable = null
+    }
+
+    private fun startAudioPlayback(isSubuh: Boolean) {
         releasePlayer()
 
-        val customFile = PrayerStorage.getCustomAdzanFile(this)
+        val subuhFile = PrayerStorage.getSubuhAdzanFile(this)
+        val regularFile = PrayerStorage.getCustomAdzanFile(this)
+        val chosenFile = when {
+            isSubuh && subuhFile.exists() && subuhFile.length() > 0L -> subuhFile
+            regularFile.exists() && regularFile.length() > 0L -> regularFile
+            isSubuh && regularFile.exists() -> regularFile
+            else -> null
+        }
+
+        val targetVolume = PrayerStorage.load(this)?.adzanVolume ?: 1.0f
         val fallbackUri: Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -92,34 +142,34 @@ class AdzanPlayerService : Service() {
                     .build()
             )
             player.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-            if (customFile.exists() && customFile.length() > 0L) {
-                player.setDataSource(customFile.absolutePath)
-                player.isLooping = false
+            if (chosenFile != null) {
+                player.setDataSource(chosenFile.absolutePath)
             } else {
                 player.setDataSource(this, fallbackUri)
-                player.isLooping = false
             }
+            player.isLooping = false
             player.setOnCompletionListener {
                 stopPlaybackAndService()
             }
             player.setOnErrorListener { _, _, _ ->
-                playFallbackTone(fallbackUri)
+                playFallbackTone(fallbackUri, targetVolume)
                 true
             }
             player.prepare()
-            player.start()
             mediaPlayer = player
+            startFadeIn(player, targetVolume)
+            player.start()
         } catch (_: Exception) {
             try {
                 player.release()
             } catch (_: Exception) {
                 // ignore
             }
-            playFallbackTone(fallbackUri)
+            playFallbackTone(fallbackUri, targetVolume)
         }
     }
 
-    private fun playFallbackTone(fallbackUri: Uri) {
+    private fun playFallbackTone(fallbackUri: Uri, targetVolume: Float) {
         releasePlayer()
         val mp = MediaPlayer()
         try {
@@ -136,8 +186,9 @@ class AdzanPlayerService : Service() {
                 true
             }
             mp.prepare()
-            mp.start()
             mediaPlayer = mp
+            startFadeIn(mp, targetVolume)
+            mp.start()
         } catch (_: Exception) {
             try {
                 mp.release()
@@ -149,6 +200,7 @@ class AdzanPlayerService : Service() {
     }
 
     private fun releasePlayer() {
+        cancelFade()
         mediaPlayer?.let { mp ->
             try {
                 if (mp.isPlaying) mp.stop()
@@ -183,13 +235,15 @@ class AdzanPlayerService : Service() {
         const val ACTION_ADZAN_STOPPED = "com.fajrulmubarok.muslimcompanion.ACTION_ADZAN_STOPPED"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_BODY = "extra_body"
+        const val EXTRA_IS_SUBUH = "extra_is_subuh"
         private const val NOTIF_ID = 6100
 
-        fun startAdzan(context: Context, title: String, body: String): Boolean {
+        fun startAdzan(context: Context, title: String, body: String, isSubuh: Boolean = false): Boolean {
             val intent = Intent(context, AdzanPlayerService::class.java).apply {
                 action = ACTION_PLAY
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_BODY, body)
+                putExtra(EXTRA_IS_SUBUH, isSubuh)
             }
             return try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

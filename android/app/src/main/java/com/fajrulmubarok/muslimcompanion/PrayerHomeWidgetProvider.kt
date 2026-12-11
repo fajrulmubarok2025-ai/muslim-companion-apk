@@ -6,8 +6,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.roundToInt
 
 class PrayerHomeWidgetProvider : AppWidgetProvider() {
 
@@ -25,11 +28,70 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH_WIDGET) {
             updateAllWidgets(context)
+            val schedule = PrayerStorage.load(context)
+            val lat = schedule?.lat
+            val lon = schedule?.lon
+            if (lat != null && lon != null) {
+                val pending = goAsync()
+                Thread {
+                    try {
+                        val weatherStr = fetchLiveWeatherBrief(lat, lon)
+                        if (!weatherStr.isNullOrBlank()) {
+                            PrayerStorage.updateWeatherOverride(context, weatherStr)
+                        }
+                        updateAllWidgets(context)
+                    } catch (_: Exception) {
+                        // ignore network failure
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
+            }
         }
     }
 
     companion object {
         const val ACTION_REFRESH_WIDGET = "com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET"
+
+        private fun mapWmoDescription(code: Int, isDay: Boolean): String {
+            return when {
+                code == 0 -> if (isDay) "Cerah" else "Cerah Malam"
+                code == 1 || code == 2 -> "Cerah Berawan"
+                code == 3 -> "Berawan"
+                code == 45 || code == 48 -> "Berkabut"
+                code in 51..57 -> "Gerimis"
+                code in 61..65 || code in 80..81 -> "Hujan Ringan"
+                code == 66 || code == 67 || code == 82 -> "Hujan Lebat"
+                code in 71..86 -> "Hujan Dingin"
+                code >= 95 -> "Hujan Petir"
+                else -> "Berawan"
+            }
+        }
+
+        private fun fetchLiveWeatherBrief(lat: Double, lon: Double): String? {
+            val urlStr =
+                "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                    "&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=auto"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                requestMethod = "GET"
+            }
+            return try {
+                if (conn.responseCode != 200) return null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val cur = JSONObject(body).optJSONObject("current") ?: return null
+                val temp = cur.optDouble("temperature_2m", Double.NaN)
+                if (temp.isNaN()) return null
+                val hum = cur.optDouble("relative_humidity_2m", 70.0).roundToInt()
+                val code = cur.optInt("weather_code", 3)
+                val isDay = cur.optInt("is_day", 1) != 0
+                val desc = mapWmoDescription(code, isDay)
+                "Cuaca: ${temp.roundToInt()}°C · $desc · Lembap $hum%"
+            } finally {
+                conn.disconnect()
+            }
+        }
 
         fun updateAllWidgets(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -47,24 +109,25 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_prayer_home)
             val schedule = PrayerStorage.load(context)
+            val calDates = PrayerStorage.buildIndonesianDates(schedule)
+
+            views.setTextViewText(R.id.widget_gregorian_date, calDates.gregorianLabel)
+            views.setTextViewText(R.id.widget_hijri_kicker, calDates.kicker)
+            views.setTextViewText(R.id.widget_hijri, calDates.hijriLabel)
+            views.setTextViewText(R.id.widget_pasaran, calDates.pasaranLabel)
 
             if (schedule != null) {
-                val locText = if (schedule.timezoneLabel.isNotBlank()) {
-                    "${schedule.locationName} · ${schedule.timezoneLabel}"
-                } else {
-                    schedule.locationName
-                }
-                views.setTextViewText(R.id.widget_location, locText)
                 views.setTextViewText(
-                    R.id.widget_hijri,
-                    schedule.hijriText.ifBlank { "Muslim Companion" }
+                    R.id.widget_tz,
+                    schedule.timezoneLabel.ifBlank { "WIB" }
                 )
-                if (schedule.weatherText.isNotBlank()) {
-                    views.setTextViewText(R.id.widget_weather, schedule.weatherText)
-                    views.setViewVisibility(R.id.widget_weather, View.VISIBLE)
-                } else {
-                    views.setViewVisibility(R.id.widget_weather, View.GONE)
-                }
+                views.setTextViewText(R.id.widget_location, schedule.locationName)
+
+                val shortWeather = schedule.weatherText
+                    .removePrefix("Cuaca: ")
+                    .substringBefore(" · Lembap")
+                    .ifBlank { "Segarkan cuaca" }
+                views.setTextViewText(R.id.widget_weather, shortWeather)
 
                 views.setTextViewText(R.id.widget_subuh_time, schedule.subuh)
                 views.setTextViewText(R.id.widget_dzuhur_time, schedule.dzuhur)
@@ -74,10 +137,10 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
 
                 val next = PrayerStorage.computeNextWajib(schedule)
                 if (next != null) {
-                    views.setTextViewText(R.id.widget_next_title, "Berikutnya: ${next.label}")
+                    views.setTextViewText(R.id.widget_next_title, next.label)
                     views.setTextViewText(R.id.widget_next_time, next.timeStr)
                 } else {
-                    views.setTextViewText(R.id.widget_next_title, "Jadwal Sholat Hari Ini")
+                    views.setTextViewText(R.id.widget_next_title, "Hari Ini")
                     views.setTextViewText(R.id.widget_next_time, "--:--")
                 }
 
@@ -106,7 +169,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, launchPending)
 
-            // Tap Segarkan -> refresh widget immediately
+            // Tap weather chip / refresh button -> sync live weather + date immediately
             val refreshIntent = Intent(context, PrayerHomeWidgetProvider::class.java).apply {
                 action = ACTION_REFRESH_WIDGET
             }
@@ -116,6 +179,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                 refreshIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            views.setOnClickPendingIntent(R.id.widget_weather_chip, refreshPending)
             views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPending)
 
             manager.updateAppWidget(appWidgetId, views)

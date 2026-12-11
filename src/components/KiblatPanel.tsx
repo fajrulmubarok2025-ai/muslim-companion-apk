@@ -1,5 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Compass, Loader2, LocateFixed } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Compass, ExternalLink, Loader2, LocateFixed, ShieldAlert, ShieldCheck } from 'lucide-react';
+import {
+  isNativeAndroidApk,
+  startNativeCompassSensor,
+  stopNativeCompassSensor,
+} from '../utils/notifications';
 
 interface KiblatPanelProps {
   locationName: string;
@@ -31,6 +36,8 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
 }) => {
   const [compassActive, setCompassActive] = useState(false);
   const [heading, setHeading] = useState(0);
+  const [accuracyLevel, setAccuracyLevel] = useState<number | null>(null);
+  const [usingNativeSensor, setUsingNativeSensor] = useState(false);
   const [statusText, setStatusText] = useState('Sensor belum aktif (mode statis)');
   const smoothedHeadingRef = useRef<number | null>(null);
   const hasAbsoluteRef = useRef(false);
@@ -44,18 +51,37 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
     }
     const prev = smoothedHeadingRef.current;
     const delta = ((normalized - prev + 540) % 360) - 180;
-    const next = (prev + delta * 0.22 + 360) % 360;
+    const next = (prev + delta * 0.24 + 360) % 360;
     smoothedHeadingRef.current = next;
     return next;
   };
 
   useEffect(() => {
+    if (!compassActive) return;
+
+    const nativeAvailable = isNativeAndroidApk() && startNativeCompassSensor();
+    setUsingNativeSensor(nativeAvailable);
+
+    const onNativeHeading = (e: CustomEvent<{ heading?: number; accuracy?: number }>) => {
+      const deg = e.detail?.heading;
+      if (typeof deg === 'number' && !Number.isNaN(deg)) {
+        setHeading(smoothHeading(deg));
+      }
+      if (typeof e.detail?.accuracy === 'number') {
+        setAccuracyLevel(e.detail.accuracy);
+      }
+    };
+
     const handler = (e: DeviceOrientationEvent) => {
       if (e.type === 'deviceorientation' && hasAbsoluteRef.current) return;
-      const webkitHeading = (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
+      const webkitHeading = (e as unknown as { webkitCompassHeading?: number; webkitCompassAccuracy?: number }).webkitCompassHeading;
+      const webkitAcc = (e as unknown as { webkitCompassAccuracy?: number }).webkitCompassAccuracy;
       let h: number | null = null;
       if (typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading)) {
         h = webkitHeading;
+        if (typeof webkitAcc === 'number') {
+          setAccuracyLevel(webkitAcc <= 15 ? 3 : webkitAcc <= 35 ? 2 : 1);
+        }
       } else if (e.alpha !== null && !Number.isNaN(e.alpha)) {
         const screenAngle = window.screen.orientation?.angle || 0;
         h = 360 - e.alpha + screenAngle;
@@ -64,23 +90,29 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
         }
       }
       if (h !== null && !Number.isNaN(h)) {
-        setCompassActive(true);
         setHeading(smoothHeading(h));
       }
     };
 
-    if (compassActive) {
-      window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
-      window.addEventListener('deviceorientation', handler, true);
-    }
+    window.addEventListener('androidCompassHeading', onNativeHeading as EventListener);
+    window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
+    window.addEventListener('deviceorientation', handler, true);
 
     return () => {
+      if (nativeAvailable) stopNativeCompassSensor();
+      setUsingNativeSensor(false);
+      window.removeEventListener('androidCompassHeading', onNativeHeading as EventListener);
       window.removeEventListener('deviceorientationabsolute', handler as EventListener, true);
       window.removeEventListener('deviceorientation', handler, true);
     };
   }, [compassActive]);
 
   const startCompass = async () => {
+    if (isNativeAndroidApk()) {
+      setCompassActive(true);
+      setStatusText('Menggunakan sensor magnetik Android...');
+      return;
+    }
     if (typeof DeviceOrientationEvent === 'undefined') {
       onToast('Perangkat atau browser ini tidak mendukung sensor kompas.');
       return;
@@ -111,24 +143,49 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
     smoothedHeadingRef.current = null;
     hasAbsoluteRef.current = false;
     wasAlignedRef.current = false;
+    setAccuracyLevel(null);
     setHeading(0);
     setStatusText('Sensor dimatikan (mode statis)');
   };
 
   const diff = ((qiblaBearing - heading + 540) % 360) - 180;
-  const aligned = compassActive && Math.abs(diff) <= 5;
+  const aligned = compassActive && Math.abs(diff) <= 4.5;
   const computedStatus = !compassActive
     ? statusText
     : aligned
-      ? 'Perangkat menghadap ke arah Kiblat'
+      ? 'Perangkat tepat menghadap ke arah Kiblat'
       : `Putar ${Math.abs(Math.round(diff))}° ${diff > 0 ? 'ke kanan' : 'ke kiri'}`;
 
   useEffect(() => {
     if (aligned && !wasAlignedRef.current) {
-      if ('vibrate' in navigator) navigator.vibrate(45);
+      if ('vibrate' in navigator) navigator.vibrate([40, 30, 40]);
     }
     wasAlignedRef.current = aligned;
   }, [aligned]);
+
+  const ticks = useMemo(() => {
+    const arr: Array<{ angle: number; major: boolean }> = [];
+    for (let a = 0; a < 360; a += 15) {
+      arr.push({ angle: a, major: a % 45 === 0 });
+    }
+    return arr;
+  }, []);
+
+  const accuracyBadge = useMemo(() => {
+    if (!compassActive || accuracyLevel === null) return null;
+    if (accuracyLevel >= 3) {
+      return {
+        ok: true,
+        label: usingNativeSensor ? 'Sensor Android · Akurasi Tinggi' : 'Sensor Magnetik · Akurasi Tinggi',
+      };
+    }
+    if (accuracyLevel === 2) {
+      return { ok: true, label: 'Akurasi Sedang · Jauhkan dari benda logam' };
+    }
+    return { ok: false, label: 'Perlu kalibrasi: gerakkan HP membentuk angka 8' };
+  }, [accuracyLevel, compassActive, usingNativeSensor]);
+
+  const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${lat},${lon}&destination=21.422487,39.826206`;
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col items-center text-center gap-4">
@@ -139,38 +196,103 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
         </span>
       </div>
 
-      <div className="relative w-56 h-56 my-2">
+      <div
+        className={`relative w-60 h-60 my-1 rounded-full transition-shadow duration-300 ${
+          aligned ? 'ring-4 ring-emerald-500/40 shadow-lg shadow-emerald-500/20' : ''
+        }`}
+      >
         <div
           aria-hidden="true"
-          className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[11px] border-t-emerald-500 z-10"
+          className={`absolute -top-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-t-[12px] z-10 ${
+            aligned ? 'border-t-emerald-400' : 'border-t-emerald-500'
+          }`}
         />
         <svg
           viewBox="0 0 200 200"
           className="w-full h-full transition-transform duration-100 ease-linear"
           style={{ transform: `rotate(${compassActive ? -heading : 0}deg)` }}
         >
-          <circle cx="100" cy="100" r="92" fill="#0f172a" stroke="#334155" strokeWidth="4" />
-          <circle cx="100" cy="100" r="72" fill="none" stroke="#334155" strokeWidth="1" strokeDasharray="4 4" />
-          <text x="100" y="24" textAnchor="middle" fill="#ef4444" fontSize="14" fontWeight="bold">
+          <circle
+            cx="100"
+            cy="100"
+            r="94"
+            fill="#0f172a"
+            stroke={aligned ? '#10b981' : '#334155'}
+            strokeWidth={aligned ? '4.5' : '3.5'}
+          />
+          <circle cx="100" cy="100" r="70" fill="none" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 4" />
+          {ticks.map((t) => (
+            <line
+              key={t.angle}
+              x1="100"
+              y1={t.major ? '9' : '11'}
+              x2="100"
+              y2={t.major ? '16' : '15'}
+              stroke={t.major ? '#64748b' : '#334155'}
+              strokeWidth={t.major ? '1.8' : '1'}
+              transform={`rotate(${t.angle} 100 100)`}
+            />
+          ))}
+          <text x="100" y="30" textAnchor="middle" fill="#ef4444" fontSize="13" fontWeight="bold">
             U
           </text>
-          <text x="180" y="105" textAnchor="middle" fill="#94a3b8" fontSize="12" fontWeight="bold">
+          <text x="174" y="104" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
             T
           </text>
-          <text x="100" y="186" textAnchor="middle" fill="#94a3b8" fontSize="12" fontWeight="bold">
+          <text x="100" y="180" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
             S
           </text>
-          <text x="20" y="105" textAnchor="middle" fill="#94a3b8" fontSize="12" fontWeight="bold">
+          <text x="26" y="104" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
             B
           </text>
           <g transform={`rotate(${qiblaBearing} 100 100)`}>
-            <line x1="100" y1="100" x2="100" y2="34" stroke="#f59e0b" strokeWidth="4" strokeLinecap="round" />
-            <polygon points="100,20 92,38 108,38" fill="#f59e0b" />
-            <rect x="93" y="42" width="14" height="14" rx="2" fill="#111827" stroke="#f59e0b" strokeWidth="2" />
+            <line
+              x1="100"
+              y1="100"
+              x2="100"
+              y2="34"
+              stroke={aligned ? '#34d399' : '#f59e0b'}
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+            <polygon points="100,20 92,38 108,38" fill={aligned ? '#34d399' : '#f59e0b'} />
+            <rect
+              x="93"
+              y="42"
+              width="14"
+              height="14"
+              rx="2"
+              fill="#111827"
+              stroke={aligned ? '#34d399' : '#f59e0b'}
+              strokeWidth="2"
+            />
           </g>
           <circle cx="100" cy="100" r="6" fill="#f8fafc" />
         </svg>
       </div>
+
+      {compassActive && (
+        <div className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
+          Azimuth Perangkat: {Math.round(heading)}° ({getDirName(heading)})
+        </div>
+      )}
+
+      {accuracyBadge && (
+        <div
+          className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+            accuracyBadge.ok
+              ? 'text-emerald-700 dark:text-emerald-400'
+              : 'text-amber-700 dark:text-amber-400'
+          }`}
+        >
+          {accuracyBadge.ok ? (
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+          ) : (
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+          )}
+          <span>{accuracyBadge.label}</span>
+        </div>
+      )}
 
       <div className="w-full max-w-md rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 text-sm space-y-1">
         <div className="text-slate-600 dark:text-slate-300">
@@ -231,15 +353,28 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
             onClick={onUseGps}
             className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center gap-2"
           >
-            {gpsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+            {gpsLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LocateFixed className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            )}
             <span>{gpsLoading ? 'Mencari GPS...' : 'Perbarui GPS'}</span>
           </button>
         )}
+        <a
+          href={mapsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center gap-2"
+        >
+          <ExternalLink className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+          <span>Peta Ka&apos;bah</span>
+        </a>
       </div>
 
       <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
-        Di laptop/PC tanpa sensor magnetik, jarum menampilkan sudut arah Kiblat dari Utara sejati. Di perangkat HP,
-        kompas berputar otomatis dengan filter low-pass agar stabil.
+        Di APK Android, kompas membaca langsung sensor magnetik perangkat dengan kompensasi rotasi layar. Gerakkan HP
+        membentuk angka 8 bila arah terasa melenceng.
       </p>
     </div>
   );

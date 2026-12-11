@@ -3,18 +3,33 @@ import type { PrayerTimings, PushNotificationEntry } from '../types/app';
 interface AndroidBridgeApi {
   isAndroidApk?: () => boolean;
   hasNotificationPermission?: () => boolean;
+  canScheduleExactAlarms?: () => boolean;
+  isIgnoringBatteryOptimizations?: () => boolean;
+  openExactAlarmSettings?: () => void;
+  openBatteryOptimizationSettings?: () => void;
+  openAppNotificationSettings?: () => void;
   requestNotificationPermission?: () => void;
   showNotification?: (title: string, body: string, category: string, tag: string) => void;
   syncPrayerData?: (jsonStr: string) => void;
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
+  setAdzanPickTarget?: (target: 'regular' | 'subuh') => void;
   copyToClipboard?: (text: string) => boolean;
   hasNativeCustomAdzan?: () => boolean;
   getNativeCustomAdzanName?: () => string;
+  hasNativeSubuhAdzan?: () => boolean;
+  getNativeSubuhAdzanName?: () => string;
   playNativeAdzan?: (label: string) => boolean;
+  playNativeAdzanForKey?: (label: string, isSubuh: boolean) => boolean;
   stopNativeAdzan?: () => void;
   clearNativeCustomAdzan?: () => void;
+  clearNativeSubuhAdzan?: () => void;
   saveCustomAdzanBase64?: (fileName: string, base64Data: string) => boolean;
+  saveSubuhAdzanBase64?: (fileName: string, base64Data: string) => boolean;
+  startCompassSensor?: () => boolean;
+  stopCompassSensor?: () => void;
+  getAppVersionName?: () => string;
+  getAppVersionCode?: () => number;
 }
 
 declare global {
@@ -50,17 +65,18 @@ export function getAudioCtx(): AudioContext | null {
   return sharedAudioCtx;
 }
 
-export function playGentleChime(): void {
+export function playGentleChime(volume = 1): void {
   try {
     const ctx = getAudioCtx();
     if (!ctx) return;
+    const peak = Math.max(0.02, Math.min(0.22, 0.16 * volume));
     [523.25, 659.25, 783.99].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.16);
-      gain.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + idx * 0.16 + 0.04);
+      gain.gain.exponentialRampToValueAtTime(peak, ctx.currentTime + idx * 0.16 + 0.04);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.5);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -129,6 +145,35 @@ export function getNotificationPermissionState(): NotificationPermission | 'unsu
   }
   if (!('Notification' in window)) return 'unsupported';
   return Notification.permission;
+}
+
+export function getAndroidAlarmDiagnostics(): {
+  supported: boolean;
+  notifications: boolean;
+  exactAlarm: boolean;
+  batteryUnrestricted: boolean;
+} {
+  if (!isNativeAndroidApk() || typeof window === 'undefined') {
+    return { supported: false, notifications: true, exactAlarm: true, batteryUnrestricted: true };
+  }
+  return {
+    supported: true,
+    notifications: Boolean(window.AndroidBridge?.hasNotificationPermission?.() ?? true),
+    exactAlarm: Boolean(window.AndroidBridge?.canScheduleExactAlarms?.() ?? true),
+    batteryUnrestricted: Boolean(window.AndroidBridge?.isIgnoringBatteryOptimizations?.() ?? true),
+  };
+}
+
+export function openAndroidExactAlarmSettings(): void {
+  window.AndroidBridge?.openExactAlarmSettings?.();
+}
+
+export function openAndroidBatterySettings(): void {
+  window.AndroidBridge?.openBatteryOptimizationSettings?.();
+}
+
+export function openAndroidNotificationSettings(): void {
+  window.AndroidBridge?.openAppNotificationSettings?.();
 }
 
 export async function requestPushPermission(): Promise<NotificationPermission | 'unsupported'> {
@@ -217,11 +262,16 @@ export function syncNativeAndroidSchedule(payload: {
   locationName: string;
   timezoneLabel: string;
   hijriText: string;
+  hijriOffset?: number;
   weatherText?: string;
+  lat?: number;
+  lon?: number;
   alarmsEnabled: boolean;
   preAdzanMinutes: number;
   webSoundMode?: 'adzan_file' | 'chime' | 'silent';
+  adzanVolume?: number;
   timings: PrayerTimings | null;
+  monthlyDays?: Record<string, PrayerTimings> | null;
 }): void {
   if (typeof window === 'undefined' || !window.AndroidBridge?.syncPrayerData || !payload.timings) return;
   try {
@@ -250,6 +300,14 @@ export function setNativeVolumeDzikir(enabled: boolean): void {
     } catch {
       // ignore
     }
+  }
+}
+
+export function setNativeAdzanPickTarget(target: 'regular' | 'subuh'): void {
+  try {
+    window.AndroidBridge?.setAdzanPickTarget?.(target);
+  } catch {
+    // ignore
   }
 }
 
@@ -301,9 +359,29 @@ export function getNativeAdzanAudioName(): string {
   }
 }
 
-export function playNativeAdzanAudio(label: string): boolean {
+export function hasNativeSubuhAdzanAudio(): boolean {
   try {
-    return Boolean(typeof window !== 'undefined' && window.AndroidBridge?.playNativeAdzan?.(label));
+    return Boolean(typeof window !== 'undefined' && window.AndroidBridge?.hasNativeSubuhAdzan?.());
+  } catch {
+    return false;
+  }
+}
+
+export function getNativeSubuhAdzanName(): string {
+  try {
+    return (typeof window !== 'undefined' && window.AndroidBridge?.getNativeSubuhAdzanName?.()) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function playNativeAdzanAudio(label: string, isSubuh = false): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.AndroidBridge?.playNativeAdzanForKey) {
+      return Boolean(window.AndroidBridge.playNativeAdzanForKey(label, isSubuh));
+    }
+    return Boolean(window.AndroidBridge?.playNativeAdzan?.(label));
   } catch {
     return false;
   }
@@ -325,6 +403,14 @@ export function clearNativeAdzanAudio(): void {
   }
 }
 
+export function clearNativeSubuhAdzanAudio(): void {
+  try {
+    if (typeof window !== 'undefined') window.AndroidBridge?.clearNativeSubuhAdzan?.();
+  } catch {
+    // ignore
+  }
+}
+
 export function saveNativeAdzanBase64(fileName: string, dataUrlOrBase64: string): boolean {
   try {
     return Boolean(
@@ -334,4 +420,45 @@ export function saveNativeAdzanBase64(fileName: string, dataUrlOrBase64: string)
   } catch {
     return false;
   }
+}
+
+export function saveNativeSubuhAdzanBase64(fileName: string, dataUrlOrBase64: string): boolean {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        window.AndroidBridge?.saveSubuhAdzanBase64?.(fileName, dataUrlOrBase64)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function startNativeCompassSensor(): boolean {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.AndroidBridge?.startCompassSensor?.());
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeCompassSensor(): void {
+  try {
+    if (typeof window !== 'undefined') window.AndroidBridge?.stopCompassSensor?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function getNativeAppVersionInfo(): { versionName: string; versionCode: number } {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.getAppVersionName) {
+      return {
+        versionName: window.AndroidBridge.getAppVersionName() || '1.3.0',
+        versionCode: window.AndroidBridge.getAppVersionCode?.() ?? 4,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { versionName: '1.3.0', versionCode: 4 };
 }

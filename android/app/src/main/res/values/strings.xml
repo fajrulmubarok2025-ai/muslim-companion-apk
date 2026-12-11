@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Muslim Companion</string>
-    <string name="widget_name">Jadwal Sholat (Muslim Companion)</string>
-    <string name="widget_description">Menampilkan jadwal sholat 5 waktu, waktu sholat berikutnya, lokasi, dan tanggal Hijriah langsung di layar depan.</string>
+    <string name="widget_name">Jadwal Sholat, Jam &amp; Cuaca</string>
+    <string name="widget_description">Menampilkan jam real-time, tanggal Masehi &amp; Hijriah, cuaca terkini, serta jadwal sholat 5 waktu di layar depan.</string>
 </resources>

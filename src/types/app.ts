@@ -17,6 +17,8 @@ export type PrayerKey =
   | 'Isha';
 
 export type WajibPrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
+export type SunnahIbadahKey = 'dhuha' | 'tahajud' | 'rawatib';
+export type AdzanSlotTarget = 'regular' | 'subuh';
 
 export type PrayerTimings = Record<PrayerKey, string>;
 
@@ -126,6 +128,15 @@ export interface PushNotificationEntry {
 export interface DailyIbadahState {
   dateKey: string;
   prayersDone: Record<WajibPrayerKey, boolean>;
+  sunnahDone: Record<SunnahIbadahKey, boolean>;
   dzikirToday: number;
   quranReadToday: number;
+}
+
+export interface IbadahHistoryEntry {
+  dateKey: string;
+  wajibCount: number;
+  sunnahCount: number;
+  dzikir: number;
+  quranRead: number;
 }

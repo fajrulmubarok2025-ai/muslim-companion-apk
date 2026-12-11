@@ -1,6 +1,12 @@
 import React from 'react';
-import { Bell, BellRing, Check, Trash2, X } from 'lucide-react';
+import { Bell, BellRing, Check, CheckCircle2, Settings, ShieldAlert, Trash2, X } from 'lucide-react';
 import type { PushNotificationEntry } from '../types/app';
+import {
+  getAndroidAlarmDiagnostics,
+  openAndroidBatterySettings,
+  openAndroidExactAlarmSettings,
+  openAndroidNotificationSettings,
+} from '../utils/notifications';
 
 interface PushNotificationDrawerProps {
   open: boolean;
@@ -32,6 +38,8 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onClearHistory,
 }) => {
   if (!open) return null;
+
+  const diag = getAndroidAlarmDiagnostics();
 
   const categoryLabel = (c: PushNotificationEntry['category']) => {
     if (c === 'adzan') return 'Waktu Sholat';
@@ -79,6 +87,84 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
         </div>
 
         <div className="p-5 overflow-y-auto space-y-5">
+          {/* Android APK Exact Alarm & Battery Health Diagnostics */}
+          {diag.supported && (
+            <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 p-4 space-y-2.5">
+              <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                <Settings className="w-4 h-4" />
+                <span>Kesehatan Alarm &amp; Latar Belakang Android</span>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    {diag.notifications ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                    Izin Notifikasi Android
+                  </span>
+                  {!diag.notifications ? (
+                    <button
+                      type="button"
+                      onClick={openAndroidNotificationSettings}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold"
+                    >
+                      Izinkan
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">Siap</span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    {diag.exactAlarm ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                    Alarm Tepat Waktu (Exact Alarm)
+                  </span>
+                  {!diag.exactAlarm ? (
+                    <button
+                      type="button"
+                      onClick={openAndroidExactAlarmSettings}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold"
+                    >
+                      Aktifkan
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">Aktif</span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    {diag.batteryUnrestricted ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                    Bebas Penghemat Baterai HP
+                  </span>
+                  {!diag.batteryUnrestricted ? (
+                    <button
+                      type="button"
+                      onClick={openAndroidBatterySettings}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 dark:bg-slate-700 text-white font-semibold"
+                    >
+                      Atur Baterai
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">Optimal</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Permission & Settings */}
           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-4 space-y-3">
             {permissionState !== 'granted' && permissionState !== 'unsupported' && (

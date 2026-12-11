@@ -10,11 +10,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: ""
         val body = intent.getStringExtra("body") ?: ""
         val notifId = intent.getIntExtra("notifId", 5100)
+        val isSubuh = intent.getBooleanExtra("isSubuh", false)
 
         if (category == "adzan" && title.isNotBlank()) {
             val mode = PrayerStorage.load(context)?.webSoundMode ?: "adzan_file"
             if (mode == "adzan_file") {
-                AdzanPlayerService.startAdzan(context, title, body)
+                AdzanPlayerService.startAdzan(context, title, body, isSubuh)
             } else {
                 NotificationHelper.showNotification(context, title, body, category, notifId)
             }
