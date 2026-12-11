@@ -76,6 +76,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private val murottalStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::webView.isInitialized || intent == null) return
+            val payload = JSONObject().apply {
+                put("status", intent.getStringExtra("status") ?: "stopped")
+                put("surahNum", intent.getIntExtra("surahNum", 0))
+                put("surahName", intent.getStringExtra("surahName") ?: "")
+                put("ayatNum", intent.getIntExtra("ayatNum", 0))
+                put("totalAyat", intent.getIntExtra("totalAyat", 0))
+                put("juzNum", intent.getIntExtra("juzNum", 0))
+                put("completedJuzNum", intent.getIntExtra("completedJuzNum", 0))
+            }.toString()
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeMurottalState',{detail:$payload}));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun resolveDisplayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -382,6 +403,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            murottalStateReceiver,
+            IntentFilter(MurottalPlayerService.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
         val prefs = getSharedPreferences("MuslimCompanionPrefs", Context.MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !NotificationHelper.hasPermission(this) &&
@@ -416,6 +444,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         stopCompassInternal()
         try {
             unregisterReceiver(adzanStoppedReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            unregisterReceiver(murottalStateReceiver)
         } catch (_: Exception) {
             // ignore
         }
@@ -774,6 +807,51 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pInfo).toInt()
             } catch (_: Exception) {
                 4
+            }
+        }
+
+        @JavascriptInterface
+        fun playNativeMurottalQueue(
+            queueJson: String,
+            startIndex: Int,
+            juzNum: Int,
+            speed: Float,
+            qariCode: String,
+            repeatAyah: Boolean,
+            autoAdvanceSurah: Boolean
+        ): Boolean {
+            return MurottalPlayerService.playQueue(
+                this@MainActivity,
+                queueJson,
+                startIndex,
+                juzNum,
+                speed,
+                qariCode,
+                repeatAyah,
+                autoAdvanceSurah
+            )
+        }
+
+        @JavascriptInterface
+        fun controlNativeMurottal(command: String) {
+            MurottalPlayerService.sendCommand(this@MainActivity, command)
+        }
+
+        @JavascriptInterface
+        fun updateNativeMurottalOptions(speed: Float, repeatAyah: Boolean, autoAdvanceSurah: Boolean) {
+            MurottalPlayerService.updateOptions(this@MainActivity, speed, repeatAyah, autoAdvanceSurah)
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(url: String): Boolean {
+            return try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                true
+            } catch (_: Exception) {
+                false
             }
         }
     }

@@ -12,7 +12,12 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_DATE_CHANGED -> {
                 NotificationHelper.scheduleAllPrayerAlarms(context)
-                PrayerHomeWidgetProvider.updateAllWidgets(context)
+                NotificationHelper.schedulePeriodicWidgetSync(context)
+                context.sendBroadcast(
+                    Intent(context, PrayerHomeWidgetProvider::class.java).apply {
+                        action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+                    }
+                )
             }
         }
     }

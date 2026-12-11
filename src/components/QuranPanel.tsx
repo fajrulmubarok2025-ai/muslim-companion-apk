@@ -4,6 +4,8 @@ import {
   BookOpen,
   Bookmark,
   Check,
+  CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Download,
@@ -19,7 +21,15 @@ import {
 } from 'lucide-react';
 import type { LastReadItem, SurahDetail, SurahSummary } from '../types/app';
 import { toArabicNum } from '../utils/hijriCalendar';
-import { copyTextSafe } from '../utils/notifications';
+import {
+  controlNativeMurottal,
+  copyTextSafe,
+  isNativeAndroidApk,
+  type NativeMurottalStatePayload,
+  type NativeMurottalTrackItem,
+  playNativeMurottalQueue,
+  updateNativeMurottalOptions,
+} from '../utils/notifications';
 import { getCachedSurahIds, idbGetSurah, idbGetTafsir, idbPutSurah, idbPutTafsir } from '../utils/storage';
 
 interface JuzEntry {
@@ -137,7 +147,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   });
   const [subMode, setSubMode] = useState<'surat' | 'juz'>('surat');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [ayahSearchQuery, setAyahSearchQuery] = useState('');
+  const [debouncedAyahSearchQuery, setDebouncedAyahSearchQuery] = useState('');
   const [cachedIds, setCachedIds] = useState<Set<number>>(new Set());
   const [downloading, setDownloading] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('Memuat daftar surat...');
@@ -161,11 +173,34 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
   });
 
+  // 30-Juz Khatam completion & resume position tracker
+  const [completedJuz, setCompletedJuz] = useState<number[]>(() => {
+    try {
+      const arr = JSON.parse(localStorage.getItem('quranCompletedJuz') || '[]');
+      return Array.isArray(arr) ? arr.filter((n) => typeof n === 'number' && n >= 1 && n <= 30) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [juzProgress, setJuzProgress] = useState<Record<number, { surah: number; ayat: number }>>(() => {
+    try {
+      const obj = JSON.parse(localStorage.getItem('quranJuzProgress') || '{}');
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch {
+      return {};
+    }
+  });
+  const [lastJuzNum, setLastJuzNum] = useState<number | null>(() => {
+    const saved = Number(localStorage.getItem('quranLastJuzNum') || '0');
+    return saved >= 1 && saved <= 30 ? saved : null;
+  });
+
   const [readerOpen, setReaderOpen] = useState(false);
   const [loadingSurah, setLoadingSurah] = useState(false);
   const [surahError, setSurahError] = useState('');
   const [currentSurah, setCurrentSurah] = useState<SurahDetail | null>(null);
   const [targetAyat, setTargetAyat] = useState(1);
+  const [visibleLimit, setVisibleLimit] = useState(45);
 
   const [settings, setSettings] = useState<{
     fontSize: number;
@@ -216,17 +251,56 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cachedAudioBlobRef = useRef<string | null>(null);
+  const nativeMurottalActiveRef = useRef(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const loadTokenRef = useRef(0);
   const playTokenRef = useRef(0);
   const readerOpenRef = useRef(readerOpen);
   const currentSurahRef = useRef(currentSurah);
+  const playingSurahRef = useRef(playingSurah);
   readerOpenRef.current = readerOpen;
   currentSurahRef.current = currentSurah;
+  playingSurahRef.current = playingSurah;
 
   const playFromSurahRef = useRef<
     (surah: SurahDetail, idx: number, opts?: { cont?: boolean; juzNum?: number | null; qariOverride?: string }) => void
   >(() => {});
   const stopAudioRef = useRef<() => void>(() => {});
+
+  // Debounce surah & ayah search inputs (180ms)
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearchQuery(searchQuery), 180);
+    return () => window.clearTimeout(id);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedAyahSearchQuery(ayahSearchQuery), 180);
+    return () => window.clearTimeout(id);
+  }, [ayahSearchQuery]);
+
+  const markJuzCompleted = useCallback((juzNum: number, done: boolean) => {
+    if (juzNum < 1 || juzNum > 30) return;
+    setCompletedJuz((prev) => {
+      const next = done
+        ? Array.from(new Set([...prev, juzNum])).sort((a, b) => a - b)
+        : prev.filter((x) => x !== juzNum);
+      localStorage.setItem('quranCompletedJuz', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const recordJuzPosition = useCallback((juzNum: number, surahNum: number, ayatNum: number) => {
+    if (juzNum < 1 || juzNum > 30) return;
+    setLastJuzNum(juzNum);
+    localStorage.setItem('quranLastJuzNum', String(juzNum));
+    setJuzProgress((prev) => {
+      const cur = prev[juzNum];
+      if (cur && cur.surah === surahNum && cur.ayat === ayatNum) return prev;
+      const next = { ...prev, [juzNum]: { surah: surahNum, ayat: ayatNum } };
+      localStorage.setItem('quranJuzProgress', JSON.stringify(next));
+      return next;
+    });
+  }, []);
 
   const updateSettings = (patch: Partial<typeof settings>) => {
     setSettings((prev) => {
@@ -234,6 +308,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       localStorage.setItem('quranSettings', JSON.stringify(next));
       if (patch.playbackRate !== undefined && audioRef.current) {
         audioRef.current.playbackRate = patch.playbackRate;
+      }
+      if (nativeMurottalActiveRef.current) {
+        updateNativeMurottalOptions(next.playbackRate || 1, next.repeatAyah, next.autoAdvanceSurah);
       }
       return next;
     });
@@ -270,6 +347,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
 
   const stopAudio = useCallback(() => {
     playTokenRef.current++;
+    if (nativeMurottalActiveRef.current) {
+      nativeMurottalActiveRef.current = false;
+      controlNativeMurottal('stop');
+    }
     setAutoNext(false);
     setPlayingIdx(-1);
     setPlayingSurah(null);
@@ -291,6 +372,90 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
   }, []);
   stopAudioRef.current = stopAudio;
+
+  // Listen to native Android MurottalPlayerService state broadcasts (lockscreen controls & cross-surah advances)
+  useEffect(() => {
+    if (!isNativeAndroidApk()) return;
+
+    const onNativeMurottalState = async (e: CustomEvent<NativeMurottalStatePayload>) => {
+      const d = e.detail;
+      if (!d) return;
+
+      if (d.status === 'stopped') {
+        nativeMurottalActiveRef.current = false;
+        setPlayingIdx(-1);
+        setPlayingSurah(null);
+        setIsPaused(false);
+        setLoadingNextAudio(false);
+        setActiveJuzNum(null);
+        if (d.completedJuzNum >= 1 && d.completedJuzNum <= 30) {
+          markJuzCompleted(d.completedJuzNum, true);
+          onToast(`Alhamdulillah, Juz ${d.completedJuzNum} selesai & ditandai khatam`);
+        }
+        return;
+      }
+
+      if (d.status === 'error') {
+        nativeMurottalActiveRef.current = false;
+        setPlayingIdx(-1);
+        setPlayingSurah(null);
+        setIsPaused(false);
+        setLoadingNextAudio(false);
+        setActiveJuzNum(null);
+        onToast('Gagal memutar murottal latar. Periksa koneksi internet Anda.');
+        return;
+      }
+
+      nativeMurottalActiveRef.current = true;
+      setLoadingNextAudio(d.status === 'loading');
+      setIsPaused(d.status === 'paused');
+      const jNum = d.juzNum >= 1 && d.juzNum <= 30 ? d.juzNum : null;
+      setActiveJuzNum(jNum);
+      if (jNum !== null && d.surahNum > 0 && d.ayatNum > 0) {
+        recordJuzPosition(jNum, d.surahNum, d.ayatNum);
+      }
+
+      let targetSurah = playingSurahRef.current;
+      if (!targetSurah || targetSurah.nomor !== d.surahNum) {
+        try {
+          targetSurah = await fetchOrGetSurah(d.surahNum);
+          if (targetSurah) {
+            setPlayingSurah(targetSurah);
+            if (readerOpenRef.current && currentSurahRef.current?.nomor !== d.surahNum) {
+              setCurrentSurah(targetSurah);
+              setCurrentSurahNum(d.surahNum);
+              setTargetAyat(d.ayatNum || 1);
+              setOpenTafsirAyat({});
+              setTafsirMap({});
+            }
+          }
+        } catch {
+          // ignore fetch error
+        }
+      }
+
+      if (targetSurah && d.ayatNum > 0) {
+        const nextIdx = targetSurah.ayat.findIndex((a) => a.nomorAyat === d.ayatNum);
+        if (nextIdx >= 0) {
+          setPlayingIdx(nextIdx);
+          setVisibleLimit((prev) => (nextIdx + 15 > prev ? nextIdx + 25 : prev));
+          if (readerOpenRef.current && currentSurahRef.current?.nomor === targetSurah.nomor) {
+            setTimeout(() => {
+              document.getElementById(`q-ayah-${d.ayatNum}`)?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center',
+              });
+            }, 60);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('nativeMurottalState', onNativeMurottalState as unknown as EventListener);
+    return () => {
+      window.removeEventListener('nativeMurottalState', onNativeMurottalState as unknown as EventListener);
+    };
+  }, [markJuzCompleted, onToast, recordJuzPosition]);
 
   useEffect(() => {
     if (stopSignal > 0) stopAudio();
@@ -330,6 +495,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       refreshCachedCount();
       if (token !== loadTokenRef.current) return;
       if (!data) throw new Error('Data surat kosong');
+      const targetIdx =
+        ayatTarget > 1 ? Math.max(0, data.ayat.findIndex((x) => x.nomorAyat >= ayatTarget)) : 0;
+      setVisibleLimit(Math.max(45, targetIdx + 25));
       setCurrentSurah(data);
       setLoadingSurah(false);
       if (ayatTarget > 1) {
@@ -362,18 +530,19 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     const ayat = surah.ayat[idx];
     if (juzNum !== null && isPastJuzEnd(juzNum, surah.nomor, ayat.nomorAyat)) {
       stopAudio();
-      onToast(`Alhamdulillah, Juz ${juzNum} selesai diputar`);
+      markJuzCompleted(juzNum, true);
+      onToast(`Alhamdulillah, Juz ${juzNum} selesai & ditandai khatam`);
       return;
+    }
+
+    if (juzNum !== null) {
+      recordJuzPosition(juzNum, surah.nomor, ayat.nomorAyat);
     }
 
     const token = ++playTokenRef.current;
     onBeforePlayAudio();
-    const url = ayat.audio?.[qariCode] || ayat.audio?.['05'];
-    if (!url || !audioRef.current) {
-      stopAudio();
-      return;
-    }
 
+    setVisibleLimit((prev) => (idx + 15 > prev ? idx + 25 : prev));
     setPlayingSurah(surah);
     setPlayingIdx(idx);
     setIsPaused(false);
@@ -381,7 +550,50 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     if (opts?.juzNum !== undefined) setActiveJuzNum(opts.juzNum);
 
     if (readerOpenRef.current && currentSurahRef.current?.nomor === surah.nomor) {
-      document.getElementById(`q-ayah-${ayat.nomorAyat}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => {
+        document.getElementById(`q-ayah-${ayat.nomorAyat}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
+    }
+
+    // Prefer native Android Foreground Service in APK so Murottal keeps playing with screen off
+    if (isNativeAndroidApk()) {
+      const queueItems: NativeMurottalTrackItem[] = surah.ayat
+        .map((item) => ({
+          url: item.audio?.[qariCode] || item.audio?.['05'] || '',
+          surahNum: surah.nomor,
+          surahName: surah.namaLatin,
+          totalAyat: surah.jumlahAyat,
+          ayatNum: item.nomorAyat,
+        }))
+        .filter((t) => Boolean(t.url));
+
+      if (queueItems.length > 0) {
+        const startQueueIdx = Math.max(
+          0,
+          queueItems.findIndex((t) => t.ayatNum >= ayat.nomorAyat)
+        );
+        const startedNative = playNativeMurottalQueue(queueItems, startQueueIdx, {
+          juzNum,
+          speed: settings.playbackRate || 1,
+          qariCode,
+          repeatAyah: settings.repeatAyah,
+          autoAdvanceSurah: continueNext && (juzNum !== null || settings.autoAdvanceSurah),
+        });
+        if (startedNative) {
+          nativeMurottalActiveRef.current = true;
+          if (audioRef.current) {
+            audioRef.current.pause();
+            audioRef.current.currentTime = 0;
+          }
+          return;
+        }
+      }
+    }
+
+    const url = ayat.audio?.[qariCode] || ayat.audio?.['05'];
+    if (!url || !audioRef.current) {
+      stopAudio();
+      return;
     }
 
     if ('mediaSession' in navigator) {
@@ -442,13 +654,25 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       stopAudio();
       onToast('Gagal memutar murottal. Cek koneksi atau unduh audio surat/juz.');
     });
-  }, [activeJuzNum, onBeforePlayAudio, onToast, settings.playbackRate, settings.qari, stopAudio]);
+  }, [
+    activeJuzNum,
+    markJuzCompleted,
+    onBeforePlayAudio,
+    onToast,
+    recordJuzPosition,
+    settings.autoAdvanceSurah,
+    settings.playbackRate,
+    settings.qari,
+    settings.repeatAyah,
+    stopAudio,
+  ]);
 
   playFromSurahRef.current = (surah, idx, opts) => {
     void playFromSurah(surah, idx, opts);
   };
 
   const handleAudioEnded = useCallback(async () => {
+    if (nativeMurottalActiveRef.current) return;
     if (!playingSurah || playingIdx === -1) return;
 
     if (settings.repeatAyah) {
@@ -465,8 +689,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     if (nextIdx < playingSurah.ayat.length) {
       const nextAyat = playingSurah.ayat[nextIdx];
       if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, playingSurah.nomor, nextAyat.nomorAyat)) {
+        const doneJuz = activeJuzNum;
         stopAudio();
-        onToast(`Alhamdulillah, Juz ${activeJuzNum} selesai diputar`);
+        markJuzCompleted(doneJuz, true);
+        onToast(`Alhamdulillah, Juz ${doneJuz} selesai & ditandai khatam`);
         return;
       }
       void playFromSurah(playingSurah, nextIdx, { cont: true, juzNum: activeJuzNum });
@@ -477,8 +703,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     if (activeJuzNum !== null || settings.autoAdvanceSurah) {
       const nextSurahNum = playingSurah.nomor + 1;
       if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, nextSurahNum, 1)) {
+        const doneJuz = activeJuzNum;
         stopAudio();
-        onToast(`Alhamdulillah, Juz ${activeJuzNum} selesai diputar`);
+        markJuzCompleted(doneJuz, true);
+        onToast(`Alhamdulillah, Juz ${doneJuz} selesai & ditandai khatam`);
         return;
       }
       if (nextSurahNum > 114) {
@@ -500,6 +728,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         }
         // Keep Reader UI synced with the advancing Juz / next surah if currently reading the previous surah
         if (readerOpenRef.current && currentSurahRef.current?.nomor === playingSurah.nomor) {
+          setVisibleLimit(45);
           setCurrentSurah(nextSurahData);
           setCurrentSurahNum(nextSurahNum);
           setTargetAyat(1);
@@ -519,6 +748,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   }, [
     activeJuzNum,
     autoNext,
+    markJuzCompleted,
     onToast,
     playFromSurah,
     playingIdx,
@@ -529,15 +759,22 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     stopAudio,
   ]);
 
-  const handlePlayJuz = async (juz: JuzEntry, openReaderToo = true) => {
-    if (activeJuzNum === juz.j && playingSurah) {
+  const handlePlayJuz = async (
+    juz: JuzEntry,
+    openReaderToo = true,
+    overridePos?: { surah: number; ayat: number }
+  ) => {
+    if (!overridePos && activeJuzNum === juz.j && playingSurah) {
       stopAudio();
       return;
     }
+    const targetSurahNum = overridePos ? overridePos.surah : juz.s;
+    const targetAyatNum = overridePos ? overridePos.ayat : juz.a;
+
     const token = ++playTokenRef.current;
     setLoadingNextAudio(true);
     try {
-      const surahData = await fetchOrGetSurah(juz.s);
+      const surahData = await fetchOrGetSurah(targetSurahNum);
       refreshCachedCount();
       if (token !== playTokenRef.current || !surahData) {
         setLoadingNextAudio(false);
@@ -546,21 +783,26 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       setLoadingNextAudio(false);
       const startIdx = Math.max(
         0,
-        surahData.ayat.findIndex((x) => x.nomorAyat >= juz.a)
+        surahData.ayat.findIndex((x) => x.nomorAyat >= targetAyatNum)
       );
       if (openReaderToo) {
         setReaderOpen(true);
         setLoadingSurah(false);
         setSurahError('');
+        setVisibleLimit(Math.max(45, startIdx + 25));
         setCurrentSurah(surahData);
-        setCurrentSurahNum(juz.s);
-        setTargetAyat(surahData.ayat[startIdx]?.nomorAyat || juz.a);
+        setCurrentSurahNum(targetSurahNum);
+        setTargetAyat(surahData.ayat[startIdx]?.nomorAyat || targetAyatNum);
         setOpenTafsirAyat({});
         setTafsirMap({});
       }
       setActiveJuzNum(juz.j);
       void playFromSurah(surahData, startIdx, { cont: true, juzNum: juz.j });
-      onToast(`Memutar Juz ${juz.j} (${surahData.namaLatin} ayat ${juz.a})`);
+      onToast(
+        overridePos
+          ? `Melanjutkan Juz ${juz.j} (${surahData.namaLatin} ayat ${targetAyatNum})`
+          : `Memutar Juz ${juz.j} (${surahData.namaLatin} ayat ${targetAyatNum})`
+      );
     } catch {
       setLoadingNextAudio(false);
       onToast(`Gagal memulai murottal Juz ${juz.j}. Cek koneksi internet.`);
@@ -568,8 +810,13 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   };
 
   const handleTogglePause = () => {
+    if (!playingSurah) return;
+    if (nativeMurottalActiveRef.current) {
+      controlNativeMurottal('toggle');
+      return;
+    }
     const el = audioRef.current;
-    if (!el || !playingSurah) return;
+    if (!el) return;
     if (el.paused) {
       el.play().catch(() => {});
       setIsPaused(false);
@@ -582,17 +829,28 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   };
 
   const handleSkipPrevAyat = () => {
-    if (!playingSurah || playingIdx <= 0) return;
+    if (!playingSurah) return;
+    if (nativeMurottalActiveRef.current) {
+      controlNativeMurottal('prev');
+      return;
+    }
+    if (playingIdx <= 0) return;
     void playFromSurah(playingSurah, playingIdx - 1, { cont: true, juzNum: activeJuzNum });
   };
 
   const handleSkipNextAyat = () => {
     if (!playingSurah) return;
+    if (nativeMurottalActiveRef.current) {
+      controlNativeMurottal('next');
+      return;
+    }
     if (playingIdx + 1 < playingSurah.ayat.length) {
       const nextAyat = playingSurah.ayat[playingIdx + 1];
       if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, playingSurah.nomor, nextAyat.nomorAyat)) {
+        const doneJuz = activeJuzNum;
         stopAudio();
-        onToast(`Akhir batas Juz ${activeJuzNum}`);
+        markJuzCompleted(doneJuz, true);
+        onToast(`Alhamdulillah, Juz ${doneJuz} selesai & ditandai khatam`);
         return;
       }
       void playFromSurah(playingSurah, playingIdx + 1, { cont: true, juzNum: activeJuzNum });
@@ -823,7 +1081,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   };
 
   const filteredSurahs = useMemo(() => {
-    const rawQ = searchQuery.trim().toLowerCase();
+    const rawQ = debouncedSearchQuery.trim().toLowerCase();
     const normQ = normalizeSearchStr(rawQ);
     if (!rawQ) return surahList;
     return surahList.filter(
@@ -833,10 +1091,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         s.arti.toLowerCase().includes(rawQ) ||
         String(s.nomor) === rawQ
     );
-  }, [searchQuery, surahList]);
+  }, [debouncedSearchQuery, surahList]);
 
   const filteredJuz = useMemo(() => {
-    const rawQ = searchQuery.trim().toLowerCase();
+    const rawQ = debouncedSearchQuery.trim().toLowerCase();
     const normQ = normalizeSearchStr(rawQ);
     if (!rawQ) return JUZ_STARTS;
     return JUZ_STARTS.filter(
@@ -846,11 +1104,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         j.t.toLowerCase().includes(rawQ) ||
         normalizeSearchStr(j.t).includes(normQ)
     );
-  }, [searchQuery]);
+  }, [debouncedSearchQuery]);
 
   const visibleAyats = useMemo(() => {
     if (!currentSurah) return [];
-    const q = ayahSearchQuery.trim().toLowerCase();
+    const q = debouncedAyahSearchQuery.trim().toLowerCase();
     return currentSurah.ayat
       .map((item, origIdx) => ({ item, origIdx }))
       .filter(({ item }) => {
@@ -861,9 +1119,37 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
           item.teksLatin.toLowerCase().includes(q)
         );
       });
-  }, [ayahSearchQuery, currentSurah]);
+  }, [debouncedAyahSearchQuery, currentSurah]);
+
+  const renderedAyats = useMemo(() => {
+    if (debouncedAyahSearchQuery.trim()) return visibleAyats;
+    return visibleAyats.slice(0, visibleLimit);
+  }, [debouncedAyahSearchQuery, visibleAyats, visibleLimit]);
+
+  const hasMoreAyats =
+    !debouncedAyahSearchQuery.trim() && renderedAyats.length < visibleAyats.length;
+
+  useEffect(() => {
+    if (!readerOpen || !hasMoreAyats) return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((prev) => prev + 45);
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreAyats, readerOpen, currentSurah?.nomor]);
 
   const targetPct = Math.min(100, Math.round((quranReadToday / dailyTarget) * 100));
+  const khatamPct = Math.round((completedJuz.length / 30) * 100);
+  const resumeJuzEntry =
+    lastJuzNum !== null ? JUZ_STARTS.find((x) => x.j === lastJuzNum) || null : null;
+  const resumeJuzPos = lastJuzNum !== null ? juzProgress[lastJuzNum] : undefined;
   const currentPlayingAyatNum =
     playingSurah && playingIdx >= 0 ? playingSurah.ayat[playingIdx]?.nomorAyat : null;
 
@@ -1203,10 +1489,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 <div className="space-y-3">
                   {visibleAyats.length === 0 ? (
                     <div className="py-8 text-center text-xs text-slate-500">
-                      Tidak ada ayat yang cocok dengan pencarian &quot;{ayahSearchQuery}&quot;.
+                      Tidak ada ayat yang cocok dengan pencarian &quot;{debouncedAyahSearchQuery}&quot;.
                     </div>
                   ) : (
-                    visibleAyats.map(({ item: a, origIdx }) => {
+                    renderedAyats.map(({ item: a, origIdx }) => {
                       const isPlaying =
                         playingSurah?.nomor === currentSurah.nomor && playingIdx === origIdx;
                       const isHighlighted = a.nomorAyat === targetAyat && targetAyat > 1;
@@ -1325,6 +1611,21 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                     })
                   )}
                 </div>
+
+                {hasMoreAyats && (
+                  <div ref={loadMoreSentinelRef} className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((prev) => prev + 45)}
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                    >
+                      <ChevronDown className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span className="tabular-nums">
+                        Tampilkan 45 Ayat Berikutnya (sisa {visibleAyats.length - renderedAyats.length})
+                      </span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex gap-3 pt-2">
                   {currentSurah.suratSebelumnya && (
@@ -1497,67 +1798,144 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
           </div>
 
           {subMode === 'juz' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {filteredJuz.length === 0 ? (
-                <div className="text-xs text-slate-500 col-span-full py-4">Juz tidak ditemukan.</div>
-              ) : (
-                filteredJuz.map((j) => {
-                  const isJuzPlaying = activeJuzNum === j.j && playingSurah !== null;
-                  const isJuzDownloading = downloadingJuzNum === j.j;
-                  return (
-                    <div
-                      key={j.j}
-                      className={`p-3 rounded-xl border transition-colors flex flex-col justify-between gap-2.5 ${
-                        isJuzPlaying
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500'
-                          : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
-                      }`}
+            <div className="space-y-3">
+              {/* 30-Juz Khatam Progress & Resume Tracker */}
+              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
+                    Progres Khatam: {completedJuz.length}/30 Juz ({khatamPct}%)
+                  </div>
+                  {resumeJuzEntry && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayJuz(resumeJuzEntry, true, resumeJuzPos)}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1.5 shrink-0"
                     >
-                      <button
-                        type="button"
-                        onClick={() => openSurah(j.s, j.a)}
-                        className="flex items-center gap-3 text-left w-full"
-                      >
-                        <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-sm font-bold shrink-0 tabular-nums">
-                          {j.j}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-bold text-slate-900 dark:text-slate-100">Juz {j.j}</div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{j.t}</div>
-                        </div>
-                      </button>
+                      <Play className="w-3 h-3" />
+                      <span className="tabular-nums">
+                        Lanjutkan Juz {resumeJuzEntry.j}
+                        {resumeJuzPos ? ` (${resumeJuzPos.surah}:${resumeJuzPos.ayat})` : ''}
+                      </span>
+                    </button>
+                  )}
+                </div>
+                <div className="h-2 w-full rounded-full bg-amber-200/70 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400 transition-all duration-300"
+                    style={{ width: `${khatamPct}%` }}
+                  />
+                </div>
+              </div>
 
-                      <div className="flex items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {filteredJuz.length === 0 ? (
+                  <div className="text-xs text-slate-500 col-span-full py-4">Juz tidak ditemukan.</div>
+                ) : (
+                  filteredJuz.map((j) => {
+                    const isJuzPlaying = activeJuzNum === j.j && playingSurah !== null;
+                    const isJuzDownloading = downloadingJuzNum === j.j;
+                    const isCompleted = completedJuz.includes(j.j);
+                    const savedPos = juzProgress[j.j];
+                    return (
+                      <div
+                        key={j.j}
+                        className={`p-3 rounded-xl border transition-colors flex flex-col justify-between gap-2.5 ${
+                          isJuzPlaying
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500'
+                            : isCompleted
+                              ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800'
+                              : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
+                        }`}
+                      >
                         <button
                           type="button"
-                          onClick={() => void handlePlayJuz(j, true)}
-                          className={`flex-1 min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                            isJuzPlaying
-                              ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                          }`}
+                          onClick={() => openSurah(savedPos?.surah || j.s, savedPos?.ayat || j.a)}
+                          className="flex items-center gap-3 text-left w-full"
                         >
-                          {isJuzPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                          <span>{isJuzPlaying ? 'Stop Juz' : `Putar Juz ${j.j}`}</span>
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm font-bold shrink-0 tabular-nums ${
+                              isCompleted
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {isCompleted ? <Check className="w-4 h-4" /> : j.j}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                              <span>Juz {j.j}</span>
+                              {isCompleted && (
+                                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                  · Khatam
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {savedPos
+                                ? `Terakhir diputar: QS.${savedPos.surah}:${savedPos.ayat}`
+                                : j.t}
+                            </div>
+                          </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadJuzOffline(j.j)}
-                          title={`Unduh audio murottal Juz ${j.j} untuk mode offline`}
-                          className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 ${
-                            isJuzDownloading
-                              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-400 text-rose-700 dark:text-rose-300'
-                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                          }`}
-                        >
-                          {isJuzDownloading ? <Square className="w-3 h-3" /> : <Download className="w-3.5 h-3.5" />}
-                          <span>{isJuzDownloading ? 'Batal' : 'Offline'}</span>
-                        </button>
+
+                        <div className="flex items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                          <button
+                            type="button"
+                            onClick={() => void handlePlayJuz(j, true, !isCompleted && savedPos ? savedPos : undefined)}
+                            className={`flex-1 min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                              isJuzPlaying
+                                ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            }`}
+                          >
+                            {isJuzPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                            <span>
+                              {isJuzPlaying
+                                ? 'Stop'
+                                : !isCompleted && savedPos
+                                  ? `Lanjut`
+                                  : `Putar Juz ${j.j}`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              markJuzCompleted(j.j, !isCompleted);
+                              onToast(
+                                !isCompleted
+                                  ? `Juz ${j.j} ditandai selesai / khatam`
+                                  : `Tanda selesai Juz ${j.j} dibatalkan`
+                              );
+                            }}
+                            title={isCompleted ? 'Batalkan status khatam Juz' : 'Tandai Juz ini selesai/khatam'}
+                            aria-label={isCompleted ? `Batalkan khatam Juz ${j.j}` : `Tandai khatam Juz ${j.j}`}
+                            className={`min-h-[36px] min-w-[36px] px-2 py-1 rounded-lg border text-xs font-semibold flex items-center justify-center shrink-0 ${
+                              isCompleted
+                                ? 'bg-emerald-100 dark:bg-emerald-900/50 border-emerald-400 text-emerald-800 dark:text-emerald-200'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadJuzOffline(j.j)}
+                            title={`Unduh audio murottal Juz ${j.j} untuk mode offline`}
+                            className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 ${
+                              isJuzDownloading
+                                ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-400 text-rose-700 dark:text-rose-300'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {isJuzDownloading ? <Square className="w-3 h-3" /> : <Download className="w-3.5 h-3.5" />}
+                            <span className="hidden sm:inline">{isJuzDownloading ? 'Batal' : 'Offline'}</span>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">

@@ -1327,9 +1327,33 @@ export default function App() {
       }
     };
 
-    window.addEventListener('devicemotion', onDeviceMotion, true);
-    return () => {
+    let motionAttached = false;
+    const attachMotion = () => {
+      if (motionAttached) return;
+      motionAttached = true;
+      gravityInitRef.current = false;
+      window.addEventListener('devicemotion', onDeviceMotion, true);
+    };
+    const detachMotion = () => {
+      if (!motionAttached) return;
+      motionAttached = false;
       window.removeEventListener('devicemotion', onDeviceMotion, true);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        detachMotion();
+      } else if (document.visibilityState === 'visible') {
+        attachMotion();
+      }
+    };
+
+    if (document.visibilityState !== 'hidden') {
+      attachMotion();
+    }
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      detachMotion();
     };
   }, [dzikirMotionEnabled]);
 

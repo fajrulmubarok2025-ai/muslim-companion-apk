@@ -30,6 +30,18 @@ interface AndroidBridgeApi {
   stopCompassSensor?: () => void;
   getAppVersionName?: () => string;
   getAppVersionCode?: () => number;
+  playNativeMurottalQueue?: (
+    queueJson: string,
+    startIndex: number,
+    juzNum: number,
+    speed: number,
+    qariCode: string,
+    repeatAyah: boolean,
+    autoAdvanceSurah: boolean
+  ) => boolean;
+  controlNativeMurottal?: (command: string) => void;
+  updateNativeMurottalOptions?: (speed: number, repeatAyah: boolean, autoAdvanceSurah: boolean) => void;
+  openExternalUrl?: (url: string) => boolean;
 }
 
 declare global {
@@ -461,4 +473,88 @@ export function getNativeAppVersionInfo(): { versionName: string; versionCode: n
     // ignore
   }
   return { versionName: '1.3.0', versionCode: 4 };
+}
+
+export interface NativeMurottalTrackItem {
+  url: string;
+  surahNum: number;
+  surahName: string;
+  totalAyat: number;
+  ayatNum: number;
+}
+
+export interface NativeMurottalStatePayload {
+  status: 'loading' | 'playing' | 'paused' | 'stopped' | 'error';
+  surahNum: number;
+  surahName: string;
+  ayatNum: number;
+  totalAyat: number;
+  juzNum: number;
+  completedJuzNum: number;
+}
+
+export function playNativeMurottalQueue(
+  tracks: NativeMurottalTrackItem[],
+  startIndex: number,
+  opts: {
+    juzNum: number | null;
+    speed: number;
+    qariCode: string;
+    repeatAyah: boolean;
+    autoAdvanceSurah: boolean;
+  }
+): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.AndroidBridge?.playNativeMurottalQueue) return false;
+    return Boolean(
+      window.AndroidBridge.playNativeMurottalQueue(
+        JSON.stringify(tracks),
+        startIndex,
+        opts.juzNum ?? 0,
+        opts.speed,
+        opts.qariCode,
+        opts.repeatAyah,
+        opts.autoAdvanceSurah
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function controlNativeMurottal(command: 'pause' | 'resume' | 'toggle' | 'next' | 'prev' | 'stop'): void {
+  try {
+    if (typeof window !== 'undefined') window.AndroidBridge?.controlNativeMurottal?.(command);
+  } catch {
+    // ignore
+  }
+}
+
+export function updateNativeMurottalOptions(speed: number, repeatAyah: boolean, autoAdvanceSurah: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.AndroidBridge?.updateNativeMurottalOptions?.(speed, repeatAyah, autoAdvanceSurah);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function openExternalUrlSafe(url: string): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.AndroidBridge?.openExternalUrl) {
+      return Boolean(window.AndroidBridge.openExternalUrl(url));
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  } catch {
+    return false;
+  }
 }

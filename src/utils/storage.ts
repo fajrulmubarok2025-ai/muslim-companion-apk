@@ -383,6 +383,9 @@ const BACKUP_KEYS = [
   'dailyIbadahLog',
   HISTORY_STORAGE_KEY,
   'quranLastRead',
+  'quranCompletedJuz',
+  'quranJuzProgress',
+  'quranLastJuzNum',
   'quranSettings',
   'quranDailyTarget',
   'tasbihCount',
@@ -398,6 +401,7 @@ const BACKUP_KEYS = [
   'webSoundMode',
   'adzanVolume',
   'savedLocation',
+  'githubUpdateRepo',
   'customKajianList',
   'pushNotifHistory',
 ] as const;

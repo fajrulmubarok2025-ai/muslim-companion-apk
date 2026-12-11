@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
@@ -21,6 +21,7 @@ import { DAYS_ID, getHijriDate, getPasaran } from '../utils/hijriCalendar';
 import { isNativeAndroidApk } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
 import { getWeeklyIbadahStats } from '../utils/storage';
+import { useLiveClock } from '../utils/useLiveClock';
 import type { WeatherInfo } from '../utils/weather';
 import { WeatherIcon } from './WeatherIcon';
 
@@ -73,19 +74,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onSyncHomeWidget,
   }) => {
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
-    const [now, setNow] = useState(() => new Date());
-
-    useEffect(() => {
-      const id = window.setInterval(() => setNow(new Date()), 1000);
-      const onVis = () => {
-        if (document.visibilityState === 'visible') setNow(new Date());
-      };
-      document.addEventListener('visibilitychange', onVis);
-      return () => {
-        window.clearInterval(id);
-        document.removeEventListener('visibilitychange', onVis);
-      };
-    }, []);
+    const now = useLiveClock(true);
 
     const nextPrayer = computeNextPrayer(timings, now);
     const completedCount = WAJIB_LIST.filter((w) => dailyIbadah.prayersDone[w.key]).length;
@@ -98,20 +87,26 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const weeklyStats = useMemo(() => getWeeklyIbadahStats(dailyIbadah), [dailyIbadah]);
 
     let afterMaghrib = false;
-    if (isValidHHMM(timings?.Maghrib)) {
-      const [mh, mm] = timings.Maghrib.split(':').map(Number);
-      if (now.getHours() * 60 + now.getMinutes() >= mh * 60 + mm) {
-        afterMaghrib = true;
+    let hijriHero = null as ReturnType<typeof getHijriDate> | null;
+    let refPasaranDate = now;
+    let tzLabel = '';
+    let clockStr = '';
+    if (widgetModalOpen) {
+      if (isValidHHMM(timings?.Maghrib)) {
+        const [mh, mm] = timings.Maghrib.split(':').map(Number);
+        if (now.getHours() * 60 + now.getMinutes() >= mh * 60 + mm) {
+          afterMaghrib = true;
+        }
       }
+      hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
+      refPasaranDate = afterMaghrib
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+        : now;
+      tzLabel = regionTimezoneLabel || getTimezoneLabel();
+      clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
     }
-    const hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
-    const refPasaranDate = afterMaghrib
-      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-      : now;
-    const tzLabel = regionTimezoneLabel || getTimezoneLabel();
-    const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(
-      now.getMinutes()
-    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
     return (
       <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
@@ -418,7 +413,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       {afterMaghrib ? 'Malam Hijriah' : 'Kalender Hijriah'}
                     </div>
                     <div className="text-xs font-extrabold text-amber-200 tabular-nums">
-                      {hijriHero.day} {hijriHero.monthName} {hijriHero.year} H
+                      {hijriHero ? `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H` : ''}
                     </div>
                     <div className="text-[10px] text-emerald-100/90">
                       {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}

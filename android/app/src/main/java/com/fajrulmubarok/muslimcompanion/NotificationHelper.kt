@@ -19,6 +19,7 @@ import java.util.Calendar
 object NotificationHelper {
     const val CHANNEL_ADZAN = "adzan_alert_channel"
     const val CHANNEL_ADZAN_PLAYBACK = "adzan_playback_channel"
+    const val CHANNEL_MUROTTAL_PLAYBACK = "murottal_playback_channel"
     const val CHANNEL_REMINDER = "reminder_channel"
 
     fun ensureChannels(context: Context) {
@@ -63,8 +64,19 @@ object NotificationHelper {
             enableVibration(true)
         }
 
+        val murottalChannel = NotificationChannel(
+            CHANNEL_MUROTTAL_PLAYBACK,
+            "Pemutar Murottal Latar",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Kontrol pemutaran murottal Al-Qur'an dan Juz di latar belakang"
+            setSound(null, null)
+            enableVibration(false)
+        }
+
         nm.createNotificationChannel(adzanChannel)
         nm.createNotificationChannel(playbackChannel)
+        nm.createNotificationChannel(murottalChannel)
         nm.createNotificationChannel(reminderChannel)
     }
 
@@ -231,6 +243,29 @@ object NotificationHelper {
             category = "refresh_only",
             isSubuh = false
         )
+
+        schedulePeriodicWidgetSync(context, am)
+    }
+
+    fun schedulePeriodicWidgetSync(context: Context, alarmMgr: AlarmManager? = null) {
+        val am = alarmMgr ?: (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+        val syncIntent = Intent(context, WidgetSyncReceiver::class.java)
+        val syncPi = PendingIntent.getBroadcast(
+            context,
+            132,
+            syncIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            am.setInexactRepeating(
+                AlarmManager.RTC,
+                System.currentTimeMillis() + AlarmManager.INTERVAL_HOUR * 2,
+                AlarmManager.INTERVAL_HOUR * 2,
+                syncPi
+            )
+        } catch (_: Exception) {
+            // ignore
+        }
     }
 
     private fun scheduleSingleAlarm(

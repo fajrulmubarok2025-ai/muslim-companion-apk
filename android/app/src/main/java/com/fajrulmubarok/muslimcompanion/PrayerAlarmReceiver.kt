@@ -23,7 +23,11 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             NotificationHelper.showNotification(context, title, body, category, notifId)
         }
 
-        PrayerHomeWidgetProvider.updateAllWidgets(context)
+        context.sendBroadcast(
+            Intent(context, PrayerHomeWidgetProvider::class.java).apply {
+                action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+            }
+        )
         NotificationHelper.scheduleAllPrayerAlarms(context)
     }
 }

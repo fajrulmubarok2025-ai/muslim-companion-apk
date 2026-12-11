@@ -34,6 +34,19 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/hls.js')) return 'vendor-hls';
+            if (id.includes('node_modules/motion') || id.includes('node_modules/framer-motion')) {
+              return 'vendor-motion';
+            }
+            if (id.includes('node_modules/lucide-react')) return 'vendor-lucide';
+          },
+        },
+      },
+    },
     server: {
       host: '0.0.0.0',
       port: 3000,

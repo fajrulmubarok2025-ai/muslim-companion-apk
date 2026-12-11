@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Bell,
   Copy,
   Download,
+  ExternalLink,
   FolderOpen,
   Loader2,
   LocateFixed,
   MapPin,
+  RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -20,9 +22,11 @@ import {
   copyTextSafe,
   getNativeAppVersionInfo,
   isNativeAndroidApk,
+  openExternalUrlSafe,
   setNativeAdzanPickTarget,
 } from '../utils/notifications';
 import { computeNextPrayer, PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
+import { useLiveClock } from '../utils/useLiveClock';
 
 export const PRESET_CITIES = [
   { value: '-2.6833,111.6167', kemenag: 'kotawaringin barat', label: 'Kab. Kotawaringin Barat (Pangkalan Bun)' },
@@ -45,13 +49,7 @@ export const PRESET_CITIES = [
 export const PRAYER_LABELS: Array<{ key: PrayerKey; label: string }> = SHARED_PRAYER_LABELS;
 
 const SholatNextBar: React.FC<{ timings: PrayerTimings | null }> = React.memo(({ timings }) => {
-  const [now, setNow] = useState(() => new Date());
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
+  const now = useLiveClock(true);
   const nextPrayer = computeNextPrayer(timings, now);
 
   return (
@@ -146,9 +144,112 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
   const [showResults, setShowResults] = useState(false);
+  const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
+  const [githubRepo, setGithubRepo] = useState(() => localStorage.getItem('githubUpdateRepo') || '');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<{
+    status: 'latest' | 'available' | 'error';
+    message: string;
+    downloadUrl?: string;
+    actionLabel?: string;
+  } | null>(null);
   const regularFileInputRef = useRef<HTMLInputElement | null>(null);
   const subuhFileInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  const appVerInfo = getNativeAppVersionInfo();
+
+  const normalizeGitHubRepo = (raw: string): string => {
+    const trimmed = raw
+      .trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    const parts = trimmed.split('/').filter(Boolean);
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : '';
+  };
+
+  const handleCheckApkUpdate = async () => {
+    const cleanRepo = normalizeGitHubRepo(githubRepo);
+    if (!cleanRepo) {
+      setUpdatePanelOpen(true);
+      onToast('Isi username/nama-repo GitHub Anda (contoh: fajrul/muslim-companion-apk)');
+      return;
+    }
+    localStorage.setItem('githubUpdateRepo', cleanRepo);
+    setGithubRepo(cleanRepo);
+    setCheckingUpdate(true);
+    setUpdateResult(null);
+
+    try {
+      const relRes = await fetch(`https://api.github.com/repos/${cleanRepo}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (relRes.ok) {
+        const rel = (await relRes.json()) as {
+          tag_name?: string;
+          html_url?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        };
+        const latestTag = (rel.tag_name || '').replace(/^v/i, '');
+        const apkAsset = rel.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
+        const dlUrl = apkAsset?.browser_download_url || rel.html_url || `https://github.com/${cleanRepo}/releases`;
+        const isSame = latestTag && latestTag === appVerInfo.versionName;
+        setUpdateResult({
+          status: isSame ? 'latest' : 'available',
+          message: isSame
+            ? `Versi v${appVerInfo.versionName} sudah paling baru.`
+            : `Tersedia versi v${latestTag || 'baru'}! Ketuk untuk mengunduh & pasang tanpa uninstall.`,
+          downloadUrl: isSame ? undefined : dlUrl,
+          actionLabel: apkAsset ? 'Unduh APK Baru' : 'Buka Rilis GitHub',
+        });
+        setCheckingUpdate(false);
+        return;
+      }
+
+      const runsRes = await fetch(
+        `https://api.github.com/repos/${cleanRepo}/actions/runs?status=success&per_page=1`,
+        { headers: { Accept: 'application/vnd.github+json' } }
+      );
+      if (runsRes.ok) {
+        const runsJson = (await runsRes.json()) as {
+          workflow_runs?: Array<{ run_number?: number; html_url?: string }>;
+        };
+        const latestRun = runsJson.workflow_runs?.[0];
+        if (latestRun?.run_number) {
+          const remoteCode = 100 + latestRun.run_number;
+          const remoteVer = `1.3.${latestRun.run_number}`;
+          const isNewer = remoteCode > appVerInfo.versionCode;
+          setUpdateResult({
+            status: isNewer ? 'available' : 'latest',
+            message: isNewer
+              ? `Build baru v${remoteVer} (code ${remoteCode}) tersedia di GitHub Actions!`
+              : `APK Anda (v${appVerInfo.versionName}) sudah mutakhir.`,
+            downloadUrl: isNewer
+              ? latestRun.html_url || `https://github.com/${cleanRepo}/actions`
+              : undefined,
+            actionLabel: 'Buka Build APK di GitHub',
+          });
+          setCheckingUpdate(false);
+          return;
+        }
+      }
+
+      setUpdateResult({
+        status: 'error',
+        message: 'Repositori belum memiliki rilisan atau tidak publik. Periksa nama repo GitHub.',
+        downloadUrl: `https://github.com/${cleanRepo}/actions`,
+        actionLabel: 'Buka GitHub Actions',
+      });
+    } catch {
+      setUpdateResult({
+        status: 'error',
+        message: 'Gagal menghubungi GitHub. Periksa koneksi internet Anda.',
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleSearch = async () => {
     const q = searchQuery.trim();
@@ -549,49 +650,109 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
           </div>
         )}
 
-        {/* Data Backup & Restore Strip + App Version Info */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-          <div className="min-w-0">
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
-              Cadangkan riwayat ibadah, bookmark &amp; pengaturan
-            </span>
-            <span className="block text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-              {isNativeAndroidApk()
-                ? `Versi APK v${getNativeAppVersionInfo().versionName} · Update menjaga data & MP3`
-                : 'Versi v1.3.0 · Mendukung update APK tanpa hapus data'}
-            </span>
+        {/* Data Backup & Restore Strip + In-App APK Update Checker */}
+        <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="block text-xs text-slate-500 dark:text-slate-400">
+                Cadangkan riwayat ibadah, bookmark &amp; pengaturan
+              </span>
+              <span className="block text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                {isNativeAndroidApk()
+                  ? `Versi APK v${appVerInfo.versionName} (code ${appVerInfo.versionCode}) · Update aman`
+                  : `Versi v${appVerInfo.versionName} · Mendukung update APK tanpa hapus data`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".json,application/json"
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onImportBackup(f);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setUpdatePanelOpen((v) => !v)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                <span>Cek Update APK</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExportBackup}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Cadangkan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupInputRef.current?.click()}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Pulihkan</span>
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <input
-              ref={backupInputRef}
-              type="file"
-              accept=".json,application/json"
-              tabIndex={-1}
-              aria-hidden="true"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onImportBackup(f);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              onClick={onExportBackup}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Cadangkan</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => backupInputRef.current?.click()}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Pulihkan</span>
-            </button>
-          </div>
+
+          {updatePanelOpen && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                Sumber Update GitHub (format: username/nama-repo)
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={githubRepo}
+                  onChange={(e) => setGithubRepo(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleCheckApkUpdate()}
+                  placeholder="misal: fajrul/muslim-companion-apk"
+                  className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckApkUpdate()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shrink-0 flex items-center gap-1.5"
+                >
+                  {checkingUpdate ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  <span>Periksa</span>
+                </button>
+              </div>
+              {updateResult && (
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg text-xs border ${
+                    updateResult.status === 'available'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                      : updateResult.status === 'latest'
+                        ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  <span className="font-medium flex-1 min-w-[160px]">{updateResult.message}</span>
+                  {updateResult.downloadUrl && (
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrlSafe(updateResult.downloadUrl!)}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>{updateResult.actionLabel || 'Unduh APK'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

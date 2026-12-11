@@ -59,8 +59,8 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
   useEffect(() => {
     if (!compassActive) return;
 
-    const nativeAvailable = isNativeAndroidApk() && startNativeCompassSensor();
-    setUsingNativeSensor(nativeAvailable);
+    let nativeRunning = false;
+    let listenersAttached = false;
 
     const onNativeHeading = (e: CustomEvent<{ heading?: number; accuracy?: number }>) => {
       const deg = e.detail?.heading;
@@ -94,16 +94,45 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
       }
     };
 
-    window.addEventListener('androidCompassHeading', onNativeHeading as EventListener);
-    window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
-    window.addEventListener('deviceorientation', handler, true);
+    const attachSensors = () => {
+      if (listenersAttached) return;
+      listenersAttached = true;
+      nativeRunning = isNativeAndroidApk() && startNativeCompassSensor();
+      setUsingNativeSensor(nativeRunning);
+      window.addEventListener('androidCompassHeading', onNativeHeading as EventListener);
+      window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
+      window.addEventListener('deviceorientation', handler, true);
+    };
 
-    return () => {
-      if (nativeAvailable) stopNativeCompassSensor();
+    const detachSensors = () => {
+      if (!listenersAttached) return;
+      listenersAttached = false;
+      if (nativeRunning) {
+        stopNativeCompassSensor();
+        nativeRunning = false;
+      }
       setUsingNativeSensor(false);
       window.removeEventListener('androidCompassHeading', onNativeHeading as EventListener);
       window.removeEventListener('deviceorientationabsolute', handler as EventListener, true);
       window.removeEventListener('deviceorientation', handler, true);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        detachSensors();
+      } else if (document.visibilityState === 'visible') {
+        attachSensors();
+      }
+    };
+
+    if (document.visibilityState !== 'hidden') {
+      attachSensors();
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      detachSensors();
     };
   }, [compassActive]);
 

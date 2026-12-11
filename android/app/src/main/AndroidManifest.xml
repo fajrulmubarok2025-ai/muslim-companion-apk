@@ -61,8 +61,17 @@
                 android:resource="@xml/prayer_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".WidgetSyncReceiver"
+            android:exported="false" />
+
         <service
             android:name=".AdzanPlayerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".MurottalPlayerService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 

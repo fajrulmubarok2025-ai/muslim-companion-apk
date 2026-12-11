@@ -1,0 +1,14 @@
+package com.fajrulmubarok.muslimcompanion
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+
+class WidgetSyncReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val refreshIntent = Intent(context, PrayerHomeWidgetProvider::class.java).apply {
+            action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+        }
+        context.sendBroadcast(refreshIntent)
+    }
+}

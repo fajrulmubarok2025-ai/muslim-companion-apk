@@ -117,6 +117,7 @@ class AdzanPlayerService : Service() {
     }
 
     private fun startAudioPlayback(isSubuh: Boolean) {
+        MurottalPlayerService.sendCommand(this, "stop")
         releasePlayer()
 
         val subuhFile = PrayerStorage.getSubuhAdzanFile(this)

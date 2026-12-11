@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { PrayerTimings } from '../types/app';
 import {
@@ -12,6 +12,7 @@ import {
   getTimezoneLabel,
   isValidHHMM,
 } from '../utils/prayerClock';
+import { useLiveClock } from '../utils/useLiveClock';
 import type { WeatherInfo } from '../utils/weather';
 import { WeatherIcon } from './WeatherIcon';
 
@@ -33,19 +34,7 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     weatherLoading = false,
     onRefreshWeather,
   }) => {
-    const [now, setNow] = useState(() => new Date());
-
-    useEffect(() => {
-      const id = window.setInterval(() => setNow(new Date()), 1000);
-      const onVis = () => {
-        if (document.visibilityState === 'visible') setNow(new Date());
-      };
-      document.addEventListener('visibilitychange', onVis);
-      return () => {
-        window.clearInterval(id);
-        document.removeEventListener('visibilitychange', onVis);
-      };
-    }, []);
+    const now = useLiveClock(true);
 
     let afterMaghrib = false;
     if (isValidHHMM(timings?.Maghrib)) {
