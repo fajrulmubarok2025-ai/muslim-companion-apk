@@ -19,6 +19,7 @@ export type PrayerKey =
 export type WajibPrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
 export type SunnahIbadahKey = 'dhuha' | 'tahajud' | 'rawatib';
 export type AdzanSlotTarget = 'regular' | 'subuh';
+export type WidgetThemeMode = 'emerald' | 'dark' | 'glass';
 
 export type PrayerTimings = Record<PrayerKey, string>;
 

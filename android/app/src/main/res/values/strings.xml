@@ -3,4 +3,6 @@
     <string name="app_name">Muslim Companion</string>
     <string name="widget_name">Jadwal Sholat, Jam &amp; Cuaca</string>
     <string name="widget_description">Menampilkan jam real-time, tanggal Masehi &amp; Hijriah, cuaca terkini, serta jadwal sholat 5 waktu di layar depan.</string>
+    <string name="widget_compact_name">Jam, Hijriah &amp; Sholat Ringkas (4x1)</string>
+    <string name="widget_compact_description">Widget tipis 1 baris berisi jam, tanggal Hijriah, cuaca singkat, dan jadwal sholat berikutnya.</string>
 </resources>

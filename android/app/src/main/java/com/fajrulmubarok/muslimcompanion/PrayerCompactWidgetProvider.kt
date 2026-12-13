@@ -1,0 +1,111 @@
+package com.fajrulmubarok.muslimcompanion
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+
+class PrayerCompactWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        for (appWidgetId in appWidgetIds) {
+            updateSingleWidget(context, appWidgetManager, appWidgetId)
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET) {
+            val refreshHome = Intent(context, PrayerHomeWidgetProvider::class.java).apply {
+                action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+            }
+            context.sendBroadcast(refreshHome)
+        }
+    }
+
+    companion object {
+        fun updateAllWidgets(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, PrayerCompactWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            for (id in ids) {
+                updateSingleWidget(context, manager, id)
+            }
+        }
+
+        private fun updateSingleWidget(
+            context: Context,
+            manager: AppWidgetManager,
+            appWidgetId: Int
+        ) {
+            val views = RemoteViews(context.packageName, R.layout.widget_prayer_compact)
+            val schedule = PrayerStorage.load(context)
+            val calDates = PrayerStorage.buildIndonesianDates(schedule)
+
+            val theme = schedule?.widgetTheme ?: "emerald"
+            val rootBg = when (theme) {
+                "dark" -> R.drawable.widget_bg_dark
+                "glass" -> R.drawable.widget_bg_glass
+                else -> R.drawable.widget_bg
+            }
+            views.setInt(R.id.widget_compact_root, "setBackgroundResource", rootBg)
+
+            views.setTextViewText(
+                R.id.widget_compact_dates,
+                "${calDates.hijriLabel} · ${calDates.pasaranLabel}"
+            )
+
+            if (schedule != null) {
+                views.setTextViewText(
+                    R.id.widget_compact_tz,
+                    schedule.timezoneLabel.ifBlank { "WIB" }
+                )
+                val shortWeather = schedule.weatherText
+                    .removePrefix("Cuaca: ")
+                    .substringBefore(" · Lembap")
+                    .ifBlank { "Segarkan cuaca" }
+                views.setTextViewText(R.id.widget_compact_weather, shortWeather)
+
+                val next = PrayerStorage.computeNextWajib(schedule)
+                val nextText = if (next != null) {
+                    "${next.label} ${next.timeStr}"
+                } else {
+                    schedule.locationName
+                }
+                views.setTextViewText(R.id.widget_compact_next, nextText)
+            }
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val launchPending = PendingIntent.getActivity(
+                context,
+                5000 + appWidgetId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_compact_root, launchPending)
+
+            val refreshIntent = Intent(context, PrayerHomeWidgetProvider::class.java).apply {
+                action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+            }
+            val refreshPending = PendingIntent.getBroadcast(
+                context,
+                9500 + appWidgetId,
+                refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_compact_weather_chip, refreshPending)
+            views.setOnClickPendingIntent(R.id.widget_compact_refresh, refreshPending)
+
+            manager.updateAppWidget(appWidgetId, views)
+        }
+    }
+}

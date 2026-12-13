@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   BellRing,
+  CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Compass,
   Droplets,
@@ -16,11 +19,12 @@ import type {
   PrayerTimings,
   SunnahIbadahKey,
   WajibPrayerKey,
+  WidgetThemeMode,
 } from '../types/app';
 import { DAYS_ID, getHijriDate, getPasaran } from '../utils/hijriCalendar';
 import { isNativeAndroidApk } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
-import { getWeeklyIbadahStats } from '../utils/storage';
+import { getMonthlyIbadahStats, getWeeklyIbadahStats } from '../utils/storage';
 import { useLiveClock } from '../utils/useLiveClock';
 import type { WeatherInfo } from '../utils/weather';
 import { WeatherIcon } from './WeatherIcon';
@@ -35,6 +39,8 @@ interface RealtimeWidgetHubProps {
   handsFreeDzikirActive?: boolean;
   weather: WeatherInfo | null;
   weatherLoading?: boolean;
+  widgetTheme: WidgetThemeMode;
+  onChangeWidgetTheme: (theme: WidgetThemeMode) => void;
   onRefreshWeather: () => void;
   onTogglePrayerDone: (key: WajibPrayerKey) => void;
   onToggleSunnahDone: (key: SunnahIbadahKey) => void;
@@ -56,6 +62,49 @@ const SUNNAH_LIST: Array<{ key: SunnahIbadahKey; label: string }> = [
   { key: 'rawatib', label: 'Sunnah Rawatib' },
 ];
 
+const WIDGET_THEME_OPTIONS: Array<{
+  id: WidgetThemeMode;
+  label: string;
+  containerClass: string;
+  cellActiveClass: string;
+  cellIdleClass: string;
+  accentTextClass: string;
+  subTextClass: string;
+}> = [
+  {
+    id: 'emerald',
+    label: 'Emerald',
+    containerClass:
+      'bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 border-emerald-500/35 text-white',
+    cellActiveClass: 'bg-emerald-600/90 border-emerald-300 text-white',
+    cellIdleClass: 'bg-white/10 border-emerald-400/25 text-emerald-50',
+    accentTextClass: 'text-amber-200',
+    subTextClass: 'text-emerald-100/90',
+  },
+  {
+    id: 'dark',
+    label: 'Gelap',
+    containerClass:
+      'bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 border-slate-700 text-slate-100',
+    cellActiveClass: 'bg-emerald-700/80 border-emerald-400/70 text-white',
+    cellIdleClass: 'bg-slate-800/80 border-slate-700 text-slate-200',
+    accentTextClass: 'text-emerald-300',
+    subTextClass: 'text-slate-300',
+  },
+  {
+    id: 'glass',
+    label: 'Transparan',
+    containerClass:
+      'bg-slate-900/55 backdrop-blur-md border-white/25 text-white',
+    cellActiveClass: 'bg-emerald-500/45 border-emerald-200/70 text-white',
+    cellIdleClass: 'bg-white/10 border-white/20 text-white/90',
+    accentTextClass: 'text-amber-200',
+    subTextClass: 'text-white/80',
+  },
+];
+
+const CAL_DAY_HEADERS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
 export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
   ({
     locationName,
@@ -67,6 +116,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     handsFreeDzikirActive = false,
     weather,
     weatherLoading = false,
+    widgetTheme,
+    onChangeWidgetTheme,
     onRefreshWeather,
     onTogglePrayerDone,
     onToggleSunnahDone,
@@ -74,6 +125,13 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onSyncHomeWidget,
   }) => {
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
+    const [widgetSizePreview, setWidgetSizePreview] = useState<'4x3' | '4x1'>('4x3');
+    const [monthlyModalOpen, setMonthlyModalOpen] = useState(false);
+    const [reportCursor, setReportCursor] = useState(() => {
+      const d = new Date();
+      return { year: d.getFullYear(), month: d.getMonth() };
+    });
+
     const now = useLiveClock(true);
 
     const nextPrayer = computeNextPrayer(timings, now);
@@ -85,12 +143,23 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const inApk = isNativeAndroidApk();
 
     const weeklyStats = useMemo(() => getWeeklyIbadahStats(dailyIbadah), [dailyIbadah]);
+    const monthlyStats = useMemo(
+      () =>
+        monthlyModalOpen
+          ? getMonthlyIbadahStats(dailyIbadah, reportCursor.year, reportCursor.month)
+          : null,
+      [dailyIbadah, monthlyModalOpen, reportCursor.month, reportCursor.year]
+    );
+
+    const activeThemeMeta =
+      WIDGET_THEME_OPTIONS.find((t) => t.id === widgetTheme) || WIDGET_THEME_OPTIONS[0];
 
     let afterMaghrib = false;
     let hijriHero = null as ReturnType<typeof getHijriDate> | null;
     let refPasaranDate = now;
     let tzLabel = '';
     let clockStr = '';
+    let compactClockStr = '';
     if (widgetModalOpen) {
       if (isValidHHMM(timings?.Maghrib)) {
         const [mh, mm] = timings.Maghrib.split(':').map(Number);
@@ -103,10 +172,27 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
         : now;
       tzLabel = regionTimezoneLabel || getTimezoneLabel();
-      clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mn = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      clockStr = `${hh}:${mn}:${ss}`;
+      compactClockStr = `${hh}:${mn}`;
     }
+
+    const shiftReportMonth = (delta: number) => {
+      setReportCursor((prev) => {
+        const d = new Date(prev.year, prev.month + delta, 1);
+        return { year: d.getFullYear(), month: d.getMonth() };
+      });
+    };
+
+    const canAdvanceReportMonth = (() => {
+      const today = new Date();
+      return (
+        reportCursor.year < today.getFullYear() ||
+        (reportCursor.year === today.getFullYear() && reportCursor.month < today.getMonth())
+      );
+    })();
 
     return (
       <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
@@ -311,21 +397,39 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
             })}
           </div>
 
-          {/* 7-Day Worship Streak Strip */}
-          <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300 shrink-0">
-              <Flame
-                className={`w-3.5 h-3.5 ${
-                  weeklyStats.streakDays > 0 ? 'text-amber-500' : 'text-slate-400'
-                }`}
-              />
-              <span className="tabular-nums">
-                Streak: {weeklyStats.streakDays} hari
-              </span>
+          {/* 7-Day Worship Streak Strip + Monthly Report Button */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+                <Flame
+                  className={`w-3.5 h-3.5 ${
+                    weeklyStats.streakDays > 0 ? 'text-amber-500' : 'text-slate-400'
+                  }`}
+                />
+                <span className="tabular-nums">
+                  Streak: {weeklyStats.streakDays} hari
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const nowD = new Date();
+                  setReportCursor({ year: nowD.getFullYear(), month: nowD.getMonth() });
+                  setMonthlyModalOpen(true);
+                }}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+              >
+                <CalendarDays className="w-3 h-3" />
+                <span>Laporan Bulanan</span>
+              </button>
             </div>
             <div className="flex items-center gap-1.5">
               {weeklyStats.days.map((d) => (
-                <div key={d.dateKey} className="flex flex-col items-center gap-0.5" title={`${d.shortLabel}: ${d.wajibCount}/5 sholat`}>
+                <div
+                  key={d.dateKey}
+                  className="flex flex-col items-center gap-0.5"
+                  title={`${d.shortLabel}: ${d.wajibCount}/5 sholat`}
+                >
                   <div className="w-4 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
@@ -353,7 +457,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           </div>
         </div>
 
-        {/* Home Screen Widget Preview & Sync Modal (Matched to Dashboard Hero + 5 Prayers) */}
+        {/* Home Screen Widget Preview, Size & Theme Customizer Modal */}
         {widgetModalOpen && (
           <div
             className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -363,7 +467,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
             onClick={() => setWidgetModalOpen(false)}
           >
             <div
-              className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-2xl"
+              className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
@@ -383,91 +487,188 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 </button>
               </div>
 
-              {/* Dashboard-Grade Home Screen Widget Preview */}
-              <div className="rounded-2xl bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 border border-emerald-500/35 p-4 text-white space-y-2.5 shadow-lg">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-2xl font-extrabold tabular-nums tracking-tight leading-none">
-                        {clockStr}
-                      </span>
-                      {tzLabel && (
-                        <span className="text-[11px] font-bold text-emerald-200/90">
-                          {tzLabel}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-emerald-50 font-medium mt-1 truncate">
-                      {now.toLocaleDateString('id-ID', {
-                        weekday: 'long',
-                        day: 'numeric',
-                        month: 'long',
-                        year: 'numeric',
-                      })}
-                    </div>
-                    <div className="text-[10px] text-emerald-200/90 truncate">{locationName}</div>
-                  </div>
-
-                  <div className="text-right shrink-0">
-                    <div className="text-[10px] text-emerald-200/85">
-                      {afterMaghrib ? 'Malam Hijriah' : 'Kalender Hijriah'}
-                    </div>
-                    <div className="text-xs font-extrabold text-amber-200 tabular-nums">
-                      {hijriHero ? `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H` : ''}
-                    </div>
-                    <div className="text-[10px] text-emerald-100/90">
-                      {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t border-white/15 pt-2 flex items-center justify-between gap-2 text-[11px]">
+              {/* Widget Size Switcher & Theme Picker */}
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                   <button
                     type="button"
-                    onClick={onRefreshWeather}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/20 border border-white/20 text-[11px] font-semibold transition-colors max-w-[175px]"
+                    onClick={() => setWidgetSizePreview('4x3')}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                      widgetSizePreview === '4x3'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
                   >
-                    {weather ? (
-                      <>
-                        <WeatherIcon kind={weather.kind} className="w-3.5 h-3.5 shrink-0" />
-                        <span className="font-bold tabular-nums shrink-0">{weather.tempC}°C</span>
-                        <span className="text-emerald-100 truncate">{weather.description}</span>
-                      </>
-                    ) : (
-                      <span className="text-emerald-100">Cuaca · Segarkan</span>
-                    )}
-                    <RefreshCw
-                      className={`w-3 h-3 text-emerald-200 shrink-0 ${
-                        weatherLoading ? 'animate-spin' : ''
-                      }`}
-                    />
+                    Lengkap (4x3)
                   </button>
-
-                  <span className="font-bold text-amber-200 tabular-nums shrink-0">
-                    {nextPrayer ? `${nextPrayer.label} ${nextPrayer.timeStr}` : 'Hari Ini'}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWidgetSizePreview('4x1')}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                      widgetSizePreview === '4x1'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Ringkas (4x1)
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-5 gap-1 pt-0.5">
-                  {WAJIB_LIST.map((w) => {
-                    const active = nextPrayer?.key === w.key;
-                    return (
-                      <div
-                        key={w.key}
-                        className={`rounded-lg py-1.5 px-1 text-center border ${
-                          active
-                            ? 'bg-emerald-600/90 border-emerald-300 text-white'
-                            : 'bg-white/10 border-emerald-400/25 text-emerald-50'
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Tema Latar Widget:
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {WIDGET_THEME_OPTIONS.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => onChangeWidgetTheme(t.id)}
+                        className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold transition-all ${
+                          widgetTheme === t.id
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                         }`}
                       >
-                        <div className="text-[10px] opacity-85">{w.label}</div>
-                        <div className="text-[11px] font-bold tabular-nums mt-0.5">
-                          {timings?.[w.key] || '--:--'}
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Wallpaper Backdrop Showcase for Glass Theme Realism */}
+              <div
+                className={
+                  widgetTheme === 'glass'
+                    ? 'p-2.5 rounded-2xl bg-gradient-to-br from-sky-700 via-teal-700 to-amber-700'
+                    : ''
+                }
+              >
+                {widgetSizePreview === '4x3' ? (
+                  <div
+                    className={`rounded-2xl border p-4 space-y-2.5 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-2xl font-extrabold tabular-nums tracking-tight leading-none">
+                            {clockStr}
+                          </span>
+                          {tzLabel && (
+                            <span className={`text-[11px] font-bold ${activeThemeMeta.subTextClass}`}>
+                              {tzLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-medium mt-1 truncate">
+                          {now.toLocaleDateString('id-ID', {
+                            weekday: 'long',
+                            day: 'numeric',
+                            month: 'long',
+                            year: 'numeric',
+                          })}
+                        </div>
+                        <div className={`text-[10px] truncate ${activeThemeMeta.subTextClass}`}>
+                          {locationName}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
+
+                      <div className="text-right shrink-0">
+                        <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
+                          {afterMaghrib ? 'Malam Hijriah' : 'Kalender Hijriah'}
+                        </div>
+                        <div className={`text-xs font-extrabold tabular-nums ${activeThemeMeta.accentTextClass}`}>
+                          {hijriHero ? `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H` : ''}
+                        </div>
+                        <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
+                          {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-white/15 pt-2 flex items-center justify-between gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={onRefreshWeather}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/20 border border-white/20 text-[11px] font-semibold transition-colors max-w-[175px]"
+                      >
+                        {weather ? (
+                          <>
+                            <WeatherIcon kind={weather.kind} className="w-3.5 h-3.5 shrink-0" />
+                            <span className="font-bold tabular-nums shrink-0">{weather.tempC}°C</span>
+                            <span className="truncate">{weather.description}</span>
+                          </>
+                        ) : (
+                          <span>Cuaca · Segarkan</span>
+                        )}
+                        <RefreshCw
+                          className={`w-3 h-3 shrink-0 ${weatherLoading ? 'animate-spin' : ''}`}
+                        />
+                      </button>
+
+                      <span className={`font-bold tabular-nums shrink-0 ${activeThemeMeta.accentTextClass}`}>
+                        {nextPrayer ? `${nextPrayer.label} ${nextPrayer.timeStr}` : 'Hari Ini'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1 pt-0.5">
+                      {WAJIB_LIST.map((w) => {
+                        const active = nextPrayer?.key === w.key;
+                        return (
+                          <div
+                            key={w.key}
+                            className={`rounded-lg py-1.5 px-1 text-center border ${
+                              active ? activeThemeMeta.cellActiveClass : activeThemeMeta.cellIdleClass
+                            }`}
+                          >
+                            <div className="text-[10px] opacity-85">{w.label}</div>
+                            <div className="text-[11px] font-bold tabular-nums mt-0.5">
+                              {timings?.[w.key] || '--:--'}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
+                  >
+                    <div className="min-w-0 shrink-0">
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-xl font-extrabold tabular-nums tracking-tight leading-none">
+                          {compactClockStr}
+                        </span>
+                        {tzLabel && (
+                          <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
+                            {tzLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className={`text-[10px] truncate max-w-[115px] mt-1 ${activeThemeMeta.subTextClass}`}>
+                        {locationName}
+                      </div>
+                    </div>
+
+                    <div className="flex-1 min-w-0 border-l border-white/15 pl-3">
+                      <div className={`text-[11px] font-extrabold tabular-nums truncate ${activeThemeMeta.accentTextClass}`}>
+                        {nextPrayer
+                          ? `Berikutnya: ${nextPrayer.label} ${nextPrayer.timeStr}`
+                          : 'Jadwal Sholat'}
+                      </div>
+                      <div className={`text-[10px] truncate mt-0.5 ${activeThemeMeta.subTextClass}`}>
+                        {hijriHero ? `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H` : ''}
+                      </div>
+                    </div>
+
+                    {weather && (
+                      <div className="shrink-0 text-right">
+                        <div className="text-xs font-extrabold tabular-nums">{weather.tempC}°C</div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
@@ -477,7 +678,10 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 <ol className="list-decimal list-inside space-y-1">
                   <li>Tekan dan tahan area kosong di layar depan (Home Screen) HP Android.</li>
                   <li>Pilih menu <strong>Widget</strong> lalu cari <strong>Muslim Companion</strong>.</li>
-                  <li>Seret widget <strong>Jadwal Sholat, Jam &amp; Cuaca</strong> ke layar depan.</li>
+                  <li>
+                    Pilih <strong>Jadwal Sholat, Jam &amp; Cuaca (4x3)</strong> atau{' '}
+                    <strong>Widget Ringkas (4x1)</strong> lalu seret ke layar depan.
+                  </li>
                 </ol>
               </div>
 
@@ -491,9 +695,168 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
               >
                 <RefreshCw className="w-4 h-4" />
                 <span>
-                  {inApk ? 'Sinkronkan ke Widget Layar Depan' : 'Sinkronkan Jam, Cuaca & Widget'}
+                  {inApk ? 'Sinkronkan Tema & Widget Layar Depan' : 'Sinkronkan Jam, Tema & Widget'}
                 </span>
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Monthly Ibadah Consistency Report Modal */}
+        {monthlyModalOpen && monthlyStats && (
+          <div
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Laporan Konsistensi Ibadah Bulanan"
+            onClick={() => setMonthlyModalOpen(false)}
+          >
+            <div
+              className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarDays className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Laporan Konsistensi Bulanan
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMonthlyModalOpen(false)}
+                  aria-label="Tutup laporan bulanan"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Month Navigation */}
+              <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-1.5">
+                <button
+                  type="button"
+                  onClick={() => shiftReportMonth(-1)}
+                  aria-label="Bulan sebelumnya"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {monthlyStats.monthLabel}
+                </span>
+                <button
+                  type="button"
+                  disabled={!canAdvanceReportMonth}
+                  onClick={() => shiftReportMonth(1)}
+                  aria-label="Bulan berikutnya"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* 4 KPI Summary Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
+                  <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    Sholat Wajib
+                  </div>
+                  <div className="text-base font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200 mt-0.5">
+                    {monthlyStats.totalWajibDone}/{monthlyStats.totalWajibPossible}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
+                  <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    Hari Penuh (5/5)
+                  </div>
+                  <div className="text-base font-extrabold tabular-nums text-amber-800 dark:text-amber-200 mt-0.5">
+                    {monthlyStats.perfectDays} hari
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Amalan Sunnah
+                  </div>
+                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
+                    {monthlyStats.totalSunnah}x
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Total Dzikir
+                  </div>
+                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
+                    {monthlyStats.totalDzikir.toLocaleString('id-ID')}x
+                  </div>
+                </div>
+              </div>
+
+              {/* 7-Column Calendar Grid */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  {CAL_DAY_HEADERS.map((h) => (
+                    <div key={h} className="py-1">
+                      {h}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-1">
+                  {Array.from({ length: monthlyStats.leadingEmptyDays }).map((_, i) => (
+                    <div key={`empty-${i}`} className="h-12 rounded-lg" />
+                  ))}
+
+                  {monthlyStats.days.map((d) => {
+                    const cellTone = d.isFuture
+                      ? 'bg-slate-50/50 dark:bg-slate-900/40 border-slate-100 dark:border-slate-800/60 text-slate-400 dark:text-slate-600'
+                      : d.wajibCount >= 5
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : d.wajibCount >= 3
+                          ? 'bg-emerald-100 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200'
+                          : d.wajibCount > 0
+                            ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400';
+
+                    return (
+                      <div
+                        key={d.dateKey}
+                        title={`${d.dateKey}: ${d.wajibCount}/5 wajib · ${d.sunnahCount} sunnah · ${d.dzikir} dzikir`}
+                        className={`h-12 rounded-lg border flex flex-col items-center justify-center px-0.5 tabular-nums ${cellTone} ${
+                          d.isToday ? 'ring-2 ring-amber-400 dark:ring-amber-300' : ''
+                        }`}
+                      >
+                        <span className="text-xs font-bold leading-none">{d.dayNum}</span>
+                        <span
+                          className={`text-[9px] font-semibold mt-1 leading-none ${
+                            d.wajibCount >= 5 ? 'text-emerald-100' : 'opacity-80'
+                          }`}
+                        >
+                          {d.isFuture ? '-' : `${d.wajibCount}/5`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" />
+                    5/5 Penuh
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-200 dark:bg-emerald-900 border border-emerald-400 inline-block" />
+                    3-4 Wajib
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-amber-100 dark:bg-amber-900 border border-amber-400 inline-block" />
+                    1-2 Wajib
+                  </span>
+                </div>
+                <span className="tabular-nums">Menyimpan riwayat 90 hari</span>
+              </div>
             </div>
           </div>
         )}

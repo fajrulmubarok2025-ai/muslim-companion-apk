@@ -1,4 +1,4 @@
-import type { PrayerTimings, PushNotificationEntry } from '../types/app';
+import type { PrayerTimings, PushNotificationEntry, WidgetThemeMode } from '../types/app';
 
 interface AndroidBridgeApi {
   isAndroidApk?: () => boolean;
@@ -282,6 +282,7 @@ export function syncNativeAndroidSchedule(payload: {
   preAdzanMinutes: number;
   webSoundMode?: 'adzan_file' | 'chime' | 'silent';
   adzanVolume?: number;
+  widgetTheme?: WidgetThemeMode;
   timings: PrayerTimings | null;
   monthlyDays?: Record<string, PrayerTimings> | null;
 }): void {

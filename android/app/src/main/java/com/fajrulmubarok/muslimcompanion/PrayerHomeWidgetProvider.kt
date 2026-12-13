@@ -100,6 +100,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             for (id in ids) {
                 updateSingleWidget(context, manager, id)
             }
+            PrayerCompactWidgetProvider.updateAllWidgets(context)
         }
 
         private fun updateSingleWidget(
@@ -110,6 +111,15 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_prayer_home)
             val schedule = PrayerStorage.load(context)
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
+
+            val theme = schedule?.widgetTheme ?: "emerald"
+            val rootBg = when (theme) {
+                "dark" -> R.drawable.widget_bg_dark
+                "glass" -> R.drawable.widget_bg_glass
+                else -> R.drawable.widget_bg
+            }
+            val normalCellBg = if (theme == "emerald") R.drawable.widget_cell_bg else R.drawable.widget_cell_bg_dark
+            views.setInt(R.id.widget_root, "setBackgroundResource", rootBg)
 
             views.setTextViewText(R.id.widget_gregorian_date, calDates.gregorianLabel)
             views.setTextViewText(R.id.widget_hijri_kicker, calDates.kicker)
@@ -152,7 +162,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                     "Isha" to R.id.widget_cell_isya
                 )
                 for ((key, cellId) in cellMap) {
-                    val bg = if (next?.key == key) R.drawable.widget_cell_active else R.drawable.widget_cell_bg
+                    val bg = if (next?.key == key) R.drawable.widget_cell_active else normalCellBg
                     views.setInt(cellId, "setBackgroundResource", bg)
                 }
             }

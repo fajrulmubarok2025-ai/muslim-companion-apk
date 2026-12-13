@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Smartphone, Volume2 } from 'lucide-react';
+import { Calculator, Smartphone, Volume2 } from 'lucide-react';
 import { DOA_STEPS, DZIKIR_STEPS, SHOLAT_STEPS, TASBIH_ARAB, WUDHU_STEPS } from '../data/guides';
 
 export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
@@ -55,7 +55,17 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   onChangeSensitivity,
   onToast,
 }) => {
-  const [mode, setMode] = useState<'wudhu' | 'sholat' | 'dzikir' | 'doa' | 'tasbih'>('wudhu');
+  const [mode, setMode] = useState<'wudhu' | 'sholat' | 'dzikir' | 'doa' | 'tasbih' | 'zakat'>('wudhu');
+  const [zakatType, setZakatType] = useState<'fitrah' | 'penghasilan' | 'maal'>('fitrah');
+  const [fitrahJiwa, setFitrahJiwa] = useState(1);
+  const [fitrahHargaBeras, setFitrahHargaBeras] = useState(15000);
+  const [zakatEmasHarga, setZakatEmasHarga] = useState(1500000);
+  const [gajiBulanan, setGajiBulanan] = useState(8500000);
+  const [bonusBulanan, setBonusBulanan] = useState(0);
+  const [kebutuhanPokok, setKebutuhanPokok] = useState(0);
+  const [tabunganAset, setTabunganAset] = useState(150000000);
+  const [emasGram, setEmasGram] = useState(0);
+  const [hutangJatuhTempo, setHutangJatuhTempo] = useState(0);
   const [dzCounts, setDzCounts] = useState({ tasbih: 0, tahmid: 0, takbir: 0 });
   const [justChangedRound, setJustChangedRound] = useState(false);
   const prevRoundRef = useRef(tasbihRound);
@@ -94,7 +104,20 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     dzikir: 'Urutan Dzikir Setelah Sholat Fardhu sesuai Sunnah & Hadits Shahih Rasulullah SAW.',
     doa: "Kumpulan Doa Penting Setelah Sholat sesuai Al-Qur'an dan Hadits Shahih.",
     tasbih: 'Tasbih Digital tanpa jeda sentuhan, mendukung goyangan perangkat & tombol volume agar bisa berdzikir tanpa melihat layar.',
+    zakat: 'Kalkulator Zakat Fitrah, Zakat Penghasilan/Profesi, dan Zakat Maal mengacu pada nisab 85 gram emas (BAZNAS).',
   };
+
+  const formatRp = (val: number) => `Rp ${Math.max(0, Math.round(val)).toLocaleString('id-ID')}`;
+  const fitrahBerasTotalKg = fitrahJiwa * 2.5;
+  const fitrahTotalRp = fitrahJiwa * 2.5 * fitrahHargaBeras;
+  const nisabTahunan = 85 * zakatEmasHarga;
+  const nisabBulanan = Math.round(nisabTahunan / 12);
+  const bersihPenghasilan = Math.max(0, gajiBulanan + bonusBulanan - kebutuhanPokok);
+  const wajibPenghasilan = bersihPenghasilan >= nisabBulanan && nisabBulanan > 0;
+  const zakatPenghasilanBulan = wajibPenghasilan ? Math.round(bersihPenghasilan * 0.025) : 0;
+  const totalHartaMaal = Math.max(0, tabunganAset + emasGram * zakatEmasHarga - hutangJatuhTempo);
+  const wajibMaal = totalHartaMaal >= nisabTahunan && nisabTahunan > 0;
+  const zakatMaalRp = wajibMaal ? Math.round(totalHartaMaal * 0.025) : 0;
 
   const steps =
     mode === 'wudhu'
@@ -109,7 +132,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-      <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
         {(
           [
             { id: 'wudhu', label: 'Wudhu' },
@@ -117,6 +140,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             { id: 'dzikir', label: 'Dzikir' },
             { id: 'doa', label: 'Doa' },
             { id: 'tasbih', label: 'Tasbih' },
+            { id: 'zakat', label: 'Zakat' },
           ] as const
         ).map((tab) => (
           <button
@@ -403,6 +427,266 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
               </div>
             </div>
           </div>
+        </div>
+      ) : mode === 'zakat' ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+            {(
+              [
+                { id: 'fitrah', label: 'Zakat Fitrah' },
+                { id: 'penghasilan', label: 'Penghasilan' },
+                { id: 'maal', label: 'Zakat Maal' },
+              ] as const
+            ).map((z) => (
+              <button
+                key={z.id}
+                type="button"
+                onClick={() => setZakatType(z.id)}
+                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                  zakatType === z.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {z.label}
+              </button>
+            ))}
+          </div>
+
+          {zakatType === 'fitrah' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Jumlah Jiwa / Anggota Keluarga
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={fitrahJiwa}
+                    onChange={(e) => setFitrahJiwa(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Harga Beras per Kg (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={fitrahHargaBeras}
+                    onChange={(e) => setFitrahHargaBeras(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+              </div>
+
+              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Calculator className="w-4 h-4" />
+                  <span>Total Kewajiban Zakat Fitrah (2,5 kg/jiwa)</span>
+                </div>
+                <div className="text-2xl font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200">
+                  {formatRp(fitrahTotalRp)}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  Setara {fitrahBerasTotalKg.toLocaleString('id-ID')} kg beras untuk {fitrahJiwa} jiwa.
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                  Niat Zakat Fitrah untuk Diri Sendiri &amp; Keluarga
+                </div>
+                <div className="arab-font text-xl text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                  نَوَيْتُ أَنْ أُخْرِجَ زَكَاةَ الْفِطْرِ عَنْ نَفْسِيْ وَعَنْ جَمِيْعِ مَا يَلْزَمُنِيْ نَفَقَاتُهُمْ فَرْضًا لِلّٰهِ تَعَالٰى
+                </div>
+                <div className="text-xs italic text-slate-500 dark:text-slate-400">
+                  Nawaitu an ukhrija zakaatal fithri 'an nafsii wa 'an jamii'i maa yalzamunii nafaqaatuhum fardhan lillaahi ta'aalaa.
+                </div>
+              </div>
+            </div>
+          )}
+
+          {zakatType === 'penghasilan' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Gaji / Penghasilan per Bulan (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100000}
+                    value={gajiBulanan}
+                    onChange={(e) => setGajiBulanan(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Bonus / Pendapatan Lain (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={50000}
+                    value={bonusBulanan}
+                    onChange={(e) => setBonusBulanan(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Kebutuhan Pokok / Cicilan Wajib (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100000}
+                    value={kebutuhanPokok}
+                    onChange={(e) => setKebutuhanPokok(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Harga Emas per Gram (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={zakatEmasHarga}
+                    onChange={(e) => setZakatEmasHarga(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+              </div>
+
+              <div
+                className={`p-4 rounded-xl border space-y-1.5 ${
+                  wajibPenghasilan
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Status Nisab Bulanan ({formatRp(nisabBulanan)}):
+                  </span>
+                  <span
+                    className={`text-xs font-extrabold ${
+                      wajibPenghasilan
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {wajibPenghasilan ? 'Wajib Zakat (2,5%)' : 'Belum Mencapai Nisab'}
+                  </span>
+                </div>
+                <div className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatRp(zakatPenghasilanBulan)}
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400"> / bulan</span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                  Penghasilan bersih: {formatRp(bersihPenghasilan)} · Setara {formatRp(zakatPenghasilanBulan * 12)} / tahun
+                </div>
+              </div>
+            </div>
+          )}
+
+          {zakatType === 'maal' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Tabungan / Deposito / Aset Simpanan (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500000}
+                    value={tabunganAset}
+                    onChange={(e) => setTabunganAset(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Kepemilikan Emas Simpanan (gram)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={emasGram}
+                    onChange={(e) => setEmasGram(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Hutang Jatuh Tempo (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500000}
+                    value={hutangJatuhTempo}
+                    onChange={(e) => setHutangJatuhTempo(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Harga Emas per Gram (Rp)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={zakatEmasHarga}
+                    onChange={(e) => setZakatEmasHarga(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+              </div>
+
+              <div
+                className={`p-4 rounded-xl border space-y-1.5 ${
+                  wajibMaal
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Nisab 85g Emas ({formatRp(nisabTahunan)}):
+                  </span>
+                  <span
+                    className={`text-xs font-extrabold ${
+                      wajibMaal
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {wajibMaal ? 'Wajib Zakat Maal (Haul 1 Tahun)' : 'Belum Mencapai Nisab'}
+                  </span>
+                </div>
+                <div className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatRp(zakatMaalRp)}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                  Total harta bersih: {formatRp(totalHartaMaal)} · Kadar zakat 2,5% bila telah mengendap 1 tahun Hijriah (haul).
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-4">

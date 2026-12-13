@@ -40,7 +40,7 @@ function syncHistoryEntry(state: DailyIbadahState): void {
       quranRead: state.quranReadToday,
     };
     const sortedKeys = Object.keys(map).sort();
-    while (sortedKeys.length > 45) {
+    while (sortedKeys.length > 90) {
       const oldest = sortedKeys.shift();
       if (oldest) delete map[oldest];
     }
@@ -140,6 +140,131 @@ export function getWeeklyIbadahStats(todayState: DailyIbadahState): {
   }
 
   return { days, streakDays };
+}
+
+export interface MonthlyDayStat {
+  dayNum: number;
+  dateKey: string;
+  wajibCount: number;
+  sunnahCount: number;
+  dzikir: number;
+  quranRead: number;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+export interface MonthlyIbadahStats {
+  year: number;
+  month: number;
+  monthLabel: string;
+  leadingEmptyDays: number;
+  days: MonthlyDayStat[];
+  perfectDays: number;
+  totalWajibDone: number;
+  totalWajibPossible: number;
+  totalSunnah: number;
+  totalDzikir: number;
+  totalQuranRead: number;
+}
+
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+export function getMonthlyIbadahStats(
+  todayState: DailyIbadahState,
+  year?: number,
+  month?: number
+): MonthlyIbadahStats {
+  let map: Record<string, IbadahHistoryEntry> = {};
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (raw) map = JSON.parse(raw) as Record<string, IbadahHistoryEntry>;
+  } catch {
+    map = {};
+  }
+
+  const todayWajib = Object.values(todayState.prayersDone).filter(Boolean).length;
+  map[todayState.dateKey] = {
+    dateKey: todayState.dateKey,
+    wajibCount: todayWajib,
+    sunnahCount: Object.values(todayState.sunnahDone || DEFAULT_SUNNAH_DONE).filter(Boolean).length,
+    dzikir: todayState.dzikirToday,
+    quranRead: todayState.quranReadToday,
+  };
+
+  const now = new Date();
+  const targetYear = year ?? now.getFullYear();
+  const targetMonth = month ?? now.getMonth();
+  const daysInMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const leadingEmptyDays = new Date(targetYear, targetMonth, 1).getDay();
+
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const days: MonthlyDayStat[] = [];
+  let perfectDays = 0;
+  let totalWajibDone = 0;
+  let elapsedDays = 0;
+  let totalSunnah = 0;
+  let totalDzikir = 0;
+  let totalQuranRead = 0;
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const cellDate = new Date(targetYear, targetMonth, d);
+    const cellMs = cellDate.getTime();
+    const isToday = cellMs === todayStart;
+    const isFuture = cellMs > todayStart;
+    const dateKey = formatDateKey(cellDate);
+    const entry = map[dateKey];
+    const wajibCount = !isFuture && entry ? Math.min(5, Math.max(0, entry.wajibCount)) : 0;
+    const sunnahCount = !isFuture && entry ? Math.max(0, entry.sunnahCount || 0) : 0;
+    const dzikir = !isFuture && entry ? Math.max(0, entry.dzikir || 0) : 0;
+    const quranRead = !isFuture && entry ? Math.max(0, entry.quranRead || 0) : 0;
+
+    if (!isFuture) {
+      elapsedDays++;
+      totalWajibDone += wajibCount;
+      if (wajibCount >= 5) perfectDays++;
+      totalSunnah += sunnahCount;
+      totalDzikir += dzikir;
+      totalQuranRead += quranRead;
+    }
+
+    days.push({
+      dayNum: d,
+      dateKey,
+      wajibCount,
+      sunnahCount,
+      dzikir,
+      quranRead,
+      isToday,
+      isFuture,
+    });
+  }
+
+  return {
+    year: targetYear,
+    month: targetMonth,
+    monthLabel: `${MONTH_NAMES_ID[targetMonth]} ${targetYear}`,
+    leadingEmptyDays,
+    days,
+    perfectDays,
+    totalWajibDone,
+    totalWajibPossible: elapsedDays * 5,
+    totalSunnah,
+    totalDzikir,
+    totalQuranRead,
+  };
 }
 
 export function loadPushHistory(): PushNotificationEntry[] {
@@ -380,6 +505,7 @@ const BACKUP_KEYS = [
   'userName',
   'hijriOffset',
   'appThemeMode',
+  'widgetTheme',
   'dailyIbadahLog',
   HISTORY_STORAGE_KEY,
   'quranLastRead',

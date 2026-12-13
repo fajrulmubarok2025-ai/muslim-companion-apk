@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, ExternalLink, Loader2, LocateFixed, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Compass, ExternalLink, Loader2, LocateFixed, MapPin, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   isNativeAndroidApk,
+  openExternalUrlSafe,
   startNativeCompassSensor,
   stopNativeCompassSensor,
 } from '../utils/notifications';
@@ -215,6 +216,7 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
   }, [accuracyLevel, compassActive, usingNativeSensor]);
 
   const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${lat},${lon}&destination=21.422487,39.826206`;
+  const nearestMosqueUrl = `https://www.google.com/maps/search/masjid+terdekat/@${lat},${lon},15z`;
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col items-center text-center gap-4">
@@ -390,15 +392,22 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
             <span>{gpsLoading ? 'Mencari GPS...' : 'Perbarui GPS'}</span>
           </button>
         )}
-        <a
-          href={mapsUrl}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() => openExternalUrlSafe(nearestMosqueUrl)}
+          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-sm font-semibold flex items-center gap-2"
+        >
+          <MapPin className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+          <span>Masjid Terdekat</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openExternalUrlSafe(mapsUrl)}
           className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center gap-2"
         >
           <ExternalLink className="w-4 h-4 text-sky-600 dark:text-sky-400" />
           <span>Peta Ka&apos;bah</span>
-        </a>
+        </button>
       </div>
 
       <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">

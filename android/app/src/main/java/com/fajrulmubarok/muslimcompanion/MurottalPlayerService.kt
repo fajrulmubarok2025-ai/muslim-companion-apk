@@ -13,8 +13,13 @@ import android.media.PlaybackParams
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.media.app.NotificationCompat as MediaNotificationCompat
+import androidx.media.session.MediaButtonReceiver
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -32,6 +37,7 @@ data class MurottalTrack(
 class MurottalPlayerService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
+    private var mediaSession: MediaSessionCompat? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -73,10 +79,38 @@ class MurottalPlayerService : Service() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        mediaSession = MediaSessionCompat(this, "MuslimCompanionMurottal").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() {
+                    resumePlayback()
+                }
+
+                override fun onPause() {
+                    pausePlayback()
+                }
+
+                override fun onSkipToNext() {
+                    playNextTrack()
+                }
+
+                override fun onSkipToPrevious() {
+                    playPrevTrack()
+                }
+
+                override fun onStop() {
+                    stopPlaybackAndService(0)
+                }
+            })
+            isActive = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         NotificationHelper.ensureChannels(this)
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON) {
+            MediaButtonReceiver.handleIntent(mediaSession, intent)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_STOP -> {
                 stopPlaybackAndService(0)
@@ -228,6 +262,7 @@ class MurottalPlayerService : Service() {
         isPausedState = false
         releasePlayer()
         requestAudioFocus()
+        updateMediaSession(track, PlaybackStateCompat.STATE_BUFFERING)
         startForegroundWithTrack(track, paused = false)
         broadcastState("loading", track, 0)
 
@@ -254,6 +289,7 @@ class MurottalPlayerService : Service() {
                 applySpeed(preparedMp)
                 preparedMp.start()
                 isPausedState = false
+                updateMediaSession(track, PlaybackStateCompat.STATE_PLAYING)
                 startForegroundWithTrack(track, paused = false)
                 broadcastState("playing", track, 0)
             }
@@ -292,6 +328,7 @@ class MurottalPlayerService : Service() {
             isPausedState = true
             val track = queue.getOrNull(currentIndex)
             if (track != null) {
+                updateMediaSession(track, PlaybackStateCompat.STATE_PAUSED)
                 startForegroundWithTrack(track, paused = true)
                 broadcastState("paused", track, 0)
             }
@@ -308,6 +345,7 @@ class MurottalPlayerService : Service() {
             isPausedState = false
             val track = queue.getOrNull(currentIndex)
             if (track != null) {
+                updateMediaSession(track, PlaybackStateCompat.STATE_PLAYING)
                 startForegroundWithTrack(track, paused = false)
                 broadcastState("playing", track, 0)
             }
@@ -408,6 +446,47 @@ class MurottalPlayerService : Service() {
         return result
     }
 
+    private fun updateMediaSession(track: MurottalTrack?, state: Int) {
+        val session = mediaSession ?: return
+        try {
+            val actions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_STOP
+            val pos = try {
+                mediaPlayer?.currentPosition?.toLong() ?: 0L
+            } catch (_: Exception) {
+                0L
+            }
+            session.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(actions)
+                    .setState(state, pos, playbackSpeed)
+                    .build()
+            )
+            if (track != null) {
+                val title = if (juzNum in 1..30) {
+                    "Juz $juzNum · QS. ${track.surahName} : Ayat ${track.ayatNum}"
+                } else {
+                    "QS. ${track.surahName} : Ayat ${track.ayatNum}/${track.totalAyat}"
+                }
+                val qariLabel = QARI_NAMES[qariCode] ?: "Murottal Al-Qur'an"
+                session.setMetadata(
+                    MediaMetadataCompat.Builder()
+                        .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                        .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, qariLabel)
+                        .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "Muslim Companion")
+                        .build()
+                )
+            }
+            session.isActive = state != PlaybackStateCompat.STATE_STOPPED
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
     private fun startForegroundWithTrack(track: MurottalTrack, paused: Boolean) {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -445,21 +524,34 @@ class MurottalPlayerService : Service() {
         } else {
             "QS. ${track.surahName} : Ayat ${track.ayatNum}/${track.totalAyat}"
         }
-        val body = if (paused) "Murottal Dijeda · Ketuk Lanjut untuk memutar" else "Murottal Al-Qur'an Berjalan di Latar"
+        val qariLabel = QARI_NAMES[qariCode] ?: "Murottal"
+        val body = if (paused) "Dijeda · $qariLabel" else "$qariLabel · Kontrol headset & layar kunci aktif"
+
+        val mediaStyle = MediaNotificationCompat.MediaStyle()
+            .setMediaSession(mediaSession?.sessionToken)
+            .setShowActionsInCompactView(0, 1, 2)
+            .setShowCancelButton(true)
+            .setCancelButtonIntent(stopPending)
 
         val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_MUROTTAL_PLAYBACK)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setOngoing(!paused)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPending)
-            .addAction(0, "Prev", prevPending)
-            .addAction(0, if (paused) "Lanjut" else "Jeda", togglePending)
-            .addAction(0, "Next", nextPending)
-            .addAction(0, "Stop", stopPending)
+            .setStyle(mediaStyle)
+            .addAction(android.R.drawable.ic_media_previous, "Prev", prevPending)
+            .addAction(
+                if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                if (paused) "Lanjut" else "Jeda",
+                togglePending
+            )
+            .addAction(android.R.drawable.ic_media_next, "Next", nextPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
             .build()
 
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -505,6 +597,7 @@ class MurottalPlayerService : Service() {
         val lastTrack = queue.getOrNull(currentIndex)
         releasePlayer()
         abandonAudioFocus()
+        updateMediaSession(lastTrack, PlaybackStateCompat.STATE_STOPPED)
         isPausedState = false
         currentIndex = -1
         queue.clear()
@@ -517,6 +610,9 @@ class MurottalPlayerService : Service() {
         sessionToken++
         releasePlayer()
         abandonAudioFocus()
+        mediaSession?.isActive = false
+        mediaSession?.release()
+        mediaSession = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -540,6 +636,15 @@ class MurottalPlayerService : Service() {
         const val EXTRA_REPEAT = "extra_repeat"
         const val EXTRA_AUTO_SURAH = "extra_auto_surah"
         private const val NOTIF_ID = 6200
+
+        private val QARI_NAMES = mapOf(
+            "01" to "Abdullah Al-Juhany",
+            "02" to "Abdul Muhsin Al-Qasim",
+            "03" to "Abdurrahman As-Sudais",
+            "04" to "Ibrahim Al-Dossari",
+            "05" to "Misyari Rasyid Alafasy",
+            "06" to "Yasser Al-Dosari"
+        )
 
         private val JUZ_STARTS = arrayOf(
             1 to 1, 2 to 142, 2 to 253, 3 to 93, 4 to 24,

@@ -78,6 +78,8 @@ interface SearchResultItem {
 
 interface SholatPanelProps {
   locationName: string;
+  lat?: number;
+  lon?: number;
   regionTimezoneLabel?: string;
   gpsLoading?: boolean;
   sourceNote: string;
@@ -110,6 +112,8 @@ interface SholatPanelProps {
 
 export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   locationName,
+  lat,
+  lon,
   regionTimezoneLabel,
   gpsLoading = false,
   sourceNote,
@@ -334,6 +338,14 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
     onToast(ok ? 'Jadwal sholat hari ini disalin ke clipboard' : 'Gagal menyalin jadwal sholat.');
   };
 
+  const handleFindNearestMosque = () => {
+    const url =
+      lat != null && lon != null
+        ? `https://www.google.com/maps/search/masjid+terdekat/@${lat},${lon},15z`
+        : 'https://www.google.com/maps/search/masjid+terdekat';
+    openExternalUrlSafe(url);
+  };
+
   return (
     <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
       {/* Location Header */}
@@ -511,6 +523,14 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
           </label>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleFindNearestMosque}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-xs font-semibold flex items-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-900/60 whitespace-nowrap"
+            >
+              <MapPin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>Masjid Terdekat</span>
+            </button>
             {timings && (
               <button
                 type="button"

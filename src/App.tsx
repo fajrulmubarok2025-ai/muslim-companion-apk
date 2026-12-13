@@ -35,6 +35,7 @@ import type {
   TabId,
   TvChannel,
   WajibPrayerKey,
+  WidgetThemeMode,
 } from './types/app';
 import {
   DAYS_ID,
@@ -138,6 +139,10 @@ export default function App() {
   const [themeMode, setThemeMode] = useState<'auto' | 'light' | 'dark'>(() => {
     const m = localStorage.getItem('appThemeMode');
     return m === 'light' || m === 'dark' ? m : 'auto';
+  });
+  const [widgetTheme, setWidgetTheme] = useState<WidgetThemeMode>(() => {
+    const t = localStorage.getItem('widgetTheme');
+    return t === 'dark' || t === 'glass' ? t : 'emerald';
   });
   const [activeTab, setActiveTab] = useState<TabId>('sholat');
   const [hasOpenedQuran, setHasOpenedQuran] = useState(false);
@@ -1115,6 +1120,7 @@ export default function App() {
       preAdzanMinutes,
       webSoundMode,
       adzanVolume,
+      widgetTheme,
       timings,
       monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
     });
@@ -1132,6 +1138,7 @@ export default function App() {
     timings,
     weatherWidgetText,
     webSoundMode,
+    widgetTheme,
   ]);
 
   useEffect(() => {
@@ -1580,14 +1587,15 @@ export default function App() {
       preAdzanMinutes,
       webSoundMode,
       adzanVolume,
+      widgetTheme,
       timings,
       monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
     });
     const synced = refreshNativeAndroidWidget();
     showToast(
       synced
-        ? 'Widget layar depan Android disinkronkan (jam, tanggal, jadwal & cuaca)'
-        : 'Pratinjau widget disinkronkan dengan jam, jadwal & cuaca terbaru'
+        ? 'Widget layar depan Android disinkronkan (jam, tanggal, tema, jadwal & cuaca)'
+        : 'Pratinjau & tema widget disinkronkan dengan jam, jadwal & cuaca terbaru'
     );
   }, [
     activeLocKey,
@@ -1604,7 +1612,47 @@ export default function App() {
     timings,
     weatherWidgetText,
     webSoundMode,
+    widgetTheme,
   ]);
+
+  const handleChangeWidgetTheme = useCallback(
+    (theme: WidgetThemeMode) => {
+      setWidgetTheme(theme);
+      localStorage.setItem('widgetTheme', theme);
+      syncNativeAndroidSchedule({
+        locationName,
+        timezoneLabel: regionTimezoneLabel,
+        hijriText: derived.hijriSummaryText,
+        hijriOffset,
+        weatherText: weatherWidgetText,
+        lat: coords.lat,
+        lon: coords.lon,
+        alarmsEnabled,
+        preAdzanMinutes,
+        webSoundMode,
+        adzanVolume,
+        widgetTheme: theme,
+        timings,
+        monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
+      });
+      refreshNativeAndroidWidget();
+    },
+    [
+      activeLocKey,
+      adzanVolume,
+      alarmsEnabled,
+      coords.lat,
+      coords.lon,
+      derived.hijriSummaryText,
+      hijriOffset,
+      locationName,
+      preAdzanMinutes,
+      regionTimezoneLabel,
+      timings,
+      weatherWidgetText,
+      webSoundMode,
+    ]
+  );
 
   const handleOpenPushCenter = useCallback(() => setPushDrawerOpen(true), []);
   const handleChangeSoundMode = useCallback((m: 'adzan_file' | 'chime' | 'silent') => {
@@ -2046,6 +2094,8 @@ export default function App() {
                   handsFreeDzikirActive={dzikirMotionEnabled || dzikirVolumeEnabled}
                   weather={weather}
                   weatherLoading={weatherLoading}
+                  widgetTheme={widgetTheme}
+                  onChangeWidgetTheme={handleChangeWidgetTheme}
                   onRefreshWeather={handleRefreshWeather}
                   onTogglePrayerDone={handleTogglePrayerDone}
                   onToggleSunnahDone={handleToggleSunnahDone}
@@ -2057,6 +2107,8 @@ export default function App() {
               <div className="xl:col-span-7">
                 <SholatPanel
                   locationName={locationName}
+                  lat={coords.lat}
+                  lon={coords.lon}
                   regionTimezoneLabel={regionTimezoneLabel}
                   gpsLoading={gpsLoading}
                   sourceNote={sourceNote}
