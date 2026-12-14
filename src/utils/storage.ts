@@ -530,6 +530,7 @@ const BACKUP_KEYS = [
   'githubUpdateRepo',
   'customKajianList',
   'pushNotifHistory',
+  'lockscreenWisdomConfig',
 ] as const;
 
 export function buildAppBackupJson(): string {

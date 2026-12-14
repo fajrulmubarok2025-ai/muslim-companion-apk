@@ -97,6 +97,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private val wisdomOffsetReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::webView.isInitialized || intent == null) return
+            val nextOffset = intent.getIntExtra("offset", 0)
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeWisdomOffsetChanged',{detail:$nextOffset}));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun resolveDisplayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -196,6 +209,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
             if (granted) {
                 NotificationHelper.scheduleAllPrayerAlarms(this)
+                NotificationHelper.syncLockscreenWisdom(this)
             }
         }
 
@@ -410,6 +424,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            wisdomOffsetReceiver,
+            IntentFilter(LockscreenWisdomReceiver.ACTION_WISDOM_OFFSET_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        NotificationHelper.syncLockscreenWisdom(this)
+
         val prefs = getSharedPreferences("MuslimCompanionPrefs", Context.MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !NotificationHelper.hasPermission(this) &&
@@ -430,6 +453,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         PrayerHomeWidgetProvider.updateAllWidgets(this)
+        NotificationHelper.syncLockscreenWisdom(this)
         if (compassActive) {
             registerCompassListeners()
         }
@@ -449,6 +473,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         try {
             unregisterReceiver(murottalStateReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            unregisterReceiver(wisdomOffsetReceiver)
         } catch (_: Exception) {
             // ignore
         }
@@ -647,7 +676,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun syncPrayerData(jsonStr: String) {
             PrayerStorage.saveFromJson(this@MainActivity, jsonStr)
             NotificationHelper.scheduleAllPrayerAlarms(this@MainActivity)
+            NotificationHelper.syncLockscreenWisdom(this@MainActivity)
             PrayerHomeWidgetProvider.updateAllWidgets(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun syncLockscreenWisdom(enabled: Boolean, filter: String, intervalHours: Int, offset: Int) {
+            PrayerStorage.saveWisdomConfig(this@MainActivity, enabled, filter, intervalHours, offset)
+            NotificationHelper.syncLockscreenWisdom(this@MainActivity)
         }
 
         @JavascriptInterface

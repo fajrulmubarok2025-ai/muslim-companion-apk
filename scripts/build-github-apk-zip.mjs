@@ -12,6 +12,7 @@ const includeFiles = [
   'index.html',
   'metadata.json',
   'package.json',
+  'package-lock.json',
   'tsconfig.json',
   'vite.config.ts',
   'public/manifest.json',

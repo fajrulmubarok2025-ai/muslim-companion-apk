@@ -219,201 +219,223 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
   const nearestMosqueUrl = `https://www.google.com/maps/search/masjid+terdekat/@${lat},${lon},15z`;
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col items-center text-center gap-4">
-      <div className="w-full flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Arah Kiblat</h2>
-        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-5 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Arah Kiblat</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Kompas magnetik presisi menghadap Masjidil Haram, Makkah
+          </p>
+        </div>
+        <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
           Ka&apos;bah · 21.42° LU, 39.83° BT
         </span>
       </div>
 
-      <div
-        className={`relative w-60 h-60 my-1 rounded-full transition-shadow duration-300 ${
-          aligned ? 'ring-4 ring-emerald-500/40 shadow-lg shadow-emerald-500/20' : ''
-        }`}
-      >
-        <div
-          aria-hidden="true"
-          className={`absolute -top-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-t-[12px] z-10 ${
-            aligned ? 'border-t-emerald-400' : 'border-t-emerald-500'
-          }`}
-        />
-        <svg
-          viewBox="0 0 200 200"
-          className="w-full h-full transition-transform duration-100 ease-linear"
-          style={{ transform: `rotate(${compassActive ? -heading : 0}deg)` }}
-        >
-          <circle
-            cx="100"
-            cy="100"
-            r="94"
-            fill="#0f172a"
-            stroke={aligned ? '#10b981' : '#334155'}
-            strokeWidth={aligned ? '4.5' : '3.5'}
-          />
-          <circle cx="100" cy="100" r="70" fill="none" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 4" />
-          {ticks.map((t) => (
-            <line
-              key={t.angle}
-              x1="100"
-              y1={t.major ? '9' : '11'}
-              x2="100"
-              y2={t.major ? '16' : '15'}
-              stroke={t.major ? '#64748b' : '#334155'}
-              strokeWidth={t.major ? '1.8' : '1'}
-              transform={`rotate(${t.angle} 100 100)`}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        {/* Compass Stage */}
+        <div className="lg:col-span-6 flex flex-col items-center text-center gap-3.5">
+          <div
+            className={`relative w-64 h-64 sm:w-72 sm:h-72 rounded-full transition-shadow duration-300 ${
+              aligned ? 'ring-4 ring-emerald-500/40 shadow-xl shadow-emerald-500/20' : 'shadow-md'
+            }`}
+          >
+            <div
+              aria-hidden="true"
+              className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[10px] border-l-transparent border-r-[10px] border-r-transparent border-t-[13px] z-10 ${
+                aligned ? 'border-t-emerald-400' : 'border-t-emerald-500'
+              }`}
             />
-          ))}
-          <text x="100" y="30" textAnchor="middle" fill="#ef4444" fontSize="13" fontWeight="bold">
-            U
-          </text>
-          <text x="174" y="104" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
-            T
-          </text>
-          <text x="100" y="180" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
-            S
-          </text>
-          <text x="26" y="104" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
-            B
-          </text>
-          <g transform={`rotate(${qiblaBearing} 100 100)`}>
-            <line
-              x1="100"
-              y1="100"
-              x2="100"
-              y2="34"
-              stroke={aligned ? '#34d399' : '#f59e0b'}
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
-            <polygon points="100,20 92,38 108,38" fill={aligned ? '#34d399' : '#f59e0b'} />
-            <rect
-              x="93"
-              y="42"
-              width="14"
-              height="14"
-              rx="2"
-              fill="#111827"
-              stroke={aligned ? '#34d399' : '#f59e0b'}
-              strokeWidth="2"
-            />
-          </g>
-          <circle cx="100" cy="100" r="6" fill="#f8fafc" />
-        </svg>
-      </div>
+            <svg
+              viewBox="0 0 200 200"
+              className="w-full h-full transition-transform duration-100 ease-linear"
+              style={{ transform: `rotate(${compassActive ? -heading : 0}deg)` }}
+            >
+              <circle
+                cx="100"
+                cy="100"
+                r="94"
+                fill="#0f172a"
+                stroke={aligned ? '#10b981' : '#334155'}
+                strokeWidth={aligned ? '4.5' : '3.5'}
+              />
+              <circle cx="100" cy="100" r="70" fill="none" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 4" />
+              {ticks.map((t) => (
+                <line
+                  key={t.angle}
+                  x1="100"
+                  y1={t.major ? '9' : '11'}
+                  x2="100"
+                  y2={t.major ? '16' : '15'}
+                  stroke={t.major ? '#64748b' : '#334155'}
+                  strokeWidth={t.major ? '1.8' : '1'}
+                  transform={`rotate(${t.angle} 100 100)`}
+                />
+              ))}
+              <text x="100" y="30" textAnchor="middle" fill="#ef4444" fontSize="13" fontWeight="bold">
+                U
+              </text>
+              <text x="174" y="104" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
+                T
+              </text>
+              <text x="100" y="180" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
+                S
+              </text>
+              <text x="26" y="104" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="bold">
+                B
+              </text>
+              <g transform={`rotate(${qiblaBearing} 100 100)`}>
+                <line
+                  x1="100"
+                  y1="100"
+                  x2="100"
+                  y2="34"
+                  stroke={aligned ? '#34d399' : '#f59e0b'}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+                <polygon points="100,20 92,38 108,38" fill={aligned ? '#34d399' : '#f59e0b'} />
+                <rect
+                  x="93"
+                  y="42"
+                  width="14"
+                  height="14"
+                  rx="2"
+                  fill="#111827"
+                  stroke={aligned ? '#34d399' : '#f59e0b'}
+                  strokeWidth="2"
+                />
+              </g>
+              <circle cx="100" cy="100" r="6" fill="#f8fafc" />
+            </svg>
+          </div>
 
-      {compassActive && (
-        <div className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
-          Azimuth Perangkat: {Math.round(heading)}° ({getDirName(heading)})
-        </div>
-      )}
-
-      {accuracyBadge && (
-        <div
-          className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-            accuracyBadge.ok
-              ? 'text-emerald-700 dark:text-emerald-400'
-              : 'text-amber-700 dark:text-amber-400'
-          }`}
-        >
-          {accuracyBadge.ok ? (
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-          ) : (
-            <ShieldAlert className="w-4 h-4 shrink-0" />
+          {compassActive && (
+            <div className="font-mono text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
+              Azimuth Perangkat: {Math.round(heading)}° ({getDirName(heading)})
+            </div>
           )}
-          <span>{accuracyBadge.label}</span>
-        </div>
-      )}
 
-      <div className="w-full max-w-md rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 text-sm space-y-1">
-        <div className="text-slate-600 dark:text-slate-300">
-          Lokasi: <strong className="text-slate-900 dark:text-white">{locationName}</strong>
-        </div>
-        <div className="text-slate-600 dark:text-slate-300 tabular-nums">
-          Sudut Kiblat:{' '}
-          <strong className="text-amber-600 dark:text-amber-400">
-            {qiblaBearing.toFixed(1)}° ({getDirName(qiblaBearing)})
-          </strong>
-        </div>
-        <div className="text-slate-600 dark:text-slate-300 tabular-nums">
-          Jarak ke Ka&apos;bah:{' '}
-          <strong className="text-emerald-700 dark:text-emerald-400">
-            ~{Math.round(qiblaDistanceKm).toLocaleString('id-ID')} km
-          </strong>
-        </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-          Koordinat: {lat.toFixed(4)}, {lon.toFixed(4)}
-          {isApprox ? ' (perkiraan)' : ''}
-        </div>
-      </div>
+          {accuracyBadge && (
+            <div
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                accuracyBadge.ok
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
+              {accuracyBadge.ok ? (
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+              )}
+              <span>{accuracyBadge.label}</span>
+            </div>
+          )}
 
-      <div
-        className={`px-4 py-2 rounded-xl text-xs font-semibold ${
-          aligned
-            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-400'
-            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-        }`}
-      >
-        {computedStatus}
-      </div>
+          <div
+            className={`px-4 py-2 rounded-xl text-xs font-semibold ${
+              aligned
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-400'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            {computedStatus}
+          </div>
+        </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {!compassActive ? (
-          <button
-            type="button"
-            onClick={startCompass}
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2"
-          >
-            <Compass className="w-4 h-4" />
-            <span>Aktifkan Kompas Sensor</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={stopCompass}
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center gap-2"
-          >
-            <Compass className="w-4 h-4" />
-            <span>Matikan Sensor</span>
-          </button>
-        )}
-        {onUseGps && (
-          <button
-            type="button"
-            disabled={gpsLoading}
-            onClick={onUseGps}
-            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center gap-2"
-          >
-            {gpsLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+        {/* Telemetry & Actions Column */}
+        <div className="lg:col-span-6 space-y-4">
+          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Sudut Kiblat</div>
+                <div className="font-mono text-lg sm:text-xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">
+                  {qiblaBearing.toFixed(1)}°
+                </div>
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  {getDirName(qiblaBearing)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Jarak ke Ka&apos;bah</div>
+                <div className="font-mono text-lg sm:text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                  ~{Math.round(qiblaDistanceKm).toLocaleString('id-ID')} km
+                </div>
+                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Garis Geodesik</div>
+              </div>
+            </div>
+
+            <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 space-y-1 text-xs sm:text-sm">
+              <div className="text-slate-600 dark:text-slate-300">
+                Lokasi: <strong className="text-slate-900 dark:text-white">{locationName}</strong>
+              </div>
+              <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                Koordinat: {lat.toFixed(4)}, {lon.toFixed(4)}
+                {isApprox ? ' (perkiraan)' : ''}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {!compassActive ? (
+              <button
+                type="button"
+                onClick={startCompass}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors sm:col-span-2"
+              >
+                <Compass className="w-4 h-4" />
+                <span>Aktifkan Kompas Sensor</span>
+              </button>
             ) : (
-              <LocateFixed className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <button
+                type="button"
+                onClick={stopCompass}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-2 transition-colors sm:col-span-2"
+              >
+                <Compass className="w-4 h-4" />
+                <span>Matikan Sensor</span>
+              </button>
             )}
-            <span>{gpsLoading ? 'Mencari GPS...' : 'Perbarui GPS'}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => openExternalUrlSafe(nearestMosqueUrl)}
-          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-sm font-semibold flex items-center gap-2"
-        >
-          <MapPin className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-          <span>Masjid Terdekat</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => openExternalUrlSafe(mapsUrl)}
-          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center gap-2"
-        >
-          <ExternalLink className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-          <span>Peta Ka&apos;bah</span>
-        </button>
-      </div>
+            {onUseGps && (
+              <button
+                type="button"
+                disabled={gpsLoading}
+                onClick={onUseGps}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                {gpsLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LocateFixed className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                )}
+                <span>{gpsLoading ? 'Mencari GPS...' : 'Perbarui GPS'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openExternalUrlSafe(nearestMosqueUrl)}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <MapPin className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              <span>Masjid Terdekat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openExternalUrlSafe(mapsUrl)}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center justify-center gap-2 transition-colors sm:col-span-2"
+            >
+              <ExternalLink className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              <span>Buka Peta Arah Ka&apos;bah di Google Maps</span>
+            </button>
+          </div>
 
-      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
-        Di APK Android, kompas membaca langsung sensor magnetik perangkat dengan kompensasi rotasi layar. Gerakkan HP
-        membentuk angka 8 bila arah terasa melenceng.
-      </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            Di APK Android, kompas membaca langsung sensor magnetik perangkat dengan kompensasi rotasi layar. Gerakkan HP
+            membentuk angka 8 bila arah terasa melenceng.
+          </p>
+        </div>
+      </div>
     </div>
   );
 });

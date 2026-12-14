@@ -2,6 +2,7 @@ package com.fajrulmubarok.muslimcompanion
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -21,6 +22,10 @@ object NotificationHelper {
     const val CHANNEL_ADZAN_PLAYBACK = "adzan_playback_channel"
     const val CHANNEL_MUROTTAL_PLAYBACK = "murottal_playback_channel"
     const val CHANNEL_REMINDER = "reminder_channel"
+    const val CHANNEL_LOCKSCREEN_WISDOM = "lockscreen_wisdom_channel"
+    const val NOTIF_ID_LOCKSCREEN_WISDOM = 7701
+    private const val REQ_WISDOM_ROTATE = 140
+    private const val REQ_WISDOM_NEXT = 141
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -74,10 +79,23 @@ object NotificationHelper {
             enableVibration(false)
         }
 
+        val lockscreenWisdomChannel = NotificationChannel(
+            CHANNEL_LOCKSCREEN_WISDOM,
+            "Ayat & Hadits Layar Terkunci",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Menampilkan ayat pilihan & hadits shahih berganti otomatis di layar terkunci tanpa suara"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
         nm.createNotificationChannel(adzanChannel)
         nm.createNotificationChannel(playbackChannel)
         nm.createNotificationChannel(murottalChannel)
         nm.createNotificationChannel(reminderChannel)
+        nm.createNotificationChannel(lockscreenWisdomChannel)
     }
 
     fun hasPermission(context: Context): Boolean {
@@ -137,6 +155,103 @@ object NotificationHelper {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notifId, notification)
+    }
+
+    fun syncLockscreenWisdom(context: Context) {
+        ensureChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val cfg = PrayerStorage.loadWisdomConfig(context)
+
+        val rotateIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+            action = LockscreenWisdomReceiver.ACTION_ROTATE_WISDOM
+        }
+
+        if (!cfg.enabled) {
+            nm.cancel(NOTIF_ID_LOCKSCREEN_WISDOM)
+            val existingPi = PendingIntent.getBroadcast(
+                context,
+                REQ_WISDOM_ROTATE,
+                rotateIntent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (existingPi != null) {
+                am.cancel(existingPi)
+                existingPi.cancel()
+            }
+            return
+        }
+
+        if (!hasPermission(context)) return
+
+        val nowMs = System.currentTimeMillis()
+        val (entry, nextRotateAtMs) = DailyWisdomCatalog.selectCurrent(context, nowMs)
+        val kindLabel = if (entry.kind == "ayat") "Ayat Pilihan" else "Hadits Pilihan"
+        val title = "$kindLabel · ${entry.source}"
+        val expandedText = "${entry.arabic}\n\n\"${entry.translation}\"\n— ${entry.source}"
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_LOCKSCREEN_WISDOM,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val nextWisdomIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+            action = LockscreenWisdomReceiver.ACTION_NEXT_WISDOM
+        }
+        val nextWisdomPending = PendingIntent.getBroadcast(
+            context,
+            REQ_WISDOM_NEXT,
+            nextWisdomIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_LOCKSCREEN_WISDOM)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(entry.translation)
+            .setSubText("Berganti tiap ${if (cfg.intervalHours >= 24) "24 jam" else "${cfg.intervalHours} jam"}")
+            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(expandedText))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentIntent(openPending)
+            .addAction(0, "Ganti Kutipan", nextWisdomPending)
+            .build()
+
+        nm.notify(NOTIF_ID_LOCKSCREEN_WISDOM, notification)
+
+        // Schedule next automatic rotation right after current time-bucket boundary
+        val rotatePi = PendingIntent.getBroadcast(
+            context,
+            REQ_WISDOM_ROTATE,
+            rotateIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAt = (nextRotateAtMs + 2_000L).coerceAtLeast(nowMs + 60_000L)
+        try {
+            if (canScheduleExactAlarms(context)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, rotatePi)
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, rotatePi)
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, rotatePi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, rotatePi)
+            }
+        } catch (_: Exception) {
+            // ignore scheduling restriction
+        }
     }
 
     fun scheduleAllPrayerAlarms(context: Context) {

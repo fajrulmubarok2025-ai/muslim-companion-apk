@@ -29,5 +29,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             }
         )
         NotificationHelper.scheduleAllPrayerAlarms(context)
+        NotificationHelper.syncLockscreenWisdom(context)
     }
 }

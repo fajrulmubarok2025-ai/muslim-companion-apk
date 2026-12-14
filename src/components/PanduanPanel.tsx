@@ -31,6 +31,78 @@ interface PanduanPanelProps {
   onToast: (msg: string) => void;
 }
 
+interface NumericFieldProps {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  isCurrency?: boolean;
+  onChange: (nextVal: number) => void;
+}
+
+const NumericField: React.FC<NumericFieldProps> = ({
+  label,
+  value,
+  min = 0,
+  max,
+  isCurrency = true,
+  onChange,
+}) => {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <label className="block space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">{label}</span>
+        {isCurrency && value > 0 && (
+          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+            Rp {Math.round(value).toLocaleString('id-ID')}
+          </span>
+        )}
+      </div>
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        value={focused ? draft : String(value)}
+        onFocus={(e) => {
+          setFocused(true);
+          setDraft(value === 0 ? '' : String(value));
+          window.requestAnimationFrame(() => e.target.select());
+        }}
+        onChange={(e) => {
+          const digits = e.target.value.replace(/[^\d]/g, '');
+          setDraft(digits);
+          if (digits === '') {
+            onChange(0);
+            return;
+          }
+          let parsed = Number(digits);
+          if (typeof max === 'number') parsed = Math.min(max, parsed);
+          onChange(parsed);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          let normalized = Number(draft || 0);
+          if (normalized < min) normalized = min;
+          if (typeof max === 'number' && normalized > max) normalized = max;
+          onChange(normalized);
+          setDraft(String(normalized));
+        }}
+        placeholder="0"
+        className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
+      />
+    </label>
+  );
+};
+
 export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   tasbihCount,
   tasbihRound,
@@ -454,34 +526,22 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
           </div>
 
           {zakatType === 'fitrah' && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Jumlah Jiwa / Anggota Keluarga
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={fitrahJiwa}
-                    onChange={(e) => setFitrahJiwa(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Harga Beras per Kg (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={500}
-                    value={fitrahHargaBeras}
-                    onChange={(e) => setFitrahHargaBeras(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
+                <NumericField
+                  label="Jumlah Jiwa / Anggota Keluarga"
+                  value={fitrahJiwa}
+                  min={1}
+                  max={50}
+                  isCurrency={false}
+                  onChange={setFitrahJiwa}
+                />
+                <NumericField
+                  label="Harga Beras per Kg (Rp)"
+                  value={fitrahHargaBeras}
+                  min={0}
+                  onChange={setFitrahHargaBeras}
+                />
               </div>
 
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-1">
@@ -489,7 +549,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                   <Calculator className="w-4 h-4" />
                   <span>Total Kewajiban Zakat Fitrah (2,5 kg/jiwa)</span>
                 </div>
-                <div className="text-2xl font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200">
+                <div className="font-mono text-2xl font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200">
                   {formatRp(fitrahTotalRp)}
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
@@ -497,7 +557,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-800 space-y-1.5">
                 <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
                   Niat Zakat Fitrah untuk Diri Sendiri &amp; Keluarga
                 </div>
@@ -512,67 +572,35 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
           )}
 
           {zakatType === 'penghasilan' && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Gaji / Penghasilan per Bulan (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={100000}
-                    value={gajiBulanan}
-                    onChange={(e) => setGajiBulanan(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Bonus / Pendapatan Lain (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={50000}
-                    value={bonusBulanan}
-                    onChange={(e) => setBonusBulanan(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Kebutuhan Pokok / Cicilan Wajib (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={100000}
-                    value={kebutuhanPokok}
-                    onChange={(e) => setKebutuhanPokok(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Harga Emas per Gram (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={10000}
-                    value={zakatEmasHarga}
-                    onChange={(e) => setZakatEmasHarga(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
+                <NumericField
+                  label="Gaji / Penghasilan per Bulan (Rp)"
+                  value={gajiBulanan}
+                  onChange={setGajiBulanan}
+                />
+                <NumericField
+                  label="Bonus / Pendapatan Lain (Rp)"
+                  value={bonusBulanan}
+                  onChange={setBonusBulanan}
+                />
+                <NumericField
+                  label="Kebutuhan Pokok / Cicilan Wajib (Rp)"
+                  value={kebutuhanPokok}
+                  onChange={setKebutuhanPokok}
+                />
+                <NumericField
+                  label="Harga Emas per Gram (Rp)"
+                  value={zakatEmasHarga}
+                  onChange={setZakatEmasHarga}
+                />
               </div>
 
               <div
                 className={`p-4 rounded-xl border space-y-1.5 ${
                   wajibPenghasilan
                     ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                    : 'bg-slate-50/90 dark:bg-slate-800/45 border-slate-200 dark:border-slate-700'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -589,9 +617,9 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                     {wajibPenghasilan ? 'Wajib Zakat (2,5%)' : 'Belum Mencapai Nisab'}
                   </span>
                 </div>
-                <div className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">
+                <div className="font-mono text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">
                   {formatRp(zakatPenghasilanBulan)}
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400"> / bulan</span>
+                  <span className="font-sans text-xs font-medium text-slate-500 dark:text-slate-400"> / bulan</span>
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
                   Penghasilan bersih: {formatRp(bersihPenghasilan)} · Setara {formatRp(zakatPenghasilanBulan * 12)} / tahun
@@ -601,67 +629,36 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
           )}
 
           {zakatType === 'maal' && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Tabungan / Deposito / Aset Simpanan (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={500000}
-                    value={tabunganAset}
-                    onChange={(e) => setTabunganAset(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Kepemilikan Emas Simpanan (gram)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={emasGram}
-                    onChange={(e) => setEmasGram(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Hutang Jatuh Tempo (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={500000}
-                    value={hutangJatuhTempo}
-                    onChange={(e) => setHutangJatuhTempo(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Harga Emas per Gram (Rp)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={10000}
-                    value={zakatEmasHarga}
-                    onChange={(e) => setZakatEmasHarga(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                </label>
+                <NumericField
+                  label="Tabungan / Deposito / Aset Simpanan (Rp)"
+                  value={tabunganAset}
+                  onChange={setTabunganAset}
+                />
+                <NumericField
+                  label="Kepemilikan Emas Simpanan (gram)"
+                  value={emasGram}
+                  isCurrency={false}
+                  onChange={setEmasGram}
+                />
+                <NumericField
+                  label="Hutang Jatuh Tempo (Rp)"
+                  value={hutangJatuhTempo}
+                  onChange={setHutangJatuhTempo}
+                />
+                <NumericField
+                  label="Harga Emas per Gram (Rp)"
+                  value={zakatEmasHarga}
+                  onChange={setZakatEmasHarga}
+                />
               </div>
 
               <div
                 className={`p-4 rounded-xl border space-y-1.5 ${
                   wajibMaal
                     ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                    : 'bg-slate-50/90 dark:bg-slate-800/45 border-slate-200 dark:border-slate-700'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -678,7 +675,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                     {wajibMaal ? 'Wajib Zakat Maal (Haul 1 Tahun)' : 'Belum Mencapai Nisab'}
                   </span>
                 </div>
-                <div className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">
+                <div className="font-mono text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">
                   {formatRp(zakatMaalRp)}
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">

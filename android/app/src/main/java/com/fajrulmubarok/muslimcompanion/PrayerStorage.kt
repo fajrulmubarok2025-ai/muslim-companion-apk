@@ -47,6 +47,13 @@ data class IndonesianHijriSummary(
     val gregorianLabel: String
 )
 
+data class LockscreenWisdomPrefs(
+    val enabled: Boolean,
+    val filter: String,
+    val intervalHours: Int,
+    val offset: Int
+)
+
 object PrayerStorage {
     private const val PREF_NAME = "MuslimCompanionPrefs"
     private const val KEY_JSON = "prayer_schedule_json"
@@ -55,6 +62,10 @@ object PrayerStorage {
     private const val KEY_SUBUH_NAME = "custom_adzan_subuh_file_name"
     private const val FILE_CUSTOM_ADZAN = "custom_adzan_audio"
     private const val FILE_SUBUH_ADZAN = "custom_adzan_subuh_audio"
+    private const val KEY_WISDOM_ENABLED = "lockscreen_wisdom_enabled"
+    private const val KEY_WISDOM_FILTER = "lockscreen_wisdom_filter"
+    private const val KEY_WISDOM_INTERVAL = "lockscreen_wisdom_interval_hours"
+    private const val KEY_WISDOM_OFFSET = "lockscreen_wisdom_offset"
 
     private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
     private val MONTHS_ID = arrayOf(
@@ -138,6 +149,47 @@ object PrayerStorage {
             .edit()
             .putString(KEY_WEATHER_OVERRIDE, weatherText)
             .apply()
+    }
+
+    fun saveWisdomConfig(
+        context: Context,
+        enabled: Boolean,
+        filter: String,
+        intervalHours: Int,
+        offset: Int
+    ) {
+        val safeFilter = when (filter) {
+            "ayat", "hadits" -> filter
+            else -> "all"
+        }
+        val safeHours = when (intervalHours) {
+            1, 3, 6, 24 -> intervalHours
+            else -> 3
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WISDOM_ENABLED, enabled)
+            .putString(KEY_WISDOM_FILTER, safeFilter)
+            .putInt(KEY_WISDOM_INTERVAL, safeHours)
+            .putInt(KEY_WISDOM_OFFSET, offset.coerceAtLeast(0))
+            .apply()
+    }
+
+    fun loadWisdomConfig(context: Context): LockscreenWisdomPrefs {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(KEY_WISDOM_ENABLED, true)
+        val rawFilter = prefs.getString(KEY_WISDOM_FILTER, "all") ?: "all"
+        val filter = when (rawFilter) {
+            "ayat", "hadits" -> rawFilter
+            else -> "all"
+        }
+        val rawHours = prefs.getInt(KEY_WISDOM_INTERVAL, 3)
+        val hours = when (rawHours) {
+            1, 3, 6, 24 -> rawHours
+            else -> 3
+        }
+        val offset = prefs.getInt(KEY_WISDOM_OFFSET, 0).coerceAtLeast(0)
+        return LockscreenWisdomPrefs(enabled, filter, hours, offset)
     }
 
     fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String {

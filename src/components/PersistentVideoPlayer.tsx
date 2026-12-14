@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { ArrowLeftRight, ExternalLink, Maximize2, RefreshCw, X } from 'lucide-react';
 import type { ActiveStreamSource } from '../types/app';
+import { openExternalUrlSafe } from '../utils/notifications';
 
 interface PersistentVideoPlayerProps {
   stream: ActiveStreamSource | null;
@@ -158,14 +159,15 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
       }
     >
       {isMini ? (
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-950 text-white text-xs">
+        <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-950 text-white text-xs">
           <span className="font-semibold truncate">{stream.title}</span>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setMiniLeft((v) => !v)}
               title="Geser posisi"
-              className="p-1 rounded hover:bg-slate-800"
+              aria-label="Geser posisi pemutar mini"
+              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
             </button>
@@ -173,7 +175,8 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
               type="button"
               onClick={onExpandToKajian}
               title="Buka tab Kajian"
-              className="p-1 rounded hover:bg-slate-800"
+              aria-label="Perbesar pemutar ke tab Kajian"
+              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
@@ -181,7 +184,8 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
               type="button"
               onClick={onClose}
               title="Tutup video"
-              className="p-1 rounded text-rose-400 hover:bg-slate-800"
+              aria-label="Tutup pemutar video"
+              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800 transition-colors"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -202,27 +206,26 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
               <button
                 type="button"
                 onClick={onSwitchServer}
-                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1"
+                className="min-h-[38px] px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw className="w-3.5 h-3.5" />
                 <span>Server</span>
               </button>
             )}
             {externalUrl && /^https?:\/\//i.test(externalUrl) && (
-              <a
-                href={externalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1"
+              <button
+                type="button"
+                onClick={() => openExternalUrlSafe(externalUrl)}
+                className="min-h-[38px] px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
               >
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink className="w-3.5 h-3.5" />
                 <span>Eksternal</span>
-              </a>
+              </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold"
+              className="min-h-[38px] px-3 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-semibold transition-colors"
             >
               Tutup
             </button>
@@ -232,28 +235,28 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
 
       <div className="w-full aspect-video bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
         {errorBox ? (
-          <div className="p-4 text-center space-y-2">
+          <div className="p-4 text-center space-y-2.5">
             <div className="text-sm font-bold text-amber-400">{errorBox.title}</div>
             <p className="text-xs text-slate-300 max-w-sm mx-auto">{errorBox.msg}</p>
-            <div className="flex justify-center gap-2 pt-1">
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
               {totalServers > 1 && (
                 <button
                   type="button"
                   onClick={onSwitchServer}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
                 >
                   Coba Server Lain
                 </button>
               )}
               {errorBox.externalUrl && (
-                <a
-                  href={errorBox.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs font-semibold"
+                <button
+                  type="button"
+                  onClick={() => openExternalUrlSafe(errorBox.externalUrl!)}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                 >
-                  Buka Eksternal
-                </a>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Buka Eksternal</span>
+                </button>
               )}
             </div>
           </div>

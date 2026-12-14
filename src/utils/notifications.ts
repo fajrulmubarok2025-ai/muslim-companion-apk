@@ -11,6 +11,7 @@ interface AndroidBridgeApi {
   requestNotificationPermission?: () => void;
   showNotification?: (title: string, body: string, category: string, tag: string) => void;
   syncPrayerData?: (jsonStr: string) => void;
+  syncLockscreenWisdom?: (enabled: boolean, filter: string, intervalHours: number, offset: number) => void;
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
   setAdzanPickTarget?: (target: 'regular' | 'subuh') => void;
@@ -298,6 +299,28 @@ export function refreshNativeAndroidWidget(): boolean {
   if (typeof window !== 'undefined' && window.AndroidBridge?.refreshWidget) {
     try {
       window.AndroidBridge.refreshWidget();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function syncNativeLockscreenWisdom(config: {
+  enabled: boolean;
+  filter: string;
+  intervalHours: number;
+  offset: number;
+}): boolean {
+  if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWisdom) {
+    try {
+      window.AndroidBridge.syncLockscreenWisdom(
+        config.enabled,
+        config.filter,
+        config.intervalHours,
+        config.offset
+      );
       return true;
     } catch {
       return false;

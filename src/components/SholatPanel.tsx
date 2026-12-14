@@ -60,7 +60,7 @@ const SholatNextBar: React.FC<{ timings: PrayerTimings | null }> = React.memo(({
           {nextPrayer ? nextPrayer.label : '-'}
         </strong>
       </span>
-      <span className="text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+      <span className="font-mono text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
         {nextPrayer ? nextPrayer.countdown : '--:--:--'}
       </span>
     </div>
@@ -475,16 +475,23 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
             return (
               <div
                 key={p.key}
-                className={`flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors ${
+                className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border transition-colors ${
                   isActive
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-500 text-emerald-900 dark:text-emerald-100'
-                    : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-500 text-emerald-900 dark:text-emerald-100 ring-1 ring-emerald-500/20'
+                    : 'bg-slate-50/90 dark:bg-slate-800/45 border-slate-200/75 dark:border-slate-800 text-slate-900 dark:text-slate-100'
                 }`}
               >
-                <span className={`text-sm ${isActive ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'font-medium'}`}>
-                  {p.label}
-                </span>
-                <span className="text-sm font-extrabold tabular-nums">{timings[p.key]}</span>
+                <div className="min-w-0">
+                  {isActive && (
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-none mb-0.5">
+                      Berikutnya
+                    </div>
+                  )}
+                  <span className={`text-sm ${isActive ? 'font-bold text-emerald-800 dark:text-emerald-300' : 'font-medium'}`}>
+                    {p.label}
+                  </span>
+                </div>
+                <span className="font-mono text-sm font-extrabold tabular-nums">{timings[p.key]}</span>
               </div>
             );
           })}

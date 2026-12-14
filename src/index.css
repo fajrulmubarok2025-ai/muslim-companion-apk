@@ -31,6 +31,10 @@ body {
   letter-spacing: 0;
 }
 
+.font-mono {
+  font-family: var(--font-mono);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

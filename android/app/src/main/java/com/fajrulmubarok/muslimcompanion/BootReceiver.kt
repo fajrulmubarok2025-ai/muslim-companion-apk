@@ -13,6 +13,7 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_DATE_CHANGED -> {
                 NotificationHelper.scheduleAllPrayerAlarms(context)
                 NotificationHelper.schedulePeriodicWidgetSync(context)
+                NotificationHelper.syncLockscreenWisdom(context)
                 context.sendBroadcast(
                     Intent(context, PrayerHomeWidgetProvider::class.java).apply {
                         action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET

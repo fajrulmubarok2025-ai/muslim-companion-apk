@@ -1,6 +1,23 @@
 import React from 'react';
-import { Bell, BellRing, Check, CheckCircle2, Settings, ShieldAlert, Trash2, X } from 'lucide-react';
-import type { PushNotificationEntry } from '../types/app';
+import {
+  Bell,
+  BellRing,
+  Check,
+  CheckCircle2,
+  Lock,
+  RefreshCw,
+  Settings,
+  ShieldAlert,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { DailyWisdomEntry } from '../data/dailyWisdom';
+import type {
+  LockscreenWisdomConfig,
+  PushNotificationEntry,
+  WisdomFilterMode,
+  WisdomIntervalHours,
+} from '../types/app';
 import {
   getAndroidAlarmDiagnostics,
   openAndroidBatterySettings,
@@ -15,6 +32,10 @@ interface PushNotificationDrawerProps {
   alarmsEnabled: boolean;
   preAdzanMinutes: number;
   history: PushNotificationEntry[];
+  wisdomConfig: LockscreenWisdomConfig;
+  currentWisdom: DailyWisdomEntry;
+  onUpdateWisdomConfig: (patch: Partial<LockscreenWisdomConfig>) => void;
+  onCycleWisdom: () => void;
   onRequestPermission: () => void;
   onToggleAlarms: (val: boolean) => void;
   onChangePreAdzan: (mins: number) => void;
@@ -30,6 +51,10 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   alarmsEnabled,
   preAdzanMinutes,
   history,
+  wisdomConfig,
+  currentWisdom,
+  onUpdateWisdomConfig,
+  onCycleWisdom,
   onRequestPermission,
   onToggleAlarms,
   onChangePreAdzan,
@@ -55,9 +80,16 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
       role="dialog"
       aria-modal="true"
       aria-label="Pusat Notifikasi Push Instan"
+      onClick={onClose}
     >
-      <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl max-h-[88vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+      <div
+        className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="pt-2 sm:hidden flex justify-center">
+          <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
+        </div>
+        <div className="flex items-center justify-between px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <BellRing className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             <div>
@@ -164,6 +196,126 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
               </div>
             </div>
           )}
+
+          {/* Lock Screen Auto-Rotating Ayat & Hadith Section */}
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-4 space-y-3.5">
+            <label className="flex items-center justify-between gap-3 cursor-pointer min-h-[44px]">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Ayat &amp; Hadits di Layar Terkunci
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Tampil senyap di Lock Screen APK &amp; berganti otomatis
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={wisdomConfig.enabled}
+                onChange={(e) => onUpdateWisdomConfig({ enabled: e.target.checked })}
+                className="w-5 h-5 accent-emerald-600 shrink-0"
+              />
+            </label>
+
+            {/* Realistic Lock Screen Card Preview */}
+            <div className="rounded-xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 text-white p-3.5 space-y-2 border border-slate-700/80">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                <span className="font-semibold text-emerald-300">
+                  Muslim Companion · {currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'}
+                </span>
+                <span className="tabular-nums text-slate-400">{currentWisdom.source}</span>
+              </div>
+              <p dir="rtl" lang="ar" className="font-serif text-base leading-relaxed text-right text-white">
+                {currentWisdom.arabic}
+              </p>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                &ldquo;{currentWisdom.translation}&rdquo;
+              </p>
+              <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span className="tabular-nums">
+                  {wisdomConfig.enabled
+                    ? `Berganti otomatis tiap ${wisdomConfig.intervalHours >= 24 ? '24 jam' : `${wisdomConfig.intervalHours} jam`}`
+                    : 'Tampilan layar terkunci nonaktif'}
+                </span>
+                <button
+                  type="button"
+                  onClick={onCycleWisdom}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Ganti Kutipan</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Filter & Interval Controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Jenis Kutipan
+                </span>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  {(
+                    [
+                      { id: 'all', label: 'Semua' },
+                      { id: 'ayat', label: 'Ayat' },
+                      { id: 'hadits', label: 'Hadits' },
+                    ] as Array<{ id: WisdomFilterMode; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateWisdomConfig({ filter: opt.id })}
+                      className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        wisdomConfig.filter === opt.id
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Ganti Otomatis Tiap
+                </span>
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  {(
+                    [
+                      { hours: 1, label: '1j' },
+                      { hours: 3, label: '3j' },
+                      { hours: 6, label: '6j' },
+                      { hours: 24, label: '1h' },
+                    ] as Array<{ hours: WisdomIntervalHours; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.hours}
+                      type="button"
+                      onClick={() => onUpdateWisdomConfig({ intervalHours: opt.hours })}
+                      className={`min-h-[36px] rounded-lg text-xs font-semibold tabular-nums transition-colors whitespace-nowrap ${
+                        wisdomConfig.intervalHours === opt.hours
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              {diag.supported
+                ? 'Pastikan opsi "Tampilkan konten notifikasi di layar terkunci" di Setelan HP Android tidak disembunyikan agar ayat/hadits terbaca jelas.'
+                : 'Mode Lock Screen penuh aktif otomatis saat terpasang sebagai APK Android; di browser web tetap berganti otomatis di dasbor Sholat.'}
+            </p>
+          </div>
 
           {/* Permission & Settings */}
           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-4 space-y-3">

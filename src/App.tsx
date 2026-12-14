@@ -23,11 +23,17 @@ import { PushNotificationDrawer } from './components/PushNotificationDrawer';
 import { QuranPanel } from './components/QuranPanel';
 import { RealtimeWidgetHub } from './components/RealtimeWidgetHub';
 import { PRAYER_LABELS, PRESET_CITIES, SholatPanel } from './components/SholatPanel';
+import {
+  loadLockscreenWisdomConfig,
+  saveLockscreenWisdomConfig,
+  selectWisdomItem,
+} from './data/dailyWisdom';
 import { parseYouTubeOrStreamUrl } from './data/tvChannels';
 import type {
   ActiveStreamSource,
   AdzanSlotTarget,
   DailyIbadahState,
+  LockscreenWisdomConfig,
   PrayerTimings,
   PushNotificationEntry,
   SavedLocation,
@@ -66,6 +72,7 @@ import {
   setNativeVolumeDzikir,
   stopNativeAdzanAudio,
   syncNativeAndroidSchedule,
+  syncNativeLockscreenWisdom,
 } from './utils/notifications';
 import {
   detectLocationByIp,
@@ -232,6 +239,9 @@ export default function App() {
     getNotificationPermissionState()
   );
   const [pushHistory, setPushHistory] = useState<PushNotificationEntry[]>(() => loadPushHistory());
+  const [wisdomConfig, setWisdomConfig] = useState<LockscreenWisdomConfig>(() =>
+    loadLockscreenWisdomConfig()
+  );
 
   // Video / Audio coordination
   const [activeStream, setActiveStream] = useState<ActiveStreamSource | null>(null);
@@ -335,17 +345,28 @@ export default function App() {
     const onAndroidResumed = () => {
       setNotifPerm(getNotificationPermissionState());
     };
+    const onNativeWisdomOffsetChanged = (e: CustomEvent<number>) => {
+      const nextOffset = Number(e.detail);
+      if (!Number.isFinite(nextOffset)) return;
+      setWisdomConfig((prev) => {
+        const updated: LockscreenWisdomConfig = { ...prev, offset: Math.max(0, Math.floor(nextOffset)) };
+        saveLockscreenWisdomConfig(updated);
+        return updated;
+      });
+    };
     window.addEventListener('androidPermissionResult', onAndroidPerm as EventListener);
     window.addEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
     window.addEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
     window.addEventListener('nativeAdzanEnded', onNativeAdzanEnded);
     window.addEventListener('androidAppResumed', onAndroidResumed);
+    window.addEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
     return () => {
       window.removeEventListener('androidPermissionResult', onAndroidPerm as EventListener);
       window.removeEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
       window.removeEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
       window.removeEventListener('nativeAdzanEnded', onNativeAdzanEnded);
       window.removeEventListener('androidAppResumed', onAndroidResumed);
+      window.removeEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
     };
   }, []);
 
@@ -1145,6 +1166,58 @@ export default function App() {
     setNativeVolumeDzikir(dzikirVolumeEnabled);
   }, [dzikirVolumeEnabled]);
 
+  useEffect(() => {
+    syncNativeLockscreenWisdom(wisdomConfig);
+  }, [wisdomConfig]);
+
+  const currentWisdom = useMemo(
+    () => selectWisdomItem(wisdomConfig, minuteKey * 60000).item,
+    [minuteKey, wisdomConfig]
+  );
+
+  const handleUpdateWisdomConfig = useCallback(
+    async (patch: Partial<LockscreenWisdomConfig>) => {
+      if (patch.enabled === true && isNativeAndroidApk()) {
+        const perm = await requestPushPermission();
+        setNotifPerm(perm);
+      }
+      setWisdomConfig((prev) => {
+        const next: LockscreenWisdomConfig = { ...prev, ...patch };
+        saveLockscreenWisdomConfig(next);
+        return next;
+      });
+      if (typeof patch.enabled === 'boolean') {
+        showToast(
+          patch.enabled
+            ? 'Ayat & Hadits di Layar Terkunci diaktifkan'
+            : 'Tampilan Ayat & Hadits di Layar Terkunci dimatikan'
+        );
+      } else if (patch.intervalHours) {
+        showToast(
+          `Kutipan berganti otomatis setiap ${patch.intervalHours >= 24 ? '24 jam' : `${patch.intervalHours} jam`}`
+        );
+      } else if (patch.filter) {
+        showToast(
+          patch.filter === 'ayat'
+            ? 'Menampilkan khusus Ayat Pilihan Al-Qur’an'
+            : patch.filter === 'hadits'
+              ? 'Menampilkan khusus Hadits Shahih'
+              : 'Menampilkan Ayat Pilihan & Hadits Shahih bergantian'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleCycleWisdom = useCallback(() => {
+    setWisdomConfig((prev) => {
+      const next: LockscreenWisdomConfig = { ...prev, offset: prev.offset + 1 };
+      saveLockscreenWisdomConfig(next);
+      return next;
+    });
+    showToast('Kutipan Ayat/Hadits diperbarui');
+  }, [showToast]);
+
   const handleTogglePrayerDone = useCallback((key: WajibPrayerKey) => {
     setDailyIbadah((prev) => {
       const next: DailyIbadahState = {
@@ -1862,11 +1935,19 @@ export default function App() {
 
       {/* Desktop Left Navigation Rail */}
       <aside className="hidden lg:flex fixed top-0 left-0 bottom-0 w-60 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800/80 flex-col p-4 z-30">
-        <div className="px-2 py-2 mb-4">
-          <div className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Muslim Companion
+        <div className="px-2 py-2.5 mb-4 flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center text-white shrink-0 shadow-xs">
+            <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+              <path d="M14.5 4.2a7.8 7.8 0 1 0 5.3 12.6A6.5 6.5 0 0 1 14.5 4.2Z" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M17.5 6.5v2M16.5 7.5h2" strokeLinecap="round" />
+            </svg>
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">Ibadah &amp; Real-Time Tracker</div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              Muslim Companion
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Sahabat Ibadah Harian</div>
+          </div>
         </div>
 
         <nav className="flex-1 space-y-1">
@@ -1911,21 +1992,23 @@ export default function App() {
 
       {/* Main Content Canvas */}
       <div className="lg:pl-60 pb-24 lg:pb-10">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 space-y-3.5 sm:space-y-4">
-          {/* Pinned Sticky Header: Greeting, Quick Actions, Live Clock, Hijri & Weather */}
-          <div className="sticky top-0 z-20 -mx-3 sm:-mx-6 px-3 sm:px-6 pt-2.5 sm:pt-3.5 pb-2.5 bg-slate-100/95 dark:bg-[#090f1d]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 space-y-2 transition-colors">
-            <header className="flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 space-y-3.5 sm:space-y-4">
+          {/* Compact Sticky Top Bar (< 8% mobile viewport height) */}
+          <div className="sticky top-0 z-20 -mx-3 sm:-mx-6 px-3 sm:px-6 py-2 sm:py-2.5 bg-slate-100/95 dark:bg-[#090f1d]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 transition-colors">
+            <header className="flex items-center justify-between gap-2.5">
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Assalamu&apos;alaikum Warahmatullah</div>
+                <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight">
+                  Assalamu&apos;alaikum Warahmatullah
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setNameDraft(userName);
                     setNameModalOpen(true);
                   }}
-                  className="flex items-center gap-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors min-h-[36px]"
+                  className="flex items-center gap-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors min-h-[32px]"
                 >
-                  <span className="truncate max-w-[180px] sm:max-w-xs">{userName}</span>
+                  <span className="truncate max-w-[175px] sm:max-w-xs">{userName}</span>
                   <Pencil className="w-3.5 h-3.5 opacity-60 shrink-0" />
                 </button>
               </div>
@@ -1936,12 +2019,12 @@ export default function App() {
                   onClick={() => setFamilyModalOpen(true)}
                   aria-label="Pembuat Aplikasi & Foto Keluarga"
                   title="Pembuat Aplikasi: Fajrul Mubarok"
-                  className="min-h-[44px] pl-1.5 pr-2 sm:pr-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2 hover:border-emerald-500/50 transition-colors"
+                  className="min-h-[42px] pl-1.5 pr-1.5 sm:pr-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2 hover:border-emerald-500/50 transition-colors"
                 >
                   <img
                     src="/assets/aistudio/file_00000000d7ac8207b61bf6532464a421_e96ed9d6.png"
                     alt="Keluarga Fajrul Mubarok"
-                    className="w-8 h-8 rounded-lg object-cover object-top shrink-0"
+                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover object-top shrink-0"
                   />
                   <span className="hidden sm:inline text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                     Fajrul Mubarok
@@ -1952,7 +2035,7 @@ export default function App() {
                   type="button"
                   onClick={handleOpenPushCenter}
                   aria-label="Notifikasi Push"
-                  className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+                  className="relative min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
                 >
                   <Bell className="w-5 h-5" />
                   {unreadNotifs > 0 && (
@@ -1988,7 +2071,7 @@ export default function App() {
                         ? 'Tema Terang Manual. Ketuk untuk Gelap.'
                         : 'Tema Gelap Manual. Ketuk untuk Ikut Matahari.'
                   }
-                  className="min-h-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
+                  className="min-h-[42px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
                 >
                   {resolvedTheme === 'dark' ? (
                     <Moon className="w-4 h-4 text-amber-300 shrink-0" />
@@ -2001,17 +2084,17 @@ export default function App() {
                 </button>
               </div>
             </header>
-
-            {/* Hero Clock, Hijri & Live Weather Summary (isolated 1s clock ticker) */}
-            <HeroClockBanner
-              timings={timings}
-              hijriOffset={hijriOffset}
-              regionTimezoneLabel={regionTimezoneLabel}
-              weather={weather}
-              weatherLoading={weatherLoading}
-              onRefreshWeather={handleRefreshWeather}
-            />
           </div>
+
+          {/* Focal Hero Clock, Hijri & Live Weather Summary (scrolls naturally) */}
+          <HeroClockBanner
+            timings={timings}
+            hijriOffset={hijriOffset}
+            regionTimezoneLabel={regionTimezoneLabel}
+            weather={weather}
+            weatherLoading={weatherLoading}
+            onRefreshWeather={handleRefreshWeather}
+          />
 
           {/* Fasting Reminder Strip */}
           {activeTab === 'sholat' && ((derived.todayFast.length > 0 && !derived.afterMaghrib) || derived.tmrFast.length > 0) && (
@@ -2101,6 +2184,9 @@ export default function App() {
                   onToggleSunnahDone={handleToggleSunnahDone}
                   onOpenPushCenter={handleOpenPushCenter}
                   onSyncHomeWidget={handleSyncHomeWidget}
+                  wisdomConfig={wisdomConfig}
+                  currentWisdom={currentWisdom}
+                  onCycleWisdom={handleCycleWisdom}
                 />
               </div>
 
@@ -2306,6 +2392,10 @@ export default function App() {
         alarmsEnabled={alarmsEnabled}
         preAdzanMinutes={preAdzanMinutes}
         history={pushHistory}
+        wisdomConfig={wisdomConfig}
+        currentWisdom={currentWisdom}
+        onUpdateWisdomConfig={handleUpdateWisdomConfig}
+        onCycleWisdom={handleCycleWisdom}
         onRequestPermission={async () => {
           const p = await requestPushPermission();
           setNotifPerm(p);
@@ -2344,7 +2434,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNameModalOpen(false)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Tutup dialog"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
               </button>
