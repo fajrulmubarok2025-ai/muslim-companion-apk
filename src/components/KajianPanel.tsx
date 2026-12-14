@@ -128,13 +128,15 @@ export const KajianPanel: React.FC<KajianPanelProps> = React.memo(({
   });
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-      <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
+      <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1 max-w-md">
         <button
           type="button"
           onClick={() => setSubTab('tv')}
           className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
-            subTab === 'tv' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
+            subTab === 'tv'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           TV Islami Live
@@ -143,7 +145,9 @@ export const KajianPanel: React.FC<KajianPanelProps> = React.memo(({
           type="button"
           onClick={() => setSubTab('yt')}
           className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
-            subTab === 'yt' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
+            subTab === 'yt'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           Kajian &amp; Link Saya

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -25,8 +26,7 @@ import {
   openExternalUrlSafe,
   setNativeAdzanPickTarget,
 } from '../utils/notifications';
-import { computeNextPrayer, PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
-import { useLiveClock } from '../utils/useLiveClock';
+import { PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
 
 export const PRESET_CITIES = [
   { value: '-2.6833,111.6167', kemenag: 'kotawaringin barat', label: 'Kab. Kotawaringin Barat (Pangkalan Bun)' },
@@ -47,25 +47,6 @@ export const PRESET_CITIES = [
 ];
 
 export const PRAYER_LABELS: Array<{ key: PrayerKey; label: string }> = SHARED_PRAYER_LABELS;
-
-const SholatNextBar: React.FC<{ timings: PrayerTimings | null }> = React.memo(({ timings }) => {
-  const now = useLiveClock(true);
-  const nextPrayer = computeNextPrayer(timings, now);
-
-  return (
-    <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
-      <span className="text-sm text-slate-700 dark:text-slate-200">
-        Berikutnya:{' '}
-        <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
-          {nextPrayer ? nextPrayer.label : '-'}
-        </strong>
-      </span>
-      <span className="font-mono text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
-        {nextPrayer ? nextPrayer.countdown : '--:--:--'}
-      </span>
-    </div>
-  );
-});
 
 interface SearchResultItem {
   kind: 'kemenag' | 'coords';
@@ -148,6 +129,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
   const [showResults, setShowResults] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
   const [githubRepo, setGithubRepo] = useState(() => localStorage.getItem('githubUpdateRepo') || '');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -462,9 +444,6 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
         </div>
       )}
 
-      {/* Next Prayer Highlight */}
-      <SholatNextBar timings={timings} />
-
       {/* 8 Prayer Grid */}
       {!timings ? (
         <div className="p-4 text-sm text-slate-500 text-center">Memuat jadwal sholat...</div>
@@ -514,7 +493,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
         </div>
       )}
 
-      {/* Alarm, Separate Subuh Adzan, Volume & Backup Controls */}
+      {/* Daily Prayer Quick Actions + Collapsible Advanced Audio & Data Settings */}
       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-2.5 cursor-pointer min-h-[44px]">
@@ -559,225 +538,265 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            {webSoundMode === 'silent' ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            <span>Suara:</span>
-          </div>
-          <select
-            value={webSoundMode}
-            onChange={(e) => onChangeSoundMode(e.target.value as 'adzan_file' | 'chime' | 'silent')}
-            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
+        {/* Collapsible Audio, Backup & Update Drawer */}
+        <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="w-full min-h-[44px] px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors"
           >
-            <option value="adzan_file">Suara Adzan (MP3)</option>
-            <option value="chime">Nada Lembut (Bawaan)</option>
-            <option value="silent">Tanpa Suara (Notif saja)</option>
-          </select>
-
-          {webSoundMode !== 'silent' && (
-            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 ml-auto">
-              <span>Vol {Math.round(adzanVolume * 100)}%</span>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                step={5}
-                value={Math.round(adzanVolume * 100)}
-                onChange={(e) => onChangeAdzanVolume(Number(e.target.value) / 100)}
-                aria-label="Volume suara adzan"
-                className="w-24 accent-emerald-600"
-              />
-            </label>
-          )}
-        </div>
-
-        {webSoundMode === 'adzan_file' && (
-          <div className="space-y-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 p-3">
-            {/* Primary 4-Prayer Adzan Picker */}
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={regularFileInputRef}
-                type="file"
-                accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac"
-                tabIndex={-1}
-                aria-hidden="true"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) onPickAdzanFile(f, 'regular');
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setNativeAdzanPickTarget('regular');
-                  regularFileInputRef.current?.click();
-                }}
-                className="min-h-[38px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Adzan Utama</span>
-              </button>
-              <span className="text-xs text-slate-500 dark:text-slate-400 truncate flex-1 min-w-[120px]">
-                {adzanFileLabel}
-              </span>
-              {hasCustomAdzan && (
-                <button
-                  type="button"
-                  onClick={() => onClearAdzanFile('regular')}
-                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset</span>
-                </button>
+            <div className="flex items-center gap-2 min-w-0">
+              {webSoundMode === 'silent' ? (
+                <VolumeX className="w-4 h-4 text-slate-500 shrink-0" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
-            </div>
-
-            {/* Dedicated Subuh Adzan Picker */}
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
-              <input
-                ref={subuhFileInputRef}
-                type="file"
-                accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac"
-                tabIndex={-1}
-                aria-hidden="true"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) onPickAdzanFile(f, 'subuh');
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setNativeAdzanPickTarget('subuh');
-                  subuhFileInputRef.current?.click();
-                }}
-                className="min-h-[38px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
-                <span>Adzan Subuh</span>
-              </button>
-              <span className="text-xs text-slate-500 dark:text-slate-400 truncate flex-1 min-w-[120px]">
-                {subuhFileLabel}
-              </span>
-              {hasCustomSubuh && (
-                <button
-                  type="button"
-                  onClick={() => onClearAdzanFile('subuh')}
-                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset</span>
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Data Backup & Restore Strip + In-App APK Update Checker */}
-        <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <span className="block text-xs text-slate-500 dark:text-slate-400">
-                Cadangkan riwayat ibadah, bookmark &amp; pengaturan
-              </span>
-              <span className="block text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                {isNativeAndroidApk()
-                  ? `Versi APK v${appVerInfo.versionName} (code ${appVerInfo.versionCode}) · Update aman`
-                  : `Versi v${appVerInfo.versionName} · Mendukung update APK tanpa hapus data`}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                ref={backupInputRef}
-                type="file"
-                accept=".json,application/json"
-                tabIndex={-1}
-                aria-hidden="true"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) onImportBackup(f);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setUpdatePanelOpen((v) => !v)}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                <span>Cek Update APK</span>
-              </button>
-              <button
-                type="button"
-                onClick={onExportBackup}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Cadangkan</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => backupInputRef.current?.click()}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Pulihkan</span>
-              </button>
-            </div>
-          </div>
-
-          {updatePanelOpen && (
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Sumber Update GitHub (format: username/nama-repo)
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                  Pengaturan Suara Adzan, Cadangan &amp; Update APK
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                  {webSoundMode === 'adzan_file'
+                    ? `MP3 Adzan · Vol ${Math.round(adzanVolume * 100)}%`
+                    : webSoundMode === 'chime'
+                      ? `Nada Lembut · Vol ${Math.round(adzanVolume * 100)}%`
+                      : 'Mode Senyap'}
+                  {` · v${appVerInfo.versionName}`}
+                </div>
               </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={githubRepo}
-                  onChange={(e) => setGithubRepo(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && void handleCheckApkUpdate()}
-                  placeholder="misal: fajrul/muslim-companion-apk"
-                  className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
-                />
-                <button
-                  type="button"
-                  disabled={checkingUpdate}
-                  onClick={() => void handleCheckApkUpdate()}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shrink-0 flex items-center gap-1.5"
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-200 ${
+                advancedOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {advancedOpen && (
+            <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  {webSoundMode === 'silent' ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  <span>Suara:</span>
+                </div>
+                <select
+                  value={webSoundMode}
+                  onChange={(e) => onChangeSoundMode(e.target.value as 'adzan_file' | 'chime' | 'silent')}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
                 >
-                  {checkingUpdate ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  <span>Periksa</span>
-                </button>
+                  <option value="adzan_file">Suara Adzan (MP3)</option>
+                  <option value="chime">Nada Lembut (Bawaan)</option>
+                  <option value="silent">Tanpa Suara (Notif saja)</option>
+                </select>
+
+                {webSoundMode !== 'silent' && (
+                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 ml-auto">
+                    <span>Vol {Math.round(adzanVolume * 100)}%</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={Math.round(adzanVolume * 100)}
+                      onChange={(e) => onChangeAdzanVolume(Number(e.target.value) / 100)}
+                      aria-label="Volume suara adzan"
+                      className="w-24 accent-emerald-600"
+                    />
+                  </label>
+                )}
               </div>
-              {updateResult && (
-                <div
-                  className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg text-xs border ${
-                    updateResult.status === 'available'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
-                      : updateResult.status === 'latest'
-                        ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                        : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
-                  }`}
-                >
-                  <span className="font-medium flex-1 min-w-[160px]">{updateResult.message}</span>
-                  {updateResult.downloadUrl && (
+
+              {webSoundMode === 'adzan_file' && (
+                <div className="space-y-2 rounded-xl bg-white/80 dark:bg-slate-900/60 p-3 border border-slate-200/70 dark:border-slate-700/60">
+                  {/* Primary 4-Prayer Adzan Picker */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={regularFileInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) onPickAdzanFile(f, 'regular');
+                        e.target.value = '';
+                      }}
+                    />
                     <button
                       type="button"
-                      onClick={() => openExternalUrlSafe(updateResult.downloadUrl!)}
-                      className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 shrink-0"
+                      onClick={() => {
+                        setNativeAdzanPickTarget('regular');
+                        regularFileInputRef.current?.click();
+                      }}
+                      className="min-h-[38px] px-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>{updateResult.actionLabel || 'Unduh APK'}</span>
+                      <FolderOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Adzan Utama</span>
                     </button>
-                  )}
+                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate flex-1 min-w-[120px]">
+                      {adzanFileLabel}
+                    </span>
+                    {hasCustomAdzan && (
+                      <button
+                        type="button"
+                        onClick={() => onClearAdzanFile('regular')}
+                        className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Dedicated Subuh Adzan Picker */}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                    <input
+                      ref={subuhFileInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) onPickAdzanFile(f, 'subuh');
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNativeAdzanPickTarget('subuh');
+                        subuhFileInputRef.current?.click();
+                      }}
+                      className="min-h-[38px] px-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Adzan Subuh</span>
+                    </button>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate flex-1 min-w-[120px]">
+                      {subuhFileLabel}
+                    </span>
+                    {hasCustomSubuh && (
+                      <button
+                        type="button"
+                        onClick={() => onClearAdzanFile('subuh')}
+                        className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
+
+              {/* Data Backup & Restore Strip + In-App APK Update Checker */}
+              <div className="space-y-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="block text-xs text-slate-600 dark:text-slate-300 font-medium">
+                      Cadangkan riwayat ibadah, bookmark &amp; pengaturan
+                    </span>
+                    <span className="block text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                      {isNativeAndroidApk()
+                        ? `Versi APK v${appVerInfo.versionName} (code ${appVerInfo.versionCode}) · Update aman`
+                        : `Versi v${appVerInfo.versionName} · Mendukung update APK tanpa hapus data`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      ref={backupInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) onImportBackup(f);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setUpdatePanelOpen((v) => !v)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 whitespace-nowrap"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                      <span>Cek Update APK</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onExportBackup}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Cadangkan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => backupInputRef.current?.click()}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Pulihkan</span>
+                    </button>
+                  </div>
+                </div>
+
+                {updatePanelOpen && (
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Sumber Update GitHub (format: username/nama-repo)
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={githubRepo}
+                        onChange={(e) => setGithubRepo(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && void handleCheckApkUpdate()}
+                        placeholder="misal: fajrul/muslim-companion-apk"
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        disabled={checkingUpdate}
+                        onClick={() => void handleCheckApkUpdate()}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shrink-0 flex items-center gap-1.5"
+                      >
+                        {checkingUpdate ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        <span>Periksa</span>
+                      </button>
+                    </div>
+                    {updateResult && (
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg text-xs border ${
+                          updateResult.status === 'available'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                            : updateResult.status === 'latest'
+                              ? 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        <span className="font-medium flex-1 min-w-[160px]">{updateResult.message}</span>
+                        {updateResult.downloadUrl && (
+                          <button
+                            type="button"
+                            onClick={() => openExternalUrlSafe(updateResult.downloadUrl!)}
+                            className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>{updateResult.actionLabel || 'Unduh APK'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

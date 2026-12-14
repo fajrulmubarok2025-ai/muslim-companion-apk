@@ -314,7 +314,7 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
               <p
                 dir="rtl"
                 lang="ar"
-                className={`relative font-serif text-base sm:text-lg leading-loose text-right font-semibold ${activePreviewTheme.arabic}`}
+                className={`relative arab-font text-lg sm:text-xl leading-[2.05] text-right font-semibold ${activePreviewTheme.arabic}`}
               >
                 {currentWisdom.arabic}
               </p>

@@ -297,7 +297,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         </div>
 
         {/* Live Weather Strip */}
-        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 px-3.5 py-2.5 flex items-center justify-between gap-3">
+        <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-slate-900 dark:bg-slate-950 flex items-center justify-center shrink-0">
               {weather ? (
@@ -343,7 +343,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
             onClick={onRefreshWeather}
             disabled={weatherLoading}
             aria-label="Segarkan data cuaca"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 active:scale-95 transition-all"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 active:scale-95 transition-all"
           >
             <RefreshCw className={`w-4 h-4 ${weatherLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -473,7 +473,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
 
           {/* Daily Rotating Ayat & Hadith Pilihan (Synced with Android Lock Screen) */}
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-            <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-emerald-50/90 via-teal-50/45 to-white dark:from-emerald-950/45 dark:via-slate-900 dark:to-slate-900 border border-emerald-200/80 dark:border-emerald-800/50 p-3.5 sm:p-4 space-y-2.5">
+            <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-emerald-50/85 via-teal-50/40 to-slate-50/60 dark:from-emerald-950/40 dark:via-slate-900/80 dark:to-slate-900/60 p-3.5 sm:p-4 space-y-2.5">
               {/* Subtle Islamic geometric lattice watermark */}
               <svg
                 aria-hidden="true"
@@ -509,7 +509,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
               <p
                 dir="rtl"
                 lang="ar"
-                className="relative font-serif text-lg sm:text-xl leading-[2.1] text-right text-slate-900 dark:text-slate-50 font-semibold"
+                className="relative arab-font text-xl sm:text-2xl leading-[2.1] text-right text-slate-900 dark:text-slate-50 font-semibold"
               >
                 {currentWisdom.arabic}
               </p>

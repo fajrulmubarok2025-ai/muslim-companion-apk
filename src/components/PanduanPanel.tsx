@@ -203,7 +203,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   const handsFreeActive = dzikirMotionEnabled || dzikirVolumeEnabled;
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
         {(
           [
@@ -221,7 +221,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             onClick={() => setMode(tab.id)}
             className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
               mode === tab.id
-                ? 'bg-emerald-600 text-white'
+                ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >

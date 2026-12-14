@@ -15,6 +15,7 @@ import {
   Search,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Square,
   Target,
   Volume2,
@@ -198,6 +199,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   });
 
   const [readerOpen, setReaderOpen] = useState(false);
+  const [readerSettingsOpen, setReaderSettingsOpen] = useState(false);
   const [loadingSurah, setLoadingSurah] = useState(false);
   const [surahError, setSurahError] = useState('');
   const [currentSurah, setCurrentSurah] = useState<SurahDetail | null>(null);
@@ -1161,7 +1163,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     playingSurah && playingIdx >= 0 ? playingSurah.ayat[playingIdx]?.nomorAyat : null;
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
       {/* Persistent audio element (remains mounted when toggling list <-> reader) */}
       <audio
         ref={audioRef}
@@ -1231,12 +1233,12 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       {readerOpen ? (
         <div className="space-y-4">
           {/* Sticky Reader Toolbar */}
-          <div className="sticky top-2 z-20 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
+          <div className="sticky top-2 z-20 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3 space-y-2.5 shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setReaderOpen(false)}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5"
+                className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Daftar</span>
@@ -1245,28 +1247,34 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 <strong className="block text-sm font-bold text-emerald-700 dark:text-emerald-400 truncate">
                   {currentSurah ? `${currentSurah.nomor}. ${currentSurah.namaLatin}` : "Al-Qur'an"}
                 </strong>
-                {activeJuzNum && playingSurah && (
+                {activeJuzNum && playingSurah ? (
                   <span className="block text-[11px] font-semibold text-amber-600 dark:text-amber-400 tabular-nums truncate">
-                    Putar Juz {activeJuzNum} · {playingSurah.namaLatin}:{currentPlayingAyatNum || 1}
+                    Juz {activeJuzNum} · {playingSurah.namaLatin}:{currentPlayingAyatNum || 1}
                     {loadingNextAudio ? ' (memuat...)' : ''}
+                  </span>
+                ) : (
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    {QARI_NAMES[settings.qari] || 'Misyari Rasyid'}
+                    {ayahSearchQuery.trim() ? ` · Filter: "${ayahSearchQuery.trim()}"` : ''}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {currentSurah && (
-                  <button
-                    type="button"
-                    onClick={handleDownloadSurahAudio}
-                    disabled={audioCaching}
-                    title="Unduh murottal surat ini agar bisa diputar offline"
-                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1"
-                  >
-                    <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span className="hidden sm:inline tabular-nums">
-                      {audioCacheProgress ? audioCacheProgress : 'Audio Offline'}
-                    </span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-expanded={readerSettingsOpen}
+                  aria-label="Atur Tampilan, Qari & Cari Ayat"
+                  title="Atur Tampilan, Qari & Cari Ayat"
+                  onClick={() => setReaderSettingsOpen((v) => !v)}
+                  className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                    readerSettingsOpen || ayahSearchQuery.trim()
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Atur</span>
+                </button>
                 {playingIdx !== -1 ? (
                   <div className="flex items-center gap-1">
                     <button
@@ -1306,7 +1314,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                           : 0;
                       void playFromSurah(currentSurah, idx, { cont: true, juzNum: null });
                     }}
-                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>Murottal</span>
@@ -1315,146 +1323,164 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <select
-                value={settings.qari}
-                onChange={(e) => {
-                  const q = e.target.value;
-                  updateSettings({ qari: q });
-                  if (playingIdx !== -1 && playingSurah) {
-                    void playFromSurah(playingSurah, playingIdx, {
-                      cont: autoNext,
-                      juzNum: activeJuzNum,
-                      qariOverride: q,
-                    });
-                  }
-                }}
-                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
-              >
-                <option value="05">Qari: Misyari Rasyid</option>
-                <option value="03">Qari: Abd. As-Sudais</option>
-                <option value="01">Qari: Al-Juhany</option>
-                <option value="02">Qari: Al-Qasim</option>
-                <option value="04">Qari: Ad-Dossari</option>
-                <option value="06">Qari: Yasser Al-Dosari</option>
-              </select>
+            {readerSettingsOpen && (
+              <div className="space-y-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={settings.qari}
+                    onChange={(e) => {
+                      const q = e.target.value;
+                      updateSettings({ qari: q });
+                      if (playingIdx !== -1 && playingSurah) {
+                        void playFromSurah(playingSurah, playingIdx, {
+                          cont: autoNext,
+                          juzNum: activeJuzNum,
+                          qariOverride: q,
+                        });
+                      }
+                    }}
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="05">Qari: Misyari Rasyid</option>
+                    <option value="03">Qari: Abd. As-Sudais</option>
+                    <option value="01">Qari: Al-Juhany</option>
+                    <option value="02">Qari: Al-Qasim</option>
+                    <option value="04">Qari: Ad-Dossari</option>
+                    <option value="06">Qari: Yasser Al-Dosari</option>
+                  </select>
 
-              <select
-                value={String(settings.playbackRate)}
-                onChange={(e) => updateSettings({ playbackRate: Number(e.target.value) })}
-                aria-label="Kecepatan murottal"
-                className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums"
-              >
-                <option value="0.85">0.85x</option>
-                <option value="1">1.0x</option>
-                <option value="1.15">1.15x</option>
-                <option value="1.25">1.25x</option>
-              </select>
+                  <select
+                    value={String(settings.playbackRate)}
+                    onChange={(e) => updateSettings({ playbackRate: Number(e.target.value) })}
+                    aria-label="Kecepatan murottal"
+                    className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums"
+                  >
+                    <option value="0.85">0.85x</option>
+                    <option value="1">1.0x</option>
+                    <option value="1.15">1.15x</option>
+                    <option value="1.25">1.25x</option>
+                  </select>
 
-              <select
-                value={sleepMinutesLeft === null ? '0' : String(sleepMinutesLeft)}
-                onChange={(e) => {
-                  const mins = Number(e.target.value);
-                  setSleepMinutesLeft(mins > 0 ? mins : null);
-                  onToast(mins > 0 ? `Timer tidur murottal disetel ${mins} menit` : 'Timer tidur dimatikan');
-                }}
-                aria-label="Timer tidur murottal"
-                className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
-              >
-                <option value="0">Timer: Off</option>
-                <option value="15">15 mnt</option>
-                <option value="30">30 mnt</option>
-                <option value="60">60 mnt</option>
-              </select>
+                  <select
+                    value={sleepMinutesLeft === null ? '0' : String(sleepMinutesLeft)}
+                    onChange={(e) => {
+                      const mins = Number(e.target.value);
+                      setSleepMinutesLeft(mins > 0 ? mins : null);
+                      onToast(mins > 0 ? `Timer tidur murottal disetel ${mins} menit` : 'Timer tidur dimatikan');
+                    }}
+                    aria-label="Timer tidur murottal"
+                    className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="0">Timer: Off</option>
+                    <option value="15">15 mnt</option>
+                    <option value="30">30 mnt</option>
+                    <option value="60">60 mnt</option>
+                  </select>
 
-              <button
-                type="button"
-                onClick={() =>
-                  updateSettings({ fontSize: Math.max(1.15, Number((settings.fontSize - 0.12).toFixed(2))) })
-                }
-                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
-              >
-                A−
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  updateSettings({ fontSize: Math.min(2.4, Number((settings.fontSize + 0.12).toFixed(2))) })
-                }
-                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
-              >
-                A+
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !settings.autoAdvanceSurah;
-                  updateSettings({ autoAdvanceSurah: next });
-                  onToast(
-                    next
-                      ? 'Auto-lanjut ke surat berikutnya diaktifkan'
-                      : 'Berhenti setelah surat selesai'
-                  );
-                }}
-                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
-                  settings.autoAdvanceSurah
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <SkipForward className="w-3 h-3" />
-                <span>Lanjut Surat</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !settings.repeatAyah;
-                  updateSettings({ repeatAyah: next });
-                  onToast(next ? 'Mode ulang ayat aktif' : 'Mode ulang ayat dimatikan');
-                }}
-                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
-                  settings.repeatAyah
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Repeat className="w-3 h-3" />
-                <span>Ulang</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => updateSettings({ showLatin: !settings.showLatin })}
-                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                  settings.showLatin
-                    ? 'bg-slate-800 text-white dark:bg-slate-700'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Latin
-              </button>
-              <button
-                type="button"
-                onClick={() => updateSettings({ showArti: !settings.showArti })}
-                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                  settings.showArti
-                    ? 'bg-slate-800 text-white dark:bg-slate-700'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Arti
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({ fontSize: Math.max(1.15, Number((settings.fontSize - 0.12).toFixed(2))) })
+                    }
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    A−
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({ fontSize: Math.min(2.4, Number((settings.fontSize + 0.12).toFixed(2))) })
+                    }
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    A+
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !settings.autoAdvanceSurah;
+                      updateSettings({ autoAdvanceSurah: next });
+                      onToast(
+                        next
+                          ? 'Auto-lanjut ke surat berikutnya diaktifkan'
+                          : 'Berhenti setelah surat selesai'
+                      );
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                      settings.autoAdvanceSurah
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    <span>Lanjut Surat</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !settings.repeatAyah;
+                      updateSettings({ repeatAyah: next });
+                      onToast(next ? 'Mode ulang ayat aktif' : 'Mode ulang ayat dimatikan');
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                      settings.repeatAyah
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Repeat className="w-3 h-3" />
+                    <span>Ulang</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ showLatin: !settings.showLatin })}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                      settings.showLatin
+                        ? 'bg-slate-800 text-white dark:bg-slate-700'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Latin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ showArti: !settings.showArti })}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                      settings.showArti
+                        ? 'bg-slate-800 text-white dark:bg-slate-700'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Arti
+                  </button>
+                  {currentSurah && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadSurahAudio}
+                      disabled={audioCaching}
+                      title="Unduh murottal surat ini agar bisa diputar offline"
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span className="tabular-nums">
+                        {audioCacheProgress ? audioCacheProgress : 'Audio Offline'}
+                      </span>
+                    </button>
+                  )}
+                </div>
 
-            {currentSurah && (
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={ayahSearchQuery}
-                  onChange={(e) => setAyahSearchQuery(e.target.value)}
-                  placeholder="Cari nomor ayat atau kata terjemahan dalam surat ini..."
-                  className="w-full min-h-[36px] pl-8 pr-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
-                />
+                {currentSurah && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={ayahSearchQuery}
+                      onChange={(e) => setAyahSearchQuery(e.target.value)}
+                      placeholder="Cari nomor ayat atau kata terjemahan dalam surat ini..."
+                      className="w-full min-h-[38px] pl-8 pr-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
