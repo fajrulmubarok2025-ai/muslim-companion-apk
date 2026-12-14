@@ -13,6 +13,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.PowerManager
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.util.Calendar
@@ -26,6 +27,8 @@ object NotificationHelper {
     const val NOTIF_ID_LOCKSCREEN_WISDOM = 7701
     private const val REQ_WISDOM_ROTATE = 140
     private const val REQ_WISDOM_NEXT = 141
+    private const val REQ_WISDOM_COPY = 142
+    private const val REQ_WISDOM_SURAH = 143
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -140,7 +143,8 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notif_crescent)
+            .setColor(0xFF059669.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -188,10 +192,79 @@ object NotificationHelper {
         val (entry, nextRotateAtMs) = DailyWisdomCatalog.selectCurrent(context, nowMs)
         val kindLabel = if (entry.kind == "ayat") "Ayat Pilihan" else "Hadits Pilihan"
         val title = "$kindLabel · ${entry.source}"
-        val expandedText = "${entry.arabic}\n\n\"${entry.translation}\"\n— ${entry.source}"
+        val intervalText = if (cfg.intervalHours >= 24) "Tiap 24 jam" else "Tiap ${cfg.intervalHours} jam"
+
+        val bgRes = when (cfg.theme) {
+            "dark" -> R.drawable.lockscreen_wisdom_bg_dark
+            "light" -> R.drawable.lockscreen_wisdom_bg_light
+            else -> R.drawable.lockscreen_wisdom_bg_emerald
+        }
+        val headerColor = when (cfg.theme) {
+            "dark" -> 0xFF6EE7B7.toInt()
+            "light" -> 0xFF047857.toInt()
+            else -> 0xFFA7F3D0.toInt()
+        }
+        val intervalColor = when (cfg.theme) {
+            "dark" -> 0xFFFCD34D.toInt()
+            "light" -> 0xFFB45309.toInt()
+            else -> 0xFFFDE68A.toInt()
+        }
+        val arabicColor = when (cfg.theme) {
+            "light" -> 0xFF0F172A.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
+        val translationColor = when (cfg.theme) {
+            "dark" -> 0xFFE2E8F0.toInt()
+            "light" -> 0xFF334155.toInt()
+            else -> 0xFFECFDF5.toInt()
+        }
+        val dividerColor = when (cfg.theme) {
+            "light" -> 0x26059669.toInt()
+            else -> 0x26FFFFFF.toInt()
+        }
+        val footerColor = when (cfg.theme) {
+            "dark" -> 0xFF94A3B8.toInt()
+            "light" -> 0xFF059669.toInt()
+            else -> 0xFFA7F3D0.toInt()
+        }
+
+        val compactViews = RemoteViews(context.packageName, R.layout.notif_wisdom_compact).apply {
+            setInt(R.id.wisdom_compact_root, "setBackgroundResource", bgRes)
+            setInt(R.id.wisdom_compact_icon, "setColorFilter", headerColor)
+            setTextViewText(R.id.wisdom_compact_meta, title)
+            setTextColor(R.id.wisdom_compact_meta, headerColor)
+            setTextViewText(R.id.wisdom_compact_interval, intervalText)
+            setTextColor(R.id.wisdom_compact_interval, intervalColor)
+            setTextViewText(R.id.wisdom_compact_translation, entry.translation)
+            setTextColor(R.id.wisdom_compact_translation, arabicColor)
+        }
+
+        val expandedViews = RemoteViews(context.packageName, R.layout.notif_wisdom_expanded).apply {
+            setInt(R.id.wisdom_expanded_root, "setBackgroundResource", bgRes)
+            setInt(R.id.wisdom_icon, "setColorFilter", headerColor)
+            setTextViewText(R.id.wisdom_header_label, title)
+            setTextColor(R.id.wisdom_header_label, headerColor)
+            setTextViewText(R.id.wisdom_interval_label, intervalText)
+            setTextColor(R.id.wisdom_interval_label, intervalColor)
+            setTextViewText(R.id.wisdom_arabic_text, entry.arabic)
+            setTextColor(R.id.wisdom_arabic_text, arabicColor)
+            setTextViewText(R.id.wisdom_translation_text, "\"${entry.translation}\"")
+            setTextColor(R.id.wisdom_translation_text, translationColor)
+            setInt(R.id.wisdom_divider, "setBackgroundColor", dividerColor)
+            setTextViewText(
+                R.id.wisdom_footer,
+                if (entry.surahNum > 0) "Muslim Companion · Ketuk Buka Surah untuk baca lengkap"
+                else "Muslim Companion · Berganti otomatis di layar terkunci"
+            )
+            setTextColor(R.id.wisdom_footer, footerColor)
+        }
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (entry.surahNum > 0) {
+                putExtra("openSurahNum", entry.surahNum)
+                putExtra("openAyatNum", entry.ayatNum.coerceAtLeast(1))
+            }
         }
         val openPending = PendingIntent.getActivity(
             context,
@@ -210,12 +283,24 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_LOCKSCREEN_WISDOM)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        val copyWisdomIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+            action = LockscreenWisdomReceiver.ACTION_COPY_WISDOM
+        }
+        val copyWisdomPending = PendingIntent.getBroadcast(
+            context,
+            REQ_WISDOM_COPY,
+            copyWisdomIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_LOCKSCREEN_WISDOM)
+            .setSmallIcon(R.drawable.ic_notif_crescent)
+            .setColor(0xFF059669.toInt())
             .setContentTitle(title)
             .setContentText(entry.translation)
-            .setSubText("Berganti tiap ${if (cfg.intervalHours >= 24) "24 jam" else "${cfg.intervalHours} jam"}")
-            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(expandedText))
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(compactViews)
+            .setCustomBigContentView(expandedViews)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -224,10 +309,25 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(openPending)
-            .addAction(0, "Ganti Kutipan", nextWisdomPending)
-            .build()
+            .addAction(0, "Ganti", nextWisdomPending)
+            .addAction(0, "Salin", copyWisdomPending)
 
-        nm.notify(NOTIF_ID_LOCKSCREEN_WISDOM, notification)
+        if (entry.surahNum > 0) {
+            val surahIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("openSurahNum", entry.surahNum)
+                putExtra("openAyatNum", entry.ayatNum.coerceAtLeast(1))
+            }
+            val surahPending = PendingIntent.getActivity(
+                context,
+                REQ_WISDOM_SURAH,
+                surahIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Buka Surah", surahPending)
+        }
+
+        nm.notify(NOTIF_ID_LOCKSCREEN_WISDOM, builder.build())
 
         // Schedule next automatic rotation right after current time-bucket boundary
         val rotatePi = PendingIntent.getBroadcast(

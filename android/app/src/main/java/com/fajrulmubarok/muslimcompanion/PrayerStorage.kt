@@ -51,7 +51,8 @@ data class LockscreenWisdomPrefs(
     val enabled: Boolean,
     val filter: String,
     val intervalHours: Int,
-    val offset: Int
+    val offset: Int,
+    val theme: String
 )
 
 object PrayerStorage {
@@ -66,6 +67,7 @@ object PrayerStorage {
     private const val KEY_WISDOM_FILTER = "lockscreen_wisdom_filter"
     private const val KEY_WISDOM_INTERVAL = "lockscreen_wisdom_interval_hours"
     private const val KEY_WISDOM_OFFSET = "lockscreen_wisdom_offset"
+    private const val KEY_WISDOM_THEME = "lockscreen_wisdom_theme"
 
     private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
     private val MONTHS_ID = arrayOf(
@@ -156,7 +158,8 @@ object PrayerStorage {
         enabled: Boolean,
         filter: String,
         intervalHours: Int,
-        offset: Int
+        offset: Int,
+        theme: String = "emerald"
     ) {
         val safeFilter = when (filter) {
             "ayat", "hadits" -> filter
@@ -166,12 +169,17 @@ object PrayerStorage {
             1, 3, 6, 24 -> intervalHours
             else -> 3
         }
+        val safeTheme = when (theme) {
+            "dark", "light" -> theme
+            else -> "emerald"
+        }
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_WISDOM_ENABLED, enabled)
             .putString(KEY_WISDOM_FILTER, safeFilter)
             .putInt(KEY_WISDOM_INTERVAL, safeHours)
             .putInt(KEY_WISDOM_OFFSET, offset.coerceAtLeast(0))
+            .putString(KEY_WISDOM_THEME, safeTheme)
             .apply()
     }
 
@@ -189,7 +197,12 @@ object PrayerStorage {
             else -> 3
         }
         val offset = prefs.getInt(KEY_WISDOM_OFFSET, 0).coerceAtLeast(0)
-        return LockscreenWisdomPrefs(enabled, filter, hours, offset)
+        val rawTheme = prefs.getString(KEY_WISDOM_THEME, "emerald") ?: "emerald"
+        val theme = when (rawTheme) {
+            "dark", "light" -> rawTheme
+            else -> "emerald"
+        }
+        return LockscreenWisdomPrefs(enabled, filter, hours, offset, theme)
     }
 
     fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String {

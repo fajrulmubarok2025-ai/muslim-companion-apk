@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Circle,
   Compass,
+  Copy,
   Droplets,
   Flame,
   LayoutGrid,
@@ -53,6 +54,8 @@ interface RealtimeWidgetHubProps {
   wisdomConfig: LockscreenWisdomConfig;
   currentWisdom: DailyWisdomEntry;
   onCycleWisdom: () => void;
+  onCopyWisdom: () => void;
+  onOpenWisdomSurah: (surahNum: number, ayatNum?: number) => void;
 }
 
 const WAJIB_LIST: Array<{ key: WajibPrayerKey; label: string }> = [
@@ -133,6 +136,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     wisdomConfig,
     currentWisdom,
     onCycleWisdom,
+    onCopyWisdom,
+    onOpenWisdomSurah,
   }) => {
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
     const [widgetSizePreview, setWidgetSizePreview] = useState<'4x3' | '4x1'>('4x3');
@@ -467,49 +472,93 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           </div>
 
           {/* Daily Rotating Ayat & Hadith Pilihan (Synced with Android Lock Screen) */}
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 min-w-0">
-                <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                <span>{currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'}</span>
-                <span aria-hidden="true" className="text-slate-400">·</span>
-                <span className="text-slate-700 dark:text-slate-300 truncate">{currentWisdom.source}</span>
-              </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                Ganti tiap {wisdomConfig.intervalHours >= 24 ? '24 jam' : `${wisdomConfig.intervalHours} jam`}
-              </span>
-            </div>
-
-            <p
-              dir="rtl"
-              lang="ar"
-              className="font-serif text-base sm:text-lg leading-loose text-right text-slate-900 dark:text-slate-100"
-            >
-              {currentWisdom.arabic}
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              &ldquo;{currentWisdom.translation}&rdquo;
-            </p>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={onCycleWisdom}
-                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-emerald-50/90 via-teal-50/45 to-white dark:from-emerald-950/45 dark:via-slate-900 dark:to-slate-900 border border-emerald-200/80 dark:border-emerald-800/50 p-3.5 sm:p-4 space-y-2.5">
+              {/* Subtle Islamic geometric lattice watermark */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 160 160"
+                className="pointer-events-none absolute -right-6 -bottom-6 w-32 h-32 text-emerald-700/[0.06] dark:text-emerald-300/[0.07]"
+                fill="none"
               >
-                <RefreshCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Ganti Kutipan</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenPushCenter}
-                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>
-                  Layar Terkunci: {wisdomConfig.enabled ? 'Aktif' : 'Nonaktif'}
+                <g stroke="currentColor" strokeWidth="1.2">
+                  <rect x="35" y="35" width="90" height="90" rx="2" />
+                  <rect x="35" y="35" width="90" height="90" rx="2" transform="rotate(45 80 80)" />
+                  <circle cx="80" cy="80" r="32" />
+                  <circle cx="80" cy="80" r="62" strokeDasharray="3 4" />
+                </g>
+              </svg>
+
+              <div className="relative flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 min-w-0">
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0 fill-current" aria-hidden="true">
+                    <path d="M13.8 3.2A8.8 8.8 0 1 0 20.2 17.9 7.2 7.2 0 0 1 13.8 3.2Z" />
+                    <path d="M17.5 5.2l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7Z" />
+                  </svg>
+                  <span>{currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'}</span>
+                  <span aria-hidden="true" className="text-slate-400">·</span>
+                  <span className="text-slate-700 dark:text-slate-200 font-semibold truncate">
+                    {currentWisdom.source}
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                  Tiap {wisdomConfig.intervalHours >= 24 ? '24 jam' : `${wisdomConfig.intervalHours} jam`}
                 </span>
-              </button>
+              </div>
+
+              <p
+                dir="rtl"
+                lang="ar"
+                className="relative font-serif text-lg sm:text-xl leading-[2.1] text-right text-slate-900 dark:text-slate-50 font-semibold"
+              >
+                {currentWisdom.arabic}
+              </p>
+
+              <p className="relative text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                &ldquo;{currentWisdom.translation}&rdquo;
+              </p>
+
+              <div className="relative flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onCycleWisdom}
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Ganti</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCopyWisdom}
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <span>Salin</span>
+                  </button>
+                  {currentWisdom.surahNum ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWisdomSurah(currentWisdom.surahNum!, currentWisdom.ayatNum)}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Buka Surah</span>
+                    </button>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenPushCenter}
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-100/70 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>
+                    Layar Terkunci: {wisdomConfig.enabled ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

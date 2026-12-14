@@ -1,4 +1,4 @@
-import type { PrayerTimings, PushNotificationEntry, WidgetThemeMode } from '../types/app';
+import type { PrayerTimings, PushNotificationEntry, WidgetThemeMode, WisdomThemeMode } from '../types/app';
 
 interface AndroidBridgeApi {
   isAndroidApk?: () => boolean;
@@ -11,7 +11,13 @@ interface AndroidBridgeApi {
   requestNotificationPermission?: () => void;
   showNotification?: (title: string, body: string, category: string, tag: string) => void;
   syncPrayerData?: (jsonStr: string) => void;
-  syncLockscreenWisdom?: (enabled: boolean, filter: string, intervalHours: number, offset: number) => void;
+  syncLockscreenWisdom?: (
+    enabled: boolean,
+    filter: string,
+    intervalHours: number,
+    offset: number,
+    theme: string
+  ) => void;
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
   setAdzanPickTarget?: (target: 'regular' | 'subuh') => void;
@@ -312,6 +318,7 @@ export function syncNativeLockscreenWisdom(config: {
   filter: string;
   intervalHours: number;
   offset: number;
+  theme: WisdomThemeMode;
 }): boolean {
   if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWisdom) {
     try {
@@ -319,7 +326,8 @@ export function syncNativeLockscreenWisdom(config: {
         config.enabled,
         config.filter,
         config.intervalHours,
-        config.offset
+        config.offset,
+        config.theme
       );
       return true;
     } catch {

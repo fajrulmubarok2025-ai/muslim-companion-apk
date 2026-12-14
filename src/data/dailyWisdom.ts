@@ -1,4 +1,9 @@
-import type { LockscreenWisdomConfig, WisdomFilterMode, WisdomIntervalHours } from '../types/app';
+import type {
+  LockscreenWisdomConfig,
+  WisdomFilterMode,
+  WisdomIntervalHours,
+  WisdomThemeMode,
+} from '../types/app';
 
 export interface DailyWisdomEntry {
   id: string;
@@ -6,6 +11,8 @@ export interface DailyWisdomEntry {
   arabic: string;
   translation: string;
   source: string;
+  surahNum?: number;
+  ayatNum?: number;
 }
 
 export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
@@ -15,6 +22,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'فَإِنَّ مَعَ الْعُسْرِ يُسْرًا ۝ إِنَّ مَعَ الْعُسْرِ يُسْرًا',
     translation: 'Sesungguhnya bersama kesulitan ada kemudahan. Sesungguhnya bersama kesulitan ada kemudahan.',
     source: 'QS. Al-Insyirah: 5–6',
+    surahNum: 94,
+    ayatNum: 5,
   },
   {
     id: 'hadits-niat',
@@ -29,6 +38,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'فَاذْكُرُونِي أَذْكُرْكُمْ وَاشْكُرُوا لِي وَلَا تَكْفُرُونِ',
     translation: 'Ingatlah Aku, niscaya Aku akan mengingat kalian. Bersyukurlah kepada-Ku dan janganlah kalian mengingkari nikmat-Ku.',
     source: 'QS. Al-Baqarah: 152',
+    surahNum: 2,
+    ayatNum: 152,
   },
   {
     id: 'hadits-mukmin-ajaib',
@@ -43,6 +54,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ',
     translation: 'Ingatlah, hanya dengan mengingat Allah hati menjadi tenteram.',
     source: 'QS. Ar-Ra’d: 28',
+    surahNum: 13,
+    ayatNum: 28,
   },
   {
     id: 'hadits-khairukum-quran',
@@ -57,6 +70,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'وَمَنْ يَتَّقِ اللَّهَ يَجْعَلْ لَهُ مَخْرَجًا ۝ وَيَرْزُقْهُ مِنْ حَيْثُ لَا يَحْتَسِبُ',
     translation: 'Barang siapa bertakwa kepada Allah, niscaya Dia akan membukakan jalan keluar baginya dan memberinya rezeki dari arah yang tiada disangka-sangka.',
     source: 'QS. At-Talaq: 2–3',
+    surahNum: 65,
+    ayatNum: 2,
   },
   {
     id: 'hadits-istiqamah',
@@ -71,6 +86,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'لَا يُكَلِّفُ اللَّهُ نَفْسًا إِلَّا وُسْعَهَا',
     translation: 'Allah tidak membebani seseorang melainkan sesuai dengan kesanggupannya.',
     source: 'QS. Al-Baqarah: 286',
+    surahNum: 2,
+    ayatNum: 286,
   },
   {
     id: 'hadits-senyum-sedekah',
@@ -85,6 +102,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'لَئِنْ شَكَرْتُمْ لَأَزِيدَنَّكُمْ',
     translation: 'Sesungguhnya jika kamu bersyukur, pasti Kami akan menambah nikmat kepadamu.',
     source: 'QS. Ibrahim: 7',
+    surahNum: 14,
+    ayatNum: 7,
   },
   {
     id: 'hadits-dzikir-ringan',
@@ -99,6 +118,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'وَقَالَ رَبُّكُمُ ادْعُونِي أَسْتَجِبْ لَكُمْ',
     translation: 'Dan Tuhanmu berfirman: Berdoalah kepada-Ku, niscaya akan Aku perkenankan bagimu.',
     source: 'QS. Ghafir: 60',
+    surahNum: 40,
+    ayatNum: 60,
   },
   {
     id: 'hadits-bermanfaat',
@@ -113,6 +134,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'وَلَا تَهِنُوا وَلَا تَحْزَنُوا وَأَنْتُمُ الْأَعْلَوْنَ إِنْ كُنْتُمْ مُؤْمِنِينَ',
     translation: 'Janganlah kamu bersikap lemah dan janganlah pula bersedih hati, padahal kamulah orang-orang yang paling tinggi derajatnya jika beriman.',
     source: 'QS. Ali ‘Imran: 139',
+    surahNum: 3,
+    ayatNum: 139,
   },
   {
     id: 'hadits-mudahkan-urusan',
@@ -127,6 +150,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'لَا تَقْنَطُوا مِنْ رَحْمَةِ اللَّهِ ۚ إِنَّ اللَّهَ يَغْفِرُ الذُّنُوبَ جَمِيعًا',
     translation: 'Janganlah kamu berputus asa dari rahmat Allah. Sesungguhnya Allah mengampuni dosa-dosa semuanya.',
     source: 'QS. Az-Zumar: 53',
+    surahNum: 39,
+    ayatNum: 53,
   },
   {
     id: 'hadits-hati-amal',
@@ -141,6 +166,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'وَاصْبِرُوا ۚ إِنَّ اللَّهَ مَعَ الصَّابِرِينَ',
     translation: 'Dan bersabarlah kamu. Sesungguhnya Allah beserta orang-orang yang sabar.',
     source: 'QS. Al-Anfal: 46',
+    surahNum: 8,
+    ayatNum: 46,
   },
   {
     id: 'hadits-menjaga-allah',
@@ -155,6 +182,8 @@ export const DAILY_WISDOM_LIST: DailyWisdomEntry[] = [
     arabic: 'يَا بُنَيَّ أَقِمِ الصَّلَاةَ وَأْمُرْ بِالْمَعْرُوفِ وَانْهَ عَنِ الْمُنْكَرِ وَاصْبِرْ عَلَىٰ مَا أَصَابَكَ',
     translation: 'Wahai anakku, dirikanlah sholat, suruhlah manusia berbuat kebaikan, cegahlah kemungkaran, dan bersabarlah atas apa yang menimpamu.',
     source: 'QS. Luqman: 17',
+    surahNum: 31,
+    ayatNum: 17,
   },
   {
     id: 'hadits-doa-mudah',
@@ -170,6 +199,7 @@ export const DEFAULT_LOCKSCREEN_WISDOM_CONFIG: LockscreenWisdomConfig = {
   filter: 'all',
   intervalHours: 3,
   offset: 0,
+  theme: 'emerald',
 };
 
 export function normalizeWisdomConfig(raw?: Partial<LockscreenWisdomConfig> | null): LockscreenWisdomConfig {
@@ -184,7 +214,9 @@ export function normalizeWisdomConfig(raw?: Partial<LockscreenWisdomConfig> | nu
       : 3;
   const enabled = typeof raw?.enabled === 'boolean' ? raw.enabled : true;
   const offset = Number.isFinite(raw?.offset) ? Math.max(0, Math.floor(Number(raw?.offset))) : 0;
-  return { enabled, filter, intervalHours, offset };
+  const theme: WisdomThemeMode =
+    raw?.theme === 'dark' || raw?.theme === 'light' ? raw.theme : 'emerald';
+  return { enabled, filter, intervalHours, offset, theme };
 }
 
 export function loadLockscreenWisdomConfig(): LockscreenWisdomConfig {

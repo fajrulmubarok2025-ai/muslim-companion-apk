@@ -65,6 +65,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val magValues = FloatArray(3)
     private var hasAccel = false
     private var hasMag = false
+    private var pendingOpenSurahNum = 0
+    private var pendingOpenAyatNum = 1
+    private var webPageLoaded = false
 
     private val adzanStoppedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -213,10 +216,35 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
 
+    private fun captureSurahIntent(intent: Intent?) {
+        if (intent == null) return
+        val sNum = intent.getIntExtra("openSurahNum", 0)
+        if (sNum in 1..114) {
+            pendingOpenSurahNum = sNum
+            pendingOpenAyatNum = intent.getIntExtra("openAyatNum", 1).coerceAtLeast(1)
+        }
+    }
+
+    private fun flushPendingSurahOpen() {
+        val sNum = pendingOpenSurahNum
+        val aNum = pendingOpenAyatNum
+        if (webPageLoaded && sNum in 1..114 && ::webView.isInitialized) {
+            pendingOpenSurahNum = 0
+            pendingOpenAyatNum = 1
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeOpenQuranSurah',{detail:{nomor:$sNum,ayat:$aNum}}));",
+                    null
+                )
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannels(this)
+        captureSurahIntent(intent)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         val root = FrameLayout(this)
@@ -279,6 +307,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 } catch (_: Exception) {
                     false
                 }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                webPageLoaded = true
+                flushPendingSurahOpen()
             }
         }
 
@@ -450,6 +484,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSurahIntent(intent)
+        flushPendingSurahOpen()
+    }
+
     override fun onResume() {
         super.onResume()
         PrayerHomeWidgetProvider.updateAllWidgets(this)
@@ -461,6 +502,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             webView.post {
                 webView.evaluateJavascript("window.dispatchEvent(new Event('androidAppResumed'));", null)
             }
+            flushPendingSurahOpen()
         }
     }
 
@@ -681,8 +723,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
-        fun syncLockscreenWisdom(enabled: Boolean, filter: String, intervalHours: Int, offset: Int) {
-            PrayerStorage.saveWisdomConfig(this@MainActivity, enabled, filter, intervalHours, offset)
+        fun syncLockscreenWisdom(
+            enabled: Boolean,
+            filter: String,
+            intervalHours: Int,
+            offset: Int,
+            theme: String
+        ) {
+            PrayerStorage.saveWisdomConfig(this@MainActivity, enabled, filter, intervalHours, offset, theme)
             NotificationHelper.syncLockscreenWisdom(this@MainActivity)
         }
 

@@ -2,8 +2,10 @@ import React from 'react';
 import {
   Bell,
   BellRing,
+  BookOpen,
   Check,
   CheckCircle2,
+  Copy,
   Lock,
   RefreshCw,
   Settings,
@@ -17,6 +19,7 @@ import type {
   PushNotificationEntry,
   WisdomFilterMode,
   WisdomIntervalHours,
+  WisdomThemeMode,
 } from '../types/app';
 import {
   getAndroidAlarmDiagnostics,
@@ -36,6 +39,8 @@ interface PushNotificationDrawerProps {
   currentWisdom: DailyWisdomEntry;
   onUpdateWisdomConfig: (patch: Partial<LockscreenWisdomConfig>) => void;
   onCycleWisdom: () => void;
+  onCopyWisdom: () => void;
+  onOpenWisdomSurah: (surahNum: number, ayatNum?: number) => void;
   onRequestPermission: () => void;
   onToggleAlarms: (val: boolean) => void;
   onChangePreAdzan: (mins: number) => void;
@@ -43,6 +48,59 @@ interface PushNotificationDrawerProps {
   onMarkAllRead: () => void;
   onClearHistory: () => void;
 }
+
+const WISDOM_THEME_STYLES: Record<
+  WisdomThemeMode,
+  {
+    label: string;
+    card: string;
+    header: string;
+    interval: string;
+    arabic: string;
+    translation: string;
+    divider: string;
+    footer: string;
+    btnMuted: string;
+    btnPrimary: string;
+  }
+> = {
+  emerald: {
+    label: 'Emerald',
+    card: 'bg-gradient-to-br from-emerald-800 via-teal-900 to-emerald-950 border-emerald-500/40 text-white',
+    header: 'text-emerald-200',
+    interval: 'text-amber-200',
+    arabic: 'text-white',
+    translation: 'text-emerald-50/95',
+    divider: 'border-white/15',
+    footer: 'text-emerald-200/85',
+    btnMuted: 'bg-white/12 hover:bg-white/20 text-white border-white/15',
+    btnPrimary: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950',
+  },
+  dark: {
+    label: 'Gelap',
+    card: 'bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 border-slate-700/80 text-white',
+    header: 'text-emerald-300',
+    interval: 'text-amber-300',
+    arabic: 'text-slate-50',
+    translation: 'text-slate-200',
+    divider: 'border-slate-700/80',
+    footer: 'text-slate-400',
+    btnMuted: 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700',
+    btnPrimary: 'bg-emerald-600 hover:bg-emerald-500 text-white',
+  },
+  light: {
+    label: 'Terang',
+    card: 'bg-gradient-to-br from-white via-emerald-50/40 to-emerald-50 border-emerald-200 text-slate-900 shadow-sm',
+    header: 'text-emerald-700',
+    interval: 'text-amber-700',
+    arabic: 'text-slate-900',
+    translation: 'text-slate-700',
+    divider: 'border-emerald-200/80',
+    footer: 'text-emerald-700/80',
+    btnMuted: 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200',
+    btnPrimary: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+  },
+};
 
 export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = React.memo(({
   open,
@@ -55,6 +113,8 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   currentWisdom,
   onUpdateWisdomConfig,
   onCycleWisdom,
+  onCopyWisdom,
+  onOpenWisdomSurah,
   onRequestPermission,
   onToggleAlarms,
   onChangePreAdzan,
@@ -63,6 +123,8 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onClearHistory,
 }) => {
   if (!open) return null;
+
+  const activePreviewTheme = WISDOM_THEME_STYLES[wisdomConfig.theme] || WISDOM_THEME_STYLES.emerald;
 
   const diag = getAndroidAlarmDiagnostics();
 
@@ -220,33 +282,104 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
             </label>
 
             {/* Realistic Lock Screen Card Preview */}
-            <div className="rounded-xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 text-white p-3.5 space-y-2 border border-slate-700/80">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                <span className="font-semibold text-emerald-300">
-                  Muslim Companion · {currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'}
+            <div className={`relative overflow-hidden rounded-xl p-3.5 space-y-2.5 border transition-colors ${activePreviewTheme.card}`}>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 160 160"
+                className="pointer-events-none absolute -right-5 -bottom-6 w-28 h-28 opacity-[0.07]"
+                fill="none"
+              >
+                <g stroke="currentColor" strokeWidth="1.2">
+                  <rect x="35" y="35" width="90" height="90" rx="2" />
+                  <rect x="35" y="35" width="90" height="90" rx="2" transform="rotate(45 80 80)" />
+                  <circle cx="80" cy="80" r="32" />
+                </g>
+              </svg>
+
+              <div className="relative flex items-center justify-between gap-2 text-[11px]">
+                <span className={`inline-flex items-center gap-1.5 font-bold min-w-0 truncate ${activePreviewTheme.header}`}>
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0 fill-current" aria-hidden="true">
+                    <path d="M13.8 3.2A8.8 8.8 0 1 0 20.2 17.9 7.2 7.2 0 0 1 13.8 3.2Z" />
+                    <path d="M17.5 5.2l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7Z" />
+                  </svg>
+                  <span className="truncate">
+                    {currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'} · {currentWisdom.source}
+                  </span>
                 </span>
-                <span className="tabular-nums text-slate-400">{currentWisdom.source}</span>
+                <span className={`tabular-nums font-bold shrink-0 ${activePreviewTheme.interval}`}>
+                  Tiap {wisdomConfig.intervalHours >= 24 ? '24 jam' : `${wisdomConfig.intervalHours} jam`}
+                </span>
               </div>
-              <p dir="rtl" lang="ar" className="font-serif text-base leading-relaxed text-right text-white">
+
+              <p
+                dir="rtl"
+                lang="ar"
+                className={`relative font-serif text-base sm:text-lg leading-loose text-right font-semibold ${activePreviewTheme.arabic}`}
+              >
                 {currentWisdom.arabic}
               </p>
-              <p className="text-xs text-slate-200 leading-relaxed">
+
+              <p className={`relative text-xs leading-relaxed ${activePreviewTheme.translation}`}>
                 &ldquo;{currentWisdom.translation}&rdquo;
               </p>
-              <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                <span className="tabular-nums">
+
+              <div className={`relative pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] ${activePreviewTheme.divider}`}>
+                <span className={`tabular-nums ${activePreviewTheme.footer}`}>
                   {wisdomConfig.enabled
-                    ? `Berganti otomatis tiap ${wisdomConfig.intervalHours >= 24 ? '24 jam' : `${wisdomConfig.intervalHours} jam`}`
+                    ? 'Muslim Companion · Lock Screen'
                     : 'Tampilan layar terkunci nonaktif'}
                 </span>
-                <button
-                  type="button"
-                  onClick={onCycleWisdom}
-                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Ganti Kutipan</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onCycleWisdom}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${activePreviewTheme.btnMuted}`}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Ganti</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCopyWisdom}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${activePreviewTheme.btnMuted}`}
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>Salin</span>
+                  </button>
+                  {currentWisdom.surahNum ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWisdomSurah(currentWisdom.surahNum!, currentWisdom.ayatNum)}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${activePreviewTheme.btnPrimary}`}
+                    >
+                      <BookOpen className="w-3 h-3" />
+                      <span>Buka Surah</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            {/* Lock Screen Theme Picker */}
+            <div className="space-y-1">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                Tema Kartu Layar Terkunci
+              </span>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                {(['emerald', 'dark', 'light'] as WisdomThemeMode[]).map((themeId) => (
+                  <button
+                    key={themeId}
+                    type="button"
+                    onClick={() => onUpdateWisdomConfig({ theme: themeId })}
+                    className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      wisdomConfig.theme === themeId
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {WISDOM_THEME_STYLES[themeId].label}
+                  </button>
+                ))}
               </div>
             </div>
 

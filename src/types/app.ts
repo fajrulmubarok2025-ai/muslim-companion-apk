@@ -22,12 +22,14 @@ export type AdzanSlotTarget = 'regular' | 'subuh';
 export type WidgetThemeMode = 'emerald' | 'dark' | 'glass';
 export type WisdomFilterMode = 'all' | 'ayat' | 'hadits';
 export type WisdomIntervalHours = 1 | 3 | 6 | 24;
+export type WisdomThemeMode = 'emerald' | 'dark' | 'light';
 
 export interface LockscreenWisdomConfig {
   enabled: boolean;
   filter: WisdomFilterMode;
   intervalHours: WisdomIntervalHours;
   offset: number;
+  theme: WisdomThemeMode;
 }
 
 export type PrayerTimings = Record<PrayerKey, string>;

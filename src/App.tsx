@@ -53,6 +53,7 @@ import {
 import {
   clearNativeAdzanAudio,
   clearNativeSubuhAdzanAudio,
+  copyTextSafe,
   dispatchSystemNotification,
   getAudioCtx,
   getNativeAdzanAudioName,
@@ -255,6 +256,11 @@ export default function App() {
   });
   const [allTvChannels, setAllTvChannels] = useState<TvChannel[]>([]);
   const [quranStopSignal, setQuranStopSignal] = useState(0);
+  const [quranOpenTarget, setQuranOpenTarget] = useState<{
+    nomor: number;
+    ayat?: number;
+    seq: number;
+  } | null>(null);
 
   const [toastMsg, setToastMsg] = useState('');
   const toastTimerRef = useRef<number | null>(null);
@@ -354,12 +360,27 @@ export default function App() {
         return updated;
       });
     };
+    const onNativeOpenQuranSurah = (e: CustomEvent<{ nomor?: number; ayat?: number }>) => {
+      const nomor = Number(e.detail?.nomor);
+      const ayat = Number(e.detail?.ayat || 1);
+      if (nomor >= 1 && nomor <= 114) {
+        setPushDrawerOpen(false);
+        setHasOpenedQuran(true);
+        setActiveTab('quran');
+        setQuranOpenTarget((prev) => ({
+          nomor,
+          ayat: ayat > 0 ? ayat : 1,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      }
+    };
     window.addEventListener('androidPermissionResult', onAndroidPerm as EventListener);
     window.addEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
     window.addEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
     window.addEventListener('nativeAdzanEnded', onNativeAdzanEnded);
     window.addEventListener('androidAppResumed', onAndroidResumed);
     window.addEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
+    window.addEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
     return () => {
       window.removeEventListener('androidPermissionResult', onAndroidPerm as EventListener);
       window.removeEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
@@ -367,6 +388,7 @@ export default function App() {
       window.removeEventListener('nativeAdzanEnded', onNativeAdzanEnded);
       window.removeEventListener('androidAppResumed', onAndroidResumed);
       window.removeEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
+      window.removeEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
     };
   }, []);
 
@@ -1204,6 +1226,14 @@ export default function App() {
               ? 'Menampilkan khusus Hadits Shahih'
               : 'Menampilkan Ayat Pilihan & Hadits Shahih bergantian'
         );
+      } else if (patch.theme) {
+        showToast(
+          patch.theme === 'emerald'
+            ? 'Tema kartu Layar Terkunci: Emerald'
+            : patch.theme === 'dark'
+              ? 'Tema kartu Layar Terkunci: Gelap'
+              : 'Tema kartu Layar Terkunci: Terang'
+        );
       }
     },
     [showToast]
@@ -1217,6 +1247,24 @@ export default function App() {
     });
     showToast('Kutipan Ayat/Hadits diperbarui');
   }, [showToast]);
+
+  const handleCopyWisdom = useCallback(async () => {
+    const formatted = `${currentWisdom.arabic}\n\n"${currentWisdom.translation}"\n— ${currentWisdom.source}`;
+    const ok = await copyTextSafe(formatted);
+    showToast(ok ? `${currentWisdom.source} disalin ke papan klip` : 'Gagal menyalin kutipan');
+  }, [currentWisdom, showToast]);
+
+  const handleOpenWisdomSurah = useCallback((surahNum: number, ayatNum = 1) => {
+    if (surahNum < 1 || surahNum > 114) return;
+    setPushDrawerOpen(false);
+    setHasOpenedQuran(true);
+    setActiveTab('quran');
+    setQuranOpenTarget((prev) => ({
+      nomor: surahNum,
+      ayat: ayatNum > 0 ? ayatNum : 1,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
 
   const handleTogglePrayerDone = useCallback((key: WajibPrayerKey) => {
     setDailyIbadah((prev) => {
@@ -2187,6 +2235,8 @@ export default function App() {
                   wisdomConfig={wisdomConfig}
                   currentWisdom={currentWisdom}
                   onCycleWisdom={handleCycleWisdom}
+                  onCopyWisdom={handleCopyWisdom}
+                  onOpenWisdomSurah={handleOpenWisdomSurah}
                 />
               </div>
 
@@ -2250,6 +2300,7 @@ export default function App() {
                 }}
                 onToast={showToast}
                 stopSignal={quranStopSignal}
+                openTarget={quranOpenTarget}
               />
             </div>
           )}
@@ -2396,6 +2447,8 @@ export default function App() {
         currentWisdom={currentWisdom}
         onUpdateWisdomConfig={handleUpdateWisdomConfig}
         onCycleWisdom={handleCycleWisdom}
+        onCopyWisdom={handleCopyWisdom}
+        onOpenWisdomSurah={handleOpenWisdomSurah}
         onRequestPermission={async () => {
           const p = await requestPushPermission();
           setNotifPerm(p);

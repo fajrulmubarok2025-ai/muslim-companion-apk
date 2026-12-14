@@ -7,7 +7,9 @@ data class WisdomEntry(
     val kind: String, // "ayat" or "hadits"
     val arabic: String,
     val translation: String,
-    val source: String
+    val source: String,
+    val surahNum: Int = 0,
+    val ayatNum: Int = 0
 )
 
 object DailyWisdomCatalog {
@@ -17,7 +19,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "فَإِنَّ مَعَ الْعُسْرِ يُسْرًا ۝ إِنَّ مَعَ الْعُسْرِ يُسْرًا",
             translation = "Sesungguhnya bersama kesulitan ada kemudahan. Sesungguhnya bersama kesulitan ada kemudahan.",
-            source = "QS. Al-Insyirah: 5–6"
+            source = "QS. Al-Insyirah: 5–6",
+            surahNum = 94,
+            ayatNum = 5
         ),
         WisdomEntry(
             id = "hadits-niat",
@@ -31,7 +35,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "فَاذْكُرُونِي أَذْكُرْكُمْ وَاشْكُرُوا لِي وَلَا تَكْفُرُونِ",
             translation = "Ingatlah Aku, niscaya Aku akan mengingat kalian. Bersyukurlah kepada-Ku dan janganlah kalian mengingkari nikmat-Ku.",
-            source = "QS. Al-Baqarah: 152"
+            source = "QS. Al-Baqarah: 152",
+            surahNum = 2,
+            ayatNum = 152
         ),
         WisdomEntry(
             id = "hadits-mukmin-ajaib",
@@ -45,7 +51,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ",
             translation = "Ingatlah, hanya dengan mengingat Allah hati menjadi tenteram.",
-            source = "QS. Ar-Ra’d: 28"
+            source = "QS. Ar-Ra’d: 28",
+            surahNum = 13,
+            ayatNum = 28
         ),
         WisdomEntry(
             id = "hadits-khairukum-quran",
@@ -59,7 +67,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "وَمَنْ يَتَّقِ اللَّهَ يَجْعَلْ لَهُ مَخْرَجًا ۝ وَيَرْزُقْهُ مِنْ حَيْثُ لَا يَحْتَسِبُ",
             translation = "Barang siapa bertakwa kepada Allah, niscaya Dia akan membukakan jalan keluar baginya dan memberinya rezeki dari arah yang tiada disangka-sangka.",
-            source = "QS. At-Talaq: 2–3"
+            source = "QS. At-Talaq: 2–3",
+            surahNum = 65,
+            ayatNum = 2
         ),
         WisdomEntry(
             id = "hadits-istiqamah",
@@ -73,7 +83,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "لَا يُكَلِّفُ اللَّهُ نَفْسًا إِلَّا وُسْعَهَا",
             translation = "Allah tidak membebani seseorang melainkan sesuai dengan kesanggupannya.",
-            source = "QS. Al-Baqarah: 286"
+            source = "QS. Al-Baqarah: 286",
+            surahNum = 2,
+            ayatNum = 286
         ),
         WisdomEntry(
             id = "hadits-senyum-sedekah",
@@ -87,7 +99,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "لَئِنْ شَكَرْتُمْ لَأَزِيدَنَّكُمْ",
             translation = "Sesungguhnya jika kamu bersyukur, pasti Kami akan menambah nikmat kepadamu.",
-            source = "QS. Ibrahim: 7"
+            source = "QS. Ibrahim: 7",
+            surahNum = 14,
+            ayatNum = 7
         ),
         WisdomEntry(
             id = "hadits-dzikir-ringan",
@@ -101,7 +115,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "وَقَالَ رَبُّكُمُ ادْعُونِي أَسْتَجِبْ لَكُمْ",
             translation = "Dan Tuhanmu berfirman: Berdoalah kepada-Ku, niscaya akan Aku perkenankan bagimu.",
-            source = "QS. Ghafir: 60"
+            source = "QS. Ghafir: 60",
+            surahNum = 40,
+            ayatNum = 60
         ),
         WisdomEntry(
             id = "hadits-bermanfaat",
@@ -115,7 +131,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "وَلَا تَهِنُوا وَلَا تَحْزَنُوا وَأَنْتُمُ الْأَعْلَوْنَ إِنْ كُنْتُمْ مُؤْمِنِينَ",
             translation = "Janganlah kamu bersikap lemah dan janganlah pula bersedih hati, padahal kamulah orang-orang yang paling tinggi derajatnya jika beriman.",
-            source = "QS. Ali ‘Imran: 139"
+            source = "QS. Ali ‘Imran: 139",
+            surahNum = 3,
+            ayatNum = 139
         ),
         WisdomEntry(
             id = "hadits-mudahkan-urusan",
@@ -129,7 +147,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "لَا تَقْنَطُوا مِنْ رَحْمَةِ اللَّهِ ۚ إِنَّ اللَّهَ يَغْفِرُ الذُّنُوبَ جَمِيعًا",
             translation = "Janganlah kamu berputus asa dari rahmat Allah. Sesungguhnya Allah mengampuni dosa-dosa semuanya.",
-            source = "QS. Az-Zumar: 53"
+            source = "QS. Az-Zumar: 53",
+            surahNum = 39,
+            ayatNum = 53
         ),
         WisdomEntry(
             id = "hadits-hati-amal",
@@ -143,7 +163,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "وَاصْبِرُوا ۚ إِنَّ اللَّهَ مَعَ الصَّابِرِينَ",
             translation = "Dan bersabarlah kamu. Sesungguhnya Allah beserta orang-orang yang sabar.",
-            source = "QS. Al-Anfal: 46"
+            source = "QS. Al-Anfal: 46",
+            surahNum = 8,
+            ayatNum = 46
         ),
         WisdomEntry(
             id = "hadits-menjaga-allah",
@@ -157,7 +179,9 @@ object DailyWisdomCatalog {
             kind = "ayat",
             arabic = "يَا بُنَيَّ أَقِمِ الصَّلَاةَ وَأْمُرْ بِالْمَعْرُوفِ وَانْهَ عَنِ الْمُنْكَرِ وَاصْبِرْ عَلَىٰ مَا أَصَابَكَ",
             translation = "Wahai anakku, dirikanlah sholat, suruhlah manusia berbuat kebaikan, cegahlah kemungkaran, dan bersabarlah atas apa yang menimpamu.",
-            source = "QS. Luqman: 17"
+            source = "QS. Luqman: 17",
+            surahNum = 31,
+            ayatNum = 17
         ),
         WisdomEntry(
             id = "hadits-doa-mudah",

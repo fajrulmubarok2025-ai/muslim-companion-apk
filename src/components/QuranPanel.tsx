@@ -128,6 +128,7 @@ interface QuranPanelProps {
   onAyahBookmarked: () => void;
   onToast: (msg: string) => void;
   stopSignal: number;
+  openTarget?: { nomor: number; ayat?: number; seq: number } | null;
 }
 
 export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
@@ -136,6 +137,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   onAyahBookmarked,
   onToast,
   stopSignal,
+  openTarget,
 }) => {
   const [surahList, setSurahList] = useState<SurahSummary[]>(() => {
     try {
@@ -512,6 +514,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       }
     }
   }, [refreshCachedCount, stopAudio]);
+
+  useEffect(() => {
+    if (!openTarget || openTarget.nomor < 1 || openTarget.nomor > 114) return;
+    openSurah(openTarget.nomor, openTarget.ayat ?? 1, true);
+  }, [openSurah, openTarget]);
 
   const playFromSurah = useCallback(async (
     surah: SurahDetail,
