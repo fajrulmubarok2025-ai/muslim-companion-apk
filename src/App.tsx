@@ -33,6 +33,7 @@ import type {
   ActiveStreamSource,
   AdzanSlotTarget,
   DailyIbadahState,
+  ExtraReminderSettings,
   LockscreenWisdomConfig,
   PrayerTimings,
   PushNotificationEntry,
@@ -94,12 +95,15 @@ import {
 } from './utils/prayerClock';
 import {
   buildAppBackupJson,
+  buildCompactSyncCode,
   clearSavedAdzanFile,
+  getDaysSinceLastBackup,
   getMonthlyCachedTimings,
   getMonthlyScheduleDaysMap,
   loadDailyIbadah,
   loadPushHistory,
   loadSavedAdzanFile,
+  markBackupExported,
   restoreAppBackupJson,
   saveCustomAdzanFile,
   saveDailyIbadah,
@@ -243,6 +247,28 @@ export default function App() {
   const [wisdomConfig, setWisdomConfig] = useState<LockscreenWisdomConfig>(() =>
     loadLockscreenWisdomConfig()
   );
+  const [extraReminders, setExtraReminders] = useState<ExtraReminderSettings>(() => {
+    const defaults: ExtraReminderSettings = {
+      sunriseWarning: false,
+      dhuhaReminder: true,
+      tahajudReminder: false,
+      dzikirPagiPetang: false,
+    };
+    try {
+      const raw = localStorage.getItem('extraRemindersConfig');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Partial<ExtraReminderSettings>;
+      return {
+        sunriseWarning: Boolean(parsed.sunriseWarning),
+        dhuhaReminder: parsed.dhuhaReminder ?? true,
+        tahajudReminder: Boolean(parsed.tahajudReminder),
+        dzikirPagiPetang: Boolean(parsed.dzikirPagiPetang),
+      };
+    } catch {
+      return defaults;
+    }
+  });
+  const [daysSinceBackup, setDaysSinceBackup] = useState<number | null>(() => getDaysSinceLastBackup());
 
   // Video / Audio coordination
   const [activeStream, setActiveStream] = useState<ActiveStreamSource | null>(null);
@@ -1039,57 +1065,150 @@ export default function App() {
     };
 
     const checkAlarms = (currentNow: Date) => {
-      if (!alarmsEnabled || !timings) return;
+      const anyExtraEnabled =
+        extraReminders.sunriseWarning ||
+        extraReminders.dhuhaReminder ||
+        extraReminders.tahajudReminder ||
+        extraReminders.dzikirPagiPetang;
+      if ((!alarmsEnabled && !anyExtraEnabled) || !timings) return;
+
       const todayKey = formatDateKey(currentNow);
       const nowSec = currentNow.getHours() * 3600 + currentNow.getMinutes() * 60 + currentNow.getSeconds();
+      const toSec = (hhmm: string) => {
+        const [h, m] = hhmm.split(':').map(Number);
+        return h * 3600 + m * 60;
+      };
 
-      for (const k of WAJIB_KEYS) {
-        const tStr = timings[k];
-        if (!isValidHHMM(tStr)) continue;
-        const [h, m] = tStr.split(':').map(Number);
-        const targetSec = h * 3600 + m * 60;
-        const lbl = PRAYER_LABELS.find((p) => p.key === k)?.label || k;
+      if (alarmsEnabled) {
+        for (const k of WAJIB_KEYS) {
+          const tStr = timings[k];
+          if (!isValidHHMM(tStr)) continue;
+          const targetSec = toSec(tStr);
+          const lbl = PRAYER_LABELS.find((p) => p.key === k)?.label || k;
 
-        const fireId = `${todayKey}:${k}`;
-        if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
-          markFired(todayKey, fireId);
-          pushAndRecord(`Waktu ${lbl} Telah Tiba`, `Sekarang pukul ${tStr} (${locationName}).`, 'adzan', fireId);
-          if (webSoundMode === 'adzan_file') playWebAdzan(lbl, false, k === 'Fajr');
-          else if (webSoundMode === 'chime') playGentleChime(adzanVolume);
+          const fireId = `${todayKey}:${k}`;
+          if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
+            markFired(todayKey, fireId);
+            pushAndRecord(`Waktu ${lbl} Telah Tiba`, `Sekarang pukul ${tStr} (${locationName}).`, 'adzan', fireId);
+            if (webSoundMode === 'adzan_file') playWebAdzan(lbl, false, k === 'Fajr');
+            else if (webSoundMode === 'chime') playGentleChime(adzanVolume);
+          }
+
+          if (preAdzanMinutes > 0) {
+            const preTargetSec = targetSec - preAdzanMinutes * 60;
+            const preId = `${todayKey}:pre:${k}:${preAdzanMinutes}`;
+            if (
+              preTargetSec >= 0 &&
+              nowSec >= preTargetSec &&
+              nowSec <= preTargetSec + 90 &&
+              !firedNotificationsRef.current.has(preId)
+            ) {
+              markFired(todayKey, preId);
+              pushAndRecord(
+                `${preAdzanMinutes} Menit Menuju ${lbl}`,
+                `Bersiap menunaikan sholat ${lbl} pukul ${tStr}.`,
+                'pre-adzan',
+                preId
+              );
+              if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+            }
+          }
         }
 
-        if (preAdzanMinutes > 0) {
-          const preTargetSec = targetSec - preAdzanMinutes * 60;
-          const preId = `${todayKey}:pre:${k}:${preAdzanMinutes}`;
-          if (
-            preTargetSec >= 0 &&
-            nowSec >= preTargetSec &&
-            nowSec <= preTargetSec + 90 &&
-            !firedNotificationsRef.current.has(preId)
-          ) {
-            markFired(todayKey, preId);
-            pushAndRecord(
-              `${preAdzanMinutes} Menit Menuju ${lbl}`,
-              `Bersiap menunaikan sholat ${lbl} pukul ${tStr}.`,
-              'pre-adzan',
-              preId
-            );
+        for (const k of NON_ADZAN_KEYS) {
+          const tStr = timings[k];
+          if (!isValidHHMM(tStr)) continue;
+          const targetSec = toSec(tStr);
+          const lbl = PRAYER_LABELS.find((p) => p.key === k)?.label || k;
+          const fireId = `${todayKey}:${k}`;
+          if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
+            markFired(todayKey, fireId);
+            pushAndRecord(`Pengingat ${lbl}`, `Masuk waktu ${lbl} (${tStr}).`, 'adzan', fireId);
             if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
           }
         }
       }
 
-      for (const k of NON_ADZAN_KEYS) {
-        const tStr = timings[k];
-        if (!isValidHHMM(tStr)) continue;
-        const [h, m] = tStr.split(':').map(Number);
-        const targetSec = h * 3600 + m * 60;
-        const lbl = PRAYER_LABELS.find((p) => p.key === k)?.label || k;
-        const fireId = `${todayKey}:${k}`;
-        if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
+      if (extraReminders.sunriseWarning && isValidHHMM(timings.Sunrise)) {
+        const warnSec = Math.max(0, toSec(timings.Sunrise) - 600);
+        const fireId = `${todayKey}:extra:sunriseWarning`;
+        if (nowSec >= warnSec && nowSec <= warnSec + 90 && !firedNotificationsRef.current.has(fireId)) {
           markFired(todayKey, fireId);
-          pushAndRecord(`Pengingat ${lbl}`, `Masuk waktu ${lbl} (${tStr}).`, 'adzan', fireId);
+          pushAndRecord(
+            'Menjelang Terbit (Akhir Waktu Subuh)',
+            `10 menit menuju Terbit (${timings.Sunrise}). Segera tunaikan Subuh jika belum.`,
+            'pre-adzan',
+            fireId
+          );
           if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+        }
+      }
+
+      if (extraReminders.dhuhaReminder && isValidHHMM(timings.Dhuha)) {
+        const dhuhaSec = toSec(timings.Dhuha);
+        const fireId = `${todayKey}:extra:dhuha`;
+        if (nowSec >= dhuhaSec && nowSec <= dhuhaSec + 90 && !firedNotificationsRef.current.has(fireId)) {
+          markFired(todayKey, fireId);
+          pushAndRecord(
+            'Waktu Sholat Dhuha',
+            `Masuk waktu Dhuha (${timings.Dhuha}). Sempatkan 2 rakaat Dhuha pagi ini.`,
+            'adzan',
+            fireId
+          );
+          if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+        }
+      }
+
+      if (extraReminders.tahajudReminder) {
+        let tahajudSec = 3 * 3600;
+        if (isValidHHMM(timings.Maghrib) && isValidHHMM(timings.Fajr)) {
+          const fajrSec = toSec(timings.Fajr);
+          const maghribSec = toSec(timings.Maghrib);
+          const nightDuration = fajrSec + 86400 - maghribSec;
+          tahajudSec = Math.round(fajrSec - nightDuration / 3);
+          if (tahajudSec < 0) tahajudSec += 86400;
+        }
+        const fireId = `${todayKey}:extra:tahajud`;
+        if (nowSec >= tahajudSec && nowSec <= tahajudSec + 90 && !firedNotificationsRef.current.has(fireId)) {
+          markFired(todayKey, fireId);
+          pushAndRecord(
+            'Sepertiga Malam (Waktu Tahajud)',
+            `Waktu utama Qiyamul Lail & doa mustajab sebelum Subuh${isValidHHMM(timings.Fajr) ? ` (${timings.Fajr})` : ''}.`,
+            'adzan',
+            fireId
+          );
+          if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+        }
+      }
+
+      if (extraReminders.dzikirPagiPetang) {
+        if (isValidHHMM(timings.Fajr)) {
+          const pagiSec = toSec(timings.Fajr) + 900;
+          const pagiId = `${todayKey}:extra:dzikirPagi`;
+          if (nowSec >= pagiSec && nowSec <= pagiSec + 90 && !firedNotificationsRef.current.has(pagiId)) {
+            markFired(todayKey, pagiId);
+            pushAndRecord(
+              'Waktunya Dzikir Pagi',
+              'Awali aktivitas dengan bacaan Dzikir Pagi di menu Panduan.',
+              'system',
+              pagiId
+            );
+            if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+          }
+        }
+        if (isValidHHMM(timings.Asr)) {
+          const petangSec = toSec(timings.Asr) + 900;
+          const petangId = `${todayKey}:extra:dzikirPetang`;
+          if (nowSec >= petangSec && nowSec <= petangSec + 90 && !firedNotificationsRef.current.has(petangId)) {
+            markFired(todayKey, petangId);
+            pushAndRecord(
+              'Waktunya Dzikir Petang',
+              'Luangkan sejenak untuk membaca Dzikir Petang di menu Panduan.',
+              'system',
+              petangId
+            );
+            if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+          }
         }
       }
     };
@@ -1118,7 +1237,7 @@ export default function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [adzanVolume, alarmsEnabled, initLocation, locationName, playWebAdzan, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
+  }, [adzanVolume, alarmsEnabled, extraReminders, initLocation, locationName, playWebAdzan, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
 
   // Derived minute-level hero & widget metrics
   const derived = useMemo(() => {
@@ -1607,6 +1726,26 @@ export default function App() {
     localStorage.setItem('alarmsEnabled', String(val));
   }, [showToast]);
 
+  const handleChangeExtraReminders = useCallback(
+    async (patch: Partial<ExtraReminderSettings>) => {
+      setExtraReminders((prev) => {
+        const next = { ...prev, ...patch };
+        try {
+          localStorage.setItem('extraRemindersConfig', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      showToast('Pengingat sunnah tambahan diperbarui');
+      if (Object.values(patch).some(Boolean)) {
+        const perm = await requestPushPermission();
+        setNotifPerm(perm);
+      }
+    },
+    [showToast]
+  );
+
   const handleTriggerInstantPush = useCallback(async (preset: 'adzan' | 'fasting' | 'kajian') => {
     const perm = await requestPushPermission();
     setNotifPerm(perm);
@@ -1913,17 +2052,53 @@ export default function App() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      markBackupExported();
+      setDaysSinceBackup(0);
       showToast('Cadangan data berhasil diunduh (.json)');
     } catch {
       showToast('Gagal membuat file cadangan.');
     }
   }, [showToast]);
 
+  const handleCopySyncCode = useCallback(async () => {
+    try {
+      const code = buildCompactSyncCode();
+      const ok = await copyTextSafe(code);
+      if (ok) {
+        markBackupExported();
+        setDaysSinceBackup(0);
+        showToast('Kode Sinkron disalin ke clipboard');
+      } else {
+        showToast('Gagal menyalin Kode Sinkron');
+      }
+    } catch {
+      showToast('Gagal membuat Kode Sinkron.');
+    }
+  }, [showToast]);
+
+  const handleRestoreSyncText = useCallback(
+    (rawText: string) => {
+      try {
+        const { restoredKeys } = restoreAppBackupJson(rawText);
+        markBackupExported();
+        showToast(`Memulihkan ${restoredKeys} data ibadah & pengaturan...`);
+        window.setTimeout(() => {
+          window.location.reload();
+        }, 650);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Kode sinkron atau JSON tidak valid.';
+        showToast(msg);
+      }
+    },
+    [showToast]
+  );
+
   const handleImportBackup = useCallback(
     async (file: File) => {
       try {
         const text = await file.text();
         const { restoredKeys } = restoreAppBackupJson(text);
+        markBackupExported();
         showToast(`Memulihkan ${restoredKeys} data ibadah & pengaturan...`);
         window.setTimeout(() => {
           window.location.reload();
@@ -2278,6 +2453,9 @@ export default function App() {
                   onStopAdzan={stopWebAdzan}
                   onExportBackup={handleExportBackup}
                   onImportBackup={handleImportBackup}
+                  daysSinceBackup={daysSinceBackup}
+                  onCopySyncCode={handleCopySyncCode}
+                  onRestoreSyncText={handleRestoreSyncText}
                   onToast={showToast}
                 />
               </div>
@@ -2482,6 +2660,8 @@ export default function App() {
           localStorage.setItem('preAdzanMinutes', String(mins));
           showToast(mins > 0 ? `Pengingat ${mins} menit sebelum sholat aktif` : 'Pengingat pra-adzan dimatikan');
         }}
+        extraReminders={extraReminders}
+        onChangeExtraReminders={handleChangeExtraReminders}
         onTriggerInstantPush={handleTriggerInstantPush}
         onMarkAllRead={() => {
           setPushHistory((prev) => {

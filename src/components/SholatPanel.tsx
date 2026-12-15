@@ -88,6 +88,9 @@ interface SholatPanelProps {
   onStopAdzan: () => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  daysSinceBackup?: number | null;
+  onCopySyncCode?: () => void;
+  onRestoreSyncText?: (rawText: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -122,6 +125,9 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   onStopAdzan,
   onExportBackup,
   onImportBackup,
+  daysSinceBackup = null,
+  onCopySyncCode,
+  onRestoreSyncText,
   onToast,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -130,6 +136,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
   const [showResults, setShowResults] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+  const [syncCodeDraft, setSyncCodeDraft] = useState('');
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
   const [githubRepo, setGithubRepo] = useState(() => localStorage.getItem('githubUpdateRepo') || '');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -695,6 +703,13 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
 
               {/* Data Backup & Restore Strip + In-App APK Update Checker */}
               <div className="space-y-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                {(daysSinceBackup === null || daysSinceBackup >= 7) && (
+                  <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                    {daysSinceBackup === null
+                      ? 'Belum pernah dicadangkan — simpan cadangan atau salin Kode Sinkron agar riwayat ibadah aman.'
+                      : `Cadangan terakhir ${daysSinceBackup} hari lalu — simpan ulang agar data terbaru tetap aman.`}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <span className="block text-xs text-slate-600 dark:text-slate-300 font-medium">
@@ -744,8 +759,59 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                       <Upload className="w-3.5 h-3.5" />
                       <span>Pulihkan</span>
                     </button>
+                    {onCopySyncCode && onRestoreSyncText && (
+                      <button
+                        type="button"
+                        onClick={() => setSyncPanelOpen((v) => !v)}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+                          syncPanelOpen
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Kode Sinkron</span>
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {syncPanelOpen && onCopySyncCode && onRestoreSyncText && (
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Pindah data antar perangkat tanpa file via Kode Sinkron (MC1)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onCopySyncCode}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin Kode Sinkron</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={syncCodeDraft}
+                      onChange={(e) => setSyncCodeDraft(e.target.value)}
+                      placeholder="Tempel Kode Sinkron (MC1:...) atau JSON cadangan di sini..."
+                      className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 font-mono"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={!syncCodeDraft.trim()}
+                        onClick={() => {
+                          onRestoreSyncText(syncCodeDraft);
+                        }}
+                        className="min-h-[34px] px-3.5 py-1 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-semibold"
+                      >
+                        Pulihkan Kode
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {updatePanelOpen && (
                   <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">

@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Calculator, Smartphone, Volume2 } from 'lucide-react';
-import { DOA_STEPS, DZIKIR_STEPS, SHOLAT_STEPS, TASBIH_ARAB, WUDHU_STEPS } from '../data/guides';
+import { Calculator, Check, Copy, RotateCcw, Smartphone, Sun, Sunset, Volume2 } from 'lucide-react';
+import {
+  DOA_HARIAN_STEPS,
+  DOA_STEPS,
+  DZIKIR_PAGI_STEPS,
+  DZIKIR_PETANG_STEPS,
+  DZIKIR_STEPS,
+  SHOLAT_STEPS,
+  TASBIH_ARAB,
+  WUDHU_STEPS,
+} from '../data/guides';
 
 export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
 export type DzikirSensitivity = 'high' | 'medium' | 'low';
@@ -127,7 +136,14 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   onChangeSensitivity,
   onToast,
 }) => {
-  const [mode, setMode] = useState<'wudhu' | 'sholat' | 'dzikir' | 'doa' | 'tasbih' | 'zakat'>('wudhu');
+  const [mode, setMode] = useState<
+    'wudhu' | 'sholat' | 'dzikir' | 'pagipetang' | 'doa' | 'doaharian' | 'tasbih' | 'zakat'
+  >('wudhu');
+  const [pagiPetangTime, setPagiPetangTime] = useState<'pagi' | 'petang'>(() =>
+    new Date().getHours() < 15 ? 'pagi' : 'petang'
+  );
+  const [ppCounts, setPpCounts] = useState<Record<string, number>>({});
+  const [copiedTitle, setCopiedTitle] = useState<string | null>(null);
   const [zakatType, setZakatType] = useState<'fitrah' | 'penghasilan' | 'maal'>('fitrah');
   const [fitrahJiwa, setFitrahJiwa] = useState(1);
   const [fitrahHargaBeras, setFitrahHargaBeras] = useState(15000);
@@ -170,11 +186,36 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     });
   };
 
+  const tapPagiPetangCard = (key: string, target: number) => {
+    onDzikirIncrement('tap');
+    setPpCounts((prev) => {
+      const cur = prev[key] || 0;
+      const next = cur < target ? cur + 1 : 0;
+      vibrate(next === target ? 110 : 28);
+      return { ...prev, [key]: next };
+    });
+  };
+
+  const copyGuideCard = (title: string, arab: string, latin: string, arti: string) => {
+    const parts = [title, arab, latin, arti].filter(Boolean);
+    navigator.clipboard
+      ?.writeText(parts.join('\n\n'))
+      .then(() => {
+        setCopiedTitle(title);
+        onToast('Bacaan berhasil disalin');
+        window.setTimeout(() => setCopiedTitle((cur) => (cur === title ? null : cur)), 1600);
+      })
+      .catch(() => onToast('Tidak dapat menyalin teks'));
+  };
+
   const intros: Record<typeof mode, string> = {
     wudhu: "Panduan Tata Cara Wudhu sesuai Al-Qur'an (QS. Al-Ma'idah: 6) dan Hadits Shahih.",
     sholat: "Panduan Tata Cara Sholat sesuai Al-Qur'an dan Sifat Sholat Nabi SAW (HR. Bukhari & Muslim).",
     dzikir: 'Urutan Dzikir Setelah Sholat Fardhu sesuai Sunnah & Hadits Shahih Rasulullah SAW.',
+    pagipetang:
+      'Dzikir Pagi (Ba’da Subuh hingga terbit/Dhuha) & Petang (Ba’da Ashar hingga Maghrib) lengkap dengan penghitung target bacaan.',
     doa: "Kumpulan Doa Penting Setelah Sholat sesuai Al-Qur'an dan Hadits Shahih.",
+    doaharian: 'Kumpulan Doa Harian Tematik untuk aktivitas sehari-hari sesuai Al-Qur’an dan Sunnah Shahih.',
     tasbih: 'Tasbih Digital tanpa jeda sentuhan, mendukung goyangan perangkat & tombol volume agar bisa berdzikir tanpa melihat layar.',
     zakat: 'Kalkulator Zakat Fitrah, Zakat Penghasilan/Profesi, dan Zakat Maal mengacu pada nisab 85 gram emas (BAZNAS).',
   };
@@ -198,19 +239,27 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
         ? SHOLAT_STEPS
         : mode === 'dzikir'
           ? DZIKIR_STEPS
-          : DOA_STEPS;
+          : mode === 'pagipetang'
+            ? pagiPetangTime === 'pagi'
+              ? DZIKIR_PAGI_STEPS
+              : DZIKIR_PETANG_STEPS
+            : mode === 'doaharian'
+              ? DOA_HARIAN_STEPS
+              : DOA_STEPS;
 
   const handsFreeActive = dzikirMotionEnabled || dzikirVolumeEnabled;
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
         {(
           [
             { id: 'wudhu', label: 'Wudhu' },
             { id: 'sholat', label: 'Sholat' },
             { id: 'dzikir', label: 'Dzikir' },
-            { id: 'doa', label: 'Doa' },
+            { id: 'pagipetang', label: 'Pagi/Petang' },
+            { id: 'doa', label: 'Doa Sholat' },
+            { id: 'doaharian', label: 'Doa Harian' },
             { id: 'tasbih', label: 'Tasbih' },
             { id: 'zakat', label: 'Zakat' },
           ] as const
@@ -219,7 +268,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             key={tab.id}
             type="button"
             onClick={() => setMode(tab.id)}
-            className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
+            className={`min-h-[40px] px-1 rounded-lg text-[11px] font-bold transition-colors leading-tight ${
               mode === tab.id
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -231,6 +280,48 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
       </div>
 
       <p className="text-xs text-slate-500 dark:text-slate-400">{intros[mode]}</p>
+
+      {mode === 'pagipetang' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPagiPetangTime('pagi')}
+              className={`min-h-[38px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                pagiPetangTime === 'pagi'
+                  ? 'bg-amber-500 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5" />
+              <span>Dzikir Pagi</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPagiPetangTime('petang')}
+              className={`min-h-[38px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                pagiPetangTime === 'petang'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Sunset className="w-3.5 h-3.5" />
+              <span>Dzikir Petang</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPpCounts({});
+              onToast('Hitungan dzikir pagi/petang direset');
+            }}
+            className="min-h-[36px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Semua</span>
+          </button>
+        </div>
+      )}
 
       {mode === 'tasbih' ? (
         <div className="space-y-4">
@@ -716,13 +807,30 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                     </span>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{s.title}</h3>
                   </div>
-                  <span
-                    className={`text-[11px] font-semibold shrink-0 ${
-                      s.type === 'rukun' ? 'text-amber-700 dark:text-amber-400' : 'text-sky-700 dark:text-sky-400'
-                    }`}
-                  >
-                    {s.badge}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {s.arab && (
+                      <button
+                        type="button"
+                        onClick={() => copyGuideCard(s.title, s.arab, s.latin, s.arti)}
+                        aria-label={`Salin bacaan ${s.title}`}
+                        className="min-h-[30px] px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1"
+                      >
+                        {copiedTitle === s.title ? (
+                          <Check className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span className="hidden sm:inline">{copiedTitle === s.title ? 'Tersalin' : 'Salin'}</span>
+                      </button>
+                    )}
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        s.type === 'rukun' ? 'text-amber-700 dark:text-amber-400' : 'text-sky-700 dark:text-sky-400'
+                      }`}
+                    >
+                      {s.badge}
+                    </span>
+                  </div>
                 </div>
 
                 {s.svg && (
@@ -745,6 +853,40 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                     {s.arti && <div className="text-xs text-slate-600 dark:text-slate-400">{s.arti}</div>}
                   </div>
                 )}
+
+                {typeof s.repeatTarget === 'number' && s.repeatTarget > 0 && (() => {
+                  const ppKey = `${pagiPetangTime}:${s.title}`;
+                  const countVal = ppCounts[ppKey] || 0;
+                  const done = countVal >= s.repeatTarget;
+                  return (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => tapPagiPetangCard(ppKey, s.repeatTarget!)}
+                        className={`flex-1 min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-bold tabular-nums flex items-center justify-between gap-2 transition-all active:scale-[0.98] ${
+                          done
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                        }`}
+                      >
+                        <span>{done ? 'Selesai Dibaca' : 'Ketuk Hitung Bacaan'}</span>
+                        <span>
+                          {countVal} / {s.repeatTarget}x
+                        </span>
+                      </button>
+                      {countVal > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPpCounts((prev) => ({ ...prev, [ppKey]: 0 }))}
+                          aria-label={`Reset hitungan ${s.title}`}
+                          className="min-h-[42px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {s.hasCounter && (
                   <div className="flex flex-wrap gap-2">

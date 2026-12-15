@@ -416,6 +416,20 @@ export async function getCachedSurahIds(): Promise<Set<number>> {
   }
 }
 
+export async function getAllCachedSurahs(): Promise<SurahDetail[]> {
+  try {
+    const db = await openQuranDB();
+    const rows = await new Promise<SurahDetail[]>((r) => {
+      const rq = db.transaction('surahs', 'readonly').objectStore('surahs').getAll();
+      rq.onsuccess = () => r((rq.result as SurahDetail[]) || []);
+      rq.onerror = () => r([]);
+    });
+    return rows.sort((a, b) => a.nomor - b.nomor);
+  } catch {
+    return [];
+  }
+}
+
 function openAdzanDB(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     if (!('indexedDB' in window)) return rej(new Error('No IndexedDB'));
@@ -509,6 +523,7 @@ const BACKUP_KEYS = [
   'dailyIbadahLog',
   HISTORY_STORAGE_KEY,
   'quranLastRead',
+  'quranFavoriteAyats',
   'quranCompletedJuz',
   'quranJuzProgress',
   'quranLastJuzNum',
@@ -526,12 +541,39 @@ const BACKUP_KEYS = [
   'preAdzanMinutes',
   'webSoundMode',
   'adzanVolume',
+  'extraRemindersConfig',
   'savedLocation',
   'githubUpdateRepo',
   'customKajianList',
+  'savedKajianVideos',
+  'pinnedTvIds',
   'pushNotifHistory',
   'lockscreenWisdomConfig',
 ] as const;
+
+export const LAST_BACKUP_STORAGE_KEY = 'lastBackupAt';
+
+export function markBackupExported(): number {
+  const now = Date.now();
+  try {
+    localStorage.setItem(LAST_BACKUP_STORAGE_KEY, String(now));
+  } catch {
+    // ignore
+  }
+  return now;
+}
+
+export function getDaysSinceLastBackup(): number | null {
+  try {
+    const raw = localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+    if (!raw) return null;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= 0) return null;
+    return Math.floor((Date.now() - ts) / 86_400_000);
+  } catch {
+    return null;
+  }
+}
 
 export function buildAppBackupJson(): string {
   const data: Record<string, string> = {};
@@ -551,8 +593,40 @@ export function buildAppBackupJson(): string {
   );
 }
 
+export function buildCompactSyncCode(): string {
+  const data: Record<string, string> = {};
+  for (const key of BACKUP_KEYS) {
+    const val = localStorage.getItem(key);
+    if (val !== null) data[key] = val;
+  }
+  const raw = JSON.stringify({
+    app: 'Muslim Companion',
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    data,
+  });
+  const bytes = new TextEncoder().encode(raw);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return `MC1:${btoa(bin)}`;
+}
+
 export function restoreAppBackupJson(rawText: string): { restoredKeys: number } {
-  const parsed = JSON.parse(rawText) as {
+  let jsonText = rawText.trim();
+  if (jsonText.startsWith('MC1:')) {
+    try {
+      const b64 = jsonText.slice(4).trim();
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      jsonText = new TextDecoder().decode(bytes);
+    } catch {
+      throw new Error('Kode sinkron tidak valid atau rusak.');
+    }
+  }
+  const parsed = JSON.parse(jsonText) as {
     app?: string;
     data?: Record<string, unknown>;
   };

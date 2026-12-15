@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
 import type {
+  ExtraReminderSettings,
   LockscreenWisdomConfig,
   PushNotificationEntry,
   WisdomFilterMode,
@@ -44,6 +45,8 @@ interface PushNotificationDrawerProps {
   onRequestPermission: () => void;
   onToggleAlarms: (val: boolean) => void;
   onChangePreAdzan: (mins: number) => void;
+  extraReminders: ExtraReminderSettings;
+  onChangeExtraReminders: (patch: Partial<ExtraReminderSettings>) => void;
   onTriggerInstantPush: (preset: 'adzan' | 'fasting' | 'kajian') => void;
   onMarkAllRead: () => void;
   onClearHistory: () => void;
@@ -118,6 +121,8 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onRequestPermission,
   onToggleAlarms,
   onChangePreAdzan,
+  extraReminders,
+  onChangeExtraReminders,
   onTriggerInstantPush,
   onMarkAllRead,
   onClearHistory,
@@ -501,6 +506,56 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                 <option value={10}>10 menit sebelum</option>
                 <option value={15}>15 menit sebelum</option>
               </select>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Pengingat Sunnah &amp; Ibadah Tambahan
+              </div>
+              {(
+                [
+                  {
+                    key: 'sunriseWarning',
+                    label: 'Akhir Subuh (10 mnt sebelum Terbit)',
+                    desc: 'Pengingat lembut sebelum waktu Subuh berakhir',
+                  },
+                  {
+                    key: 'dhuhaReminder',
+                    label: 'Waktu Sholat Dhuha',
+                    desc: 'Notifikasi saat masuk awal waktu Dhuha',
+                  },
+                  {
+                    key: 'tahajudReminder',
+                    label: 'Sepertiga Malam (Tahajud)',
+                    desc: 'Otomatis dihitung dari jeda Maghrib ke Subuh',
+                  },
+                  {
+                    key: 'dzikirPagiPetang',
+                    label: 'Dzikir Pagi & Petang',
+                    desc: '15 menit setelah Subuh & setelah Ashar',
+                  },
+                ] as const
+              ).map((item) => (
+                <label
+                  key={item.key}
+                  className="flex items-center justify-between gap-3 cursor-pointer py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      {item.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.desc}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={extraReminders[item.key]}
+                    onChange={(e) => onChangeExtraReminders({ [item.key]: e.target.checked })}
+                    className="w-4 h-4 accent-emerald-600 shrink-0"
+                  />
+                </label>
+              ))}
             </div>
           </div>
 

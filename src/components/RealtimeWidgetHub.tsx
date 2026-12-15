@@ -27,7 +27,7 @@ import type {
   WidgetThemeMode,
 } from '../types/app';
 import { DAYS_ID, getHijriDate, getPasaran } from '../utils/hijriCalendar';
-import { isNativeAndroidApk } from '../utils/notifications';
+import { copyTextSafe, isNativeAndroidApk } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
 import { getMonthlyIbadahStats, getWeeklyIbadahStats } from '../utils/storage';
 import { useLiveClock } from '../utils/useLiveClock';
@@ -142,6 +142,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
     const [widgetSizePreview, setWidgetSizePreview] = useState<'4x3' | '4x1'>('4x3');
     const [monthlyModalOpen, setMonthlyModalOpen] = useState(false);
+    const [copiedReport, setCopiedReport] = useState(false);
     const [reportCursor, setReportCursor] = useState(() => {
       const d = new Date();
       return { year: d.getFullYear(), month: d.getMonth() };
@@ -967,7 +968,28 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     1-2 Wajib
                   </span>
                 </div>
-                <span className="tabular-nums">Menyimpan riwayat 90 hari</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const summary = [
+                      `Laporan Ibadah Bulan ${monthlyStats.monthLabel} — Muslim Companion`,
+                      `• Sholat Wajib: ${monthlyStats.totalWajibDone}/${monthlyStats.totalWajibPossible} waktu`,
+                      `• Hari Penuh (5/5): ${monthlyStats.perfectDays} hari`,
+                      `• Amalan Sunnah: ${monthlyStats.totalSunnah}x`,
+                      `• Total Dzikir: ${monthlyStats.totalDzikir.toLocaleString('id-ID')}x`,
+                      `• Tilawah Tercatat: ${monthlyStats.totalQuranRead} ayat/sesi`,
+                    ].join('\n');
+                    const ok = await copyTextSafe(summary);
+                    if (ok) {
+                      setCopiedReport(true);
+                      window.setTimeout(() => setCopiedReport(false), 2000);
+                    }
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{copiedReport ? 'Tersalin!' : 'Salin Ringkasan'}</span>
+                </button>
               </div>
             </div>
           </div>

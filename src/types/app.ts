@@ -101,6 +101,21 @@ export interface LastReadItem {
   ayat: number;
 }
 
+export interface FavoriteAyatItem {
+  nomor: number;
+  namaLatin: string;
+  ayat: number;
+  snippet?: string;
+  savedAt: number;
+}
+
+export interface ExtraReminderSettings {
+  sunriseWarning: boolean;
+  dhuhaReminder: boolean;
+  tahajudReminder: boolean;
+  dzikirPagiPetang: boolean;
+}
+
 export interface TvChannel {
   id: string;
   name: string;

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Play, RefreshCw, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Eye, EyeOff, Play, RefreshCw, Star, Trash2 } from 'lucide-react';
 import { ISLAMIC_TV_CHANNELS, parseM3uPlaylist, parseYouTubeOrStreamUrl } from '../data/tvChannels';
 import type { SavedKajianVideo, TvChannel } from '../types/app';
 
@@ -38,6 +38,14 @@ export const KajianPanel: React.FC<KajianPanelProps> = React.memo(({
   const [filterCat, setFilterCat] = useState<'all' | 'haramain' | 'indonesia' | 'global'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [hideDead, setHideDead] = useState(() => localStorage.getItem('hideDeadTv') === 'true');
+  const [pinnedTvIds, setPinnedTvIds] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('pinnedTvIds') || '[]');
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [syncing, setSyncing] = useState(false);
 
   const [savedVideos, setSavedVideos] = useState<SavedKajianVideo[]>(() => {
@@ -119,13 +127,32 @@ export const KajianPanel: React.FC<KajianPanelProps> = React.memo(({
     onPlayCustomUrl(title, raw, 0);
   };
 
+  const pinnedSet = useMemo(() => new Set(pinnedTvIds), [pinnedTvIds]);
+
+  const togglePinChannel = (ch: TvChannel) => {
+    setPinnedTvIds((prev) => {
+      const exists = prev.includes(ch.id);
+      const next = exists ? prev.filter((id) => id !== ch.id) : [ch.id, ...prev];
+      try {
+        localStorage.setItem('pinnedTvIds', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      onToast(exists ? `${ch.name} dilepas dari sematan` : `${ch.name} disematkan ke atas`);
+      return next;
+    });
+  };
+
   const q = searchQuery.trim().toLowerCase();
-  const filteredChannels = channels.filter((ch) => {
-    if (hideDead && deadTvIds.has(ch.id) && ch.id !== activeTvId) return false;
-    const catOk = filterCat === 'all' || ch.cat === filterCat;
-    const qOk = !q || ch.name.toLowerCase().includes(q) || ch.sub.toLowerCase().includes(q);
-    return catOk && qOk;
-  });
+  const filteredChannels = useMemo(() => {
+    const matched = channels.filter((ch) => {
+      if (hideDead && deadTvIds.has(ch.id) && ch.id !== activeTvId) return false;
+      const catOk = filterCat === 'all' || ch.cat === filterCat;
+      const qOk = !q || ch.name.toLowerCase().includes(q) || ch.sub.toLowerCase().includes(q);
+      return catOk && qOk;
+    });
+    return [...matched].sort((a, b) => (pinnedSet.has(b.id) ? 1 : 0) - (pinnedSet.has(a.id) ? 1 : 0));
+  }, [activeTvId, channels, deadTvIds, filterCat, hideDead, pinnedSet, q]);
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
@@ -224,39 +251,61 @@ export const KajianPanel: React.FC<KajianPanelProps> = React.memo(({
               filteredChannels.map((ch) => {
                 const isAct = ch.id === activeTvId;
                 const isDead = deadTvIds.has(ch.id) && !isAct;
+                const isPinned = pinnedSet.has(ch.id);
                 return (
-                  <button
+                  <div
                     key={ch.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveSavedIdx(null);
-                      onPlayChannel(ch, 0);
-                    }}
-                    className={`p-3.5 rounded-xl border text-left space-y-1.5 transition-colors ${
+                    className={`relative rounded-xl border transition-colors flex items-stretch ${
                       isAct
                         ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500'
                         : isDead
                           ? 'bg-slate-50/40 dark:bg-slate-800/20 border-dashed border-slate-300 dark:border-slate-700 opacity-60'
-                          : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40'
+                          : isPinned
+                            ? 'bg-amber-50/50 dark:bg-amber-950/20 border-amber-300/80 dark:border-amber-700/60 hover:border-emerald-500/40'
+                            : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-500 dark:text-slate-400">{ch.badge}</span>
-                      <span
-                        className={`font-bold ${
-                          isAct
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : isDead
-                              ? 'text-rose-500'
-                              : 'text-slate-500'
-                        }`}
-                      >
-                        {isAct ? 'Sedang Diputar' : isDead ? 'Offline' : 'LIVE'}
-                      </span>
-                    </div>
-                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">{ch.name}</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{ch.sub}</div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSavedIdx(null);
+                        onPlayChannel(ch, 0);
+                      }}
+                      className="flex-1 min-w-0 p-3.5 pr-11 text-left space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-[11px] gap-2">
+                        <span className="font-semibold text-slate-500 dark:text-slate-400 truncate">
+                          {isPinned ? `★ ${ch.badge}` : ch.badge}
+                        </span>
+                        <span
+                          className={`font-bold shrink-0 ${
+                            isAct
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : isDead
+                                ? 'text-rose-500'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {isAct ? 'Sedang Diputar' : isDead ? 'Offline' : 'LIVE'}
+                        </span>
+                      </div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">{ch.name}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{ch.sub}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePinChannel(ch)}
+                      aria-label={isPinned ? `Lepas sematan ${ch.name}` : `Sematkan ${ch.name}`}
+                      title={isPinned ? 'Lepas sematan saluran' : 'Sematkan saluran ke paling atas'}
+                      className={`absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                        isPinned
+                          ? 'text-amber-500 bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200/80'
+                          : 'text-slate-400 hover:text-amber-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${isPinned ? 'fill-current' : ''}`} />
+                    </button>
+                  </div>
                 );
               })
             )}
