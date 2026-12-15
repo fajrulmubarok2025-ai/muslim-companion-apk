@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { ArrowLeftRight, ExternalLink, Maximize2, RefreshCw, X } from 'lucide-react';
+import { ArrowLeftRight, ExternalLink, Headphones, Maximize2, RefreshCw, Timer, X } from 'lucide-react';
 import type { ActiveStreamSource } from '../types/app';
 import { openExternalUrlSafe } from '../utils/notifications';
 
@@ -26,9 +26,31 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
   onClearDead,
 }) => {
   const [miniLeft, setMiniLeft] = useState(false);
+  const [audioOnly, setAudioOnly] = useState(false);
+  const [sleepMinutesLeft, setSleepMinutesLeft] = useState<number | null>(null);
   const [errorBox, setErrorBox] = useState<{ title: string; msg: string; externalUrl?: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+
+  useEffect(() => {
+    if (!stream) {
+      setAudioOnly(false);
+      setSleepMinutesLeft(null);
+    }
+  }, [stream]);
+
+  useEffect(() => {
+    if (sleepMinutesLeft === null) return;
+    if (sleepMinutesLeft <= 0) {
+      setSleepMinutesLeft(null);
+      onClose();
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setSleepMinutesLeft((m) => (m !== null ? m - 1 : null));
+    }, 60000);
+    return () => window.clearTimeout(id);
+  }, [sleepMinutesLeft, onClose]);
 
   useEffect(() => {
     if (hlsRef.current) {
@@ -201,7 +223,37 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
               {stream.title}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAudioOnly((v) => !v)}
+              aria-pressed={audioOnly}
+              className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                audioOnly
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>Audio Saja</span>
+            </button>
+            <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 px-2 min-h-[38px]">
+              <Timer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <select
+                aria-label="Timer tidur kajian"
+                value={sleepMinutesLeft === null ? '0' : String(sleepMinutesLeft)}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setSleepMinutesLeft(v > 0 ? v : null);
+                }}
+                className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
+              >
+                <option value="0">Timer: Off</option>
+                <option value="15">15 mnt</option>
+                <option value="30">30 mnt</option>
+                <option value="60">60 mnt</option>
+              </select>
+            </div>
             {totalServers > 1 && (
               <button
                 type="button"
@@ -233,7 +285,37 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
         </div>
       )}
 
-      <div className="w-full aspect-video bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
+      {!isMini && audioOnly && !errorBox && (
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Headphones className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                Mode Audio Saja Aktif
+                {sleepMinutesLeft !== null ? ` · Tutup otomatis dalam ${sleepMinutesLeft} mnt` : ''}
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 truncate">{stream.title}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAudioOnly(false)}
+            className="min-h-[34px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0"
+          >
+            Tampilkan Video
+          </button>
+        </div>
+      )}
+
+      <div
+        className={
+          !isMini && audioOnly && !errorBox
+            ? 'h-0 overflow-hidden opacity-0 pointer-events-none'
+            : 'w-full aspect-video bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center'
+        }
+      >
         {errorBox ? (
           <div className="p-4 text-center space-y-2.5">
             <div className="text-sm font-bold text-amber-400">{errorBox.title}</div>

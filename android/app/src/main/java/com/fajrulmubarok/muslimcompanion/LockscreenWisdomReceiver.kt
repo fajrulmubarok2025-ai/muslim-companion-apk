@@ -30,6 +30,7 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
                     theme = cfg.theme
                 )
                 NotificationHelper.syncLockscreenWisdom(context)
+                WisdomHomeWidgetProvider.updateAllWidgets(context)
                 context.sendBroadcast(
                     Intent(ACTION_WISDOM_OFFSET_CHANGED).apply {
                         setPackage(context.packageName)
@@ -52,6 +53,7 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
             }
             ACTION_ROTATE_WISDOM -> {
                 NotificationHelper.syncLockscreenWisdom(context)
+                WisdomHomeWidgetProvider.updateAllWidgets(context)
             }
         }
     }

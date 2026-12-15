@@ -1,4 +1,12 @@
-import type { PrayerTimings, PushNotificationEntry, WidgetThemeMode, WisdomThemeMode } from '../types/app';
+import type {
+  ExtraReminderSettings,
+  PrayerSoundOverrides,
+  PrayerTimings,
+  PushNotificationEntry,
+  TasbihSoundStyle,
+  WidgetThemeMode,
+  WisdomThemeMode,
+} from '../types/app';
 
 interface AndroidBridgeApi {
   isAndroidApk?: () => boolean;
@@ -107,7 +115,7 @@ export function playGentleChime(volume = 1): void {
   }
 }
 
-export function playDzikirTick(milestone = false): void {
+export function playDzikirTick(milestone = false, style: TasbihSoundStyle = 'wood'): void {
   try {
     const ctx = getAudioCtx();
     if (!ctx) return;
@@ -129,16 +137,40 @@ export function playDzikirTick(milestone = false): void {
     }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1040, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(620, ctx.currentTime + 0.035);
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.1, ctx.currentTime + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.045);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.05);
+    if (style === 'bell') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1320, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.07);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.09, ctx.currentTime + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.095);
+    } else if (style === 'soft') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(420, ctx.currentTime + 0.03);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.06, ctx.currentTime + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.04);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.045);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1040, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(620, ctx.currentTime + 0.035);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.1, ctx.currentTime + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.045);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.05);
+    }
   } catch {
     // ignore audio block
   }
@@ -290,6 +322,8 @@ export function syncNativeAndroidSchedule(payload: {
   webSoundMode?: 'adzan_file' | 'chime' | 'silent';
   adzanVolume?: number;
   widgetTheme?: WidgetThemeMode;
+  extraReminders?: ExtraReminderSettings;
+  prayerSoundOverrides?: PrayerSoundOverrides;
   timings: PrayerTimings | null;
   monthlyDays?: Record<string, PrayerTimings> | null;
 }): void {

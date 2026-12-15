@@ -79,6 +79,20 @@
         </receiver>
 
         <receiver
+            android:name=".WisdomHomeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_wisdom_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_NEXT_WISDOM_WIDGET" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/wisdom_widget_info" />
+        </receiver>
+
+        <receiver
             android:name="androidx.media.session.MediaButtonReceiver"
             android:exported="true">
             <intent-filter>

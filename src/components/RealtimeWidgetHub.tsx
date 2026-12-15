@@ -11,7 +11,10 @@ import {
   Copy,
   Droplets,
   Flame,
+  ImageDown,
   LayoutGrid,
+  Minus,
+  Plus,
   RefreshCw,
   Smartphone,
   Wind,
@@ -22,6 +25,7 @@ import type {
   DailyIbadahState,
   LockscreenWisdomConfig,
   PrayerTimings,
+  QadhaPuasaTracker,
   SunnahIbadahKey,
   WajibPrayerKey,
   WidgetThemeMode,
@@ -49,6 +53,8 @@ interface RealtimeWidgetHubProps {
   onRefreshWeather: () => void;
   onTogglePrayerDone: (key: WajibPrayerKey) => void;
   onToggleSunnahDone: (key: SunnahIbadahKey) => void;
+  qadhaTracker: QadhaPuasaTracker;
+  onChangeQadha: (next: QadhaPuasaTracker) => void;
   onOpenPushCenter: () => void;
   onSyncHomeWidget: () => void;
   wisdomConfig: LockscreenWisdomConfig;
@@ -69,7 +75,8 @@ const WAJIB_LIST: Array<{ key: WajibPrayerKey; label: string }> = [
 const SUNNAH_LIST: Array<{ key: SunnahIbadahKey; label: string }> = [
   { key: 'dhuha', label: 'Sholat Dhuha' },
   { key: 'tahajud', label: 'Tahajud' },
-  { key: 'rawatib', label: 'Sunnah Rawatib' },
+  { key: 'rawatib', label: 'Rawatib' },
+  { key: 'sedekah', label: 'Sedekah Harian' },
 ];
 
 const WIDGET_THEME_OPTIONS: Array<{
@@ -131,6 +138,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onRefreshWeather,
     onTogglePrayerDone,
     onToggleSunnahDone,
+    qadhaTracker,
+    onChangeQadha,
     onOpenPushCenter,
     onSyncHomeWidget,
     wisdomConfig,
@@ -388,7 +397,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           </div>
 
           {/* Sunnah Quick Toggles */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {SUNNAH_LIST.map((s) => {
               const active = Boolean(dailyIbadah.sunnahDone?.[s.key]);
               return (
@@ -396,7 +405,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   key={s.key}
                   type="button"
                   onClick={() => onToggleSunnahDone(s.key)}
-                  className={`flex-1 min-w-[96px] min-h-[36px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[36px] px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     active
                       ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 text-amber-800 dark:text-amber-300'
                       : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -411,6 +420,55 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 </button>
               );
             })}
+          </div>
+
+          {/* Qadha Puasa Debt Tracker */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/70 dark:border-slate-800 text-[11px]">
+            <div className="min-w-0">
+              <span className="font-bold text-slate-800 dark:text-slate-200">
+                Qadha Puasa:{' '}
+                <span className="tabular-nums text-emerald-700 dark:text-emerald-400">
+                  {qadhaTracker.remaining > 0 ? `Sisa ${qadhaTracker.remaining} hari` : 'Lunas'}
+                </span>
+              </span>
+              {qadhaTracker.completed > 0 && (
+                <span className="text-slate-500 dark:text-slate-400 tabular-nums ml-1.5">
+                  ({qadhaTracker.completed} dibayar)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={qadhaTracker.remaining <= 0}
+                onClick={() =>
+                  onChangeQadha({
+                    remaining: Math.max(0, qadhaTracker.remaining - 1),
+                    completed: qadhaTracker.completed + 1,
+                    updatedAt: Date.now(),
+                  })
+                }
+                className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 disabled:opacity-40 text-white font-semibold inline-flex items-center gap-1"
+              >
+                <Minus className="w-3 h-3" />
+                <span>Bayar 1</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeQadha({
+                    ...qadhaTracker,
+                    remaining: qadhaTracker.remaining + 1,
+                    updatedAt: Date.now(),
+                  })
+                }
+                aria-label="Tambah hutang qadha puasa"
+                className="min-h-[30px] px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-0.5"
+              >
+                <Plus className="w-3 h-3" />
+                <span>1</span>
+              </button>
+            </div>
           </div>
 
           {/* 7-Day Worship Streak Strip + Monthly Report Button */}
@@ -968,28 +1026,96 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     1-2 Wajib
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const summary = [
-                      `Laporan Ibadah Bulan ${monthlyStats.monthLabel} — Muslim Companion`,
-                      `• Sholat Wajib: ${monthlyStats.totalWajibDone}/${monthlyStats.totalWajibPossible} waktu`,
-                      `• Hari Penuh (5/5): ${monthlyStats.perfectDays} hari`,
-                      `• Amalan Sunnah: ${monthlyStats.totalSunnah}x`,
-                      `• Total Dzikir: ${monthlyStats.totalDzikir.toLocaleString('id-ID')}x`,
-                      `• Tilawah Tercatat: ${monthlyStats.totalQuranRead} ayat/sesi`,
-                    ].join('\n');
-                    const ok = await copyTextSafe(summary);
-                    if (ok) {
-                      setCopiedReport(true);
-                      window.setTimeout(() => setCopiedReport(false), 2000);
-                    }
-                  }}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedReport ? 'Tersalin!' : 'Salin Ringkasan'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 960;
+                      canvas.height = 600;
+                      const ctx = canvas.getContext('2d');
+                      if (!ctx) return;
+
+                      const grad = ctx.createLinearGradient(0, 0, 960, 600);
+                      grad.addColorStop(0, '#064e3b');
+                      grad.addColorStop(1, '#0f172a');
+                      ctx.fillStyle = grad;
+                      ctx.fillRect(0, 0, 960, 600);
+
+                      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+                      ctx.lineWidth = 3;
+                      ctx.strokeRect(36, 36, 888, 528);
+
+                      ctx.fillStyle = '#a7f3d0';
+                      ctx.font = 'bold 22px sans-serif';
+                      ctx.fillText('MUSLIM COMPANION · LAPORAN IBADAH BULANAN', 68, 96);
+
+                      ctx.fillStyle = '#ffffff';
+                      ctx.font = 'bold 40px sans-serif';
+                      ctx.fillText(monthlyStats.monthLabel, 68, 152);
+
+                      const metrics = [
+                        { label: 'Sholat Wajib', val: `${monthlyStats.totalWajibDone}/${monthlyStats.totalWajibPossible}` },
+                        { label: 'Hari Penuh (5/5)', val: `${monthlyStats.perfectDays} hari` },
+                        { label: 'Amalan Sunnah', val: `${monthlyStats.totalSunnah}x` },
+                        { label: 'Total Dzikir', val: `${monthlyStats.totalDzikir.toLocaleString('id-ID')}x` },
+                      ];
+
+                      metrics.forEach((m, idx) => {
+                        const x = 68 + (idx % 2) * 425;
+                        const y = 215 + Math.floor(idx / 2) * 145;
+                        ctx.fillStyle = 'rgba(255,255,255,0.09)';
+                        ctx.fillRect(x, y, 395, 118);
+                        ctx.fillStyle = '#a7f3d0';
+                        ctx.font = 'bold 20px sans-serif';
+                        ctx.fillText(m.label, x + 24, y + 42);
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = 'bold 36px sans-serif';
+                        ctx.fillText(m.val, x + 24, y + 92);
+                      });
+
+                      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+                      ctx.font = '20px sans-serif';
+                      ctx.fillText(`Tilawah tercatat: ${monthlyStats.totalQuranRead} ayat/sesi · ${locationName}`, 68, 530);
+
+                      canvas.toBlob((blob) => {
+                        if (!blob) return;
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `laporan-ibadah-${reportCursor.year}-${String(reportCursor.month + 1).padStart(2, '0')}.png`;
+                        a.click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1500);
+                      }, 'image/png');
+                    }}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ImageDown className="w-3.5 h-3.5" />
+                    <span>Unduh Kartu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const summary = [
+                        `Laporan Ibadah Bulan ${monthlyStats.monthLabel} — Muslim Companion`,
+                        `• Sholat Wajib: ${monthlyStats.totalWajibDone}/${monthlyStats.totalWajibPossible} waktu`,
+                        `• Hari Penuh (5/5): ${monthlyStats.perfectDays} hari`,
+                        `• Amalan Sunnah: ${monthlyStats.totalSunnah}x`,
+                        `• Total Dzikir: ${monthlyStats.totalDzikir.toLocaleString('id-ID')}x`,
+                        `• Tilawah Tercatat: ${monthlyStats.totalQuranRead} ayat/sesi`,
+                      ].join('\n');
+                      const ok = await copyTextSafe(summary);
+                      if (ok) {
+                        setCopiedReport(true);
+                        window.setTimeout(() => setCopiedReport(false), 2000);
+                      }
+                    }}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedReport ? 'Tersalin!' : 'Salin Ringkasan'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

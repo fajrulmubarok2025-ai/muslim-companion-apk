@@ -30,8 +30,22 @@ data class StoredPrayerSchedule(
     val dzuhur: String,
     val ashar: String,
     val maghrib: String,
-    val isya: String
-)
+    val isya: String,
+    val sunriseWarning: Boolean = false,
+    val dhuhaReminder: Boolean = false,
+    val tahajudReminder: Boolean = false,
+    val dzikirPagiPetang: Boolean = false,
+    val fastingH1Reminder: Boolean = false,
+    val prayerSoundOverrides: Map<String, String> = emptyMap()
+) {
+    fun resolvedSoundModeFor(prayerKey: String): String {
+        val override = prayerSoundOverrides[prayerKey]
+        if (override != null && override != "default" && override.isNotBlank()) {
+            return override
+        }
+        return webSoundMode
+    }
+}
 
 data class NextPrayerEntry(
     val key: String,
@@ -230,6 +244,16 @@ object PrayerStorage {
             val lat = if (obj.has("lat") && !obj.isNull("lat")) obj.optDouble("lat") else null
             val lon = if (obj.has("lon") && !obj.isNull("lon")) obj.optDouble("lon") else null
 
+            val extraObj = obj.optJSONObject("extraReminders")
+            val overridesObj = obj.optJSONObject("prayerSoundOverrides")
+            val overridesMap = mutableMapOf<String, String>()
+            if (overridesObj != null) {
+                for (k in listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")) {
+                    val v = overridesObj.optString(k, "")
+                    if (v.isNotBlank()) overridesMap[k] = v
+                }
+            }
+
             StoredPrayerSchedule(
                 locationName = obj.optString("locationName", "Muslim Companion"),
                 timezoneLabel = obj.optString("timezoneLabel", ""),
@@ -250,11 +274,49 @@ object PrayerStorage {
                 dzuhur = timings.optString("Dhuhr", "--:--"),
                 ashar = timings.optString("Asr", "--:--"),
                 maghrib = timings.optString("Maghrib", "--:--"),
-                isya = timings.optString("Isha", "--:--")
+                isya = timings.optString("Isha", "--:--"),
+                sunriseWarning = extraObj?.optBoolean("sunriseWarning", false) ?: false,
+                dhuhaReminder = extraObj?.optBoolean("dhuhaReminder", false) ?: false,
+                tahajudReminder = extraObj?.optBoolean("tahajudReminder", false) ?: false,
+                dzikirPagiPetang = extraObj?.optBoolean("dzikirPagiPetang", false) ?: false,
+                fastingH1Reminder = extraObj?.optBoolean("fastingH1Reminder", false) ?: false,
+                prayerSoundOverrides = overridesMap
             )
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun buildTomorrowFastingLabel(hijriOffset: Int, nowMillis: Long = System.currentTimeMillis()): String? {
+        val tmrGreg = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val tmrHijri = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, 1 + hijriOffset)
+        }
+        val (_, hm, hd) = gregorianToHijriTabular(
+            tmrHijri.get(Calendar.YEAR),
+            tmrHijri.get(Calendar.MONTH) + 1,
+            tmrHijri.get(Calendar.DAY_OF_MONTH)
+        )
+        // Hari haram berpuasa & bulan Ramadhan wajib
+        if ((hm == 10 && hd == 1) || (hm == 12 && hd in 10..13) || hm == 9) {
+            return null
+        }
+        val labels = mutableListOf<String>()
+        if (hm == 1 && hd == 9) labels.add("Puasa Tasu'a")
+        if (hm == 1 && hd == 10) labels.add("Puasa Asyura")
+        if (hm == 10 && hd in 2..7) labels.add("Puasa Syawal")
+        if (hm == 12 && hd in 1..7) labels.add("Puasa Awal Dzulhijjah")
+        if (hm == 12 && hd == 8) labels.add("Puasa Tarwiyah")
+        if (hm == 12 && hd == 9) labels.add("Puasa Arafah")
+        if (hd in 13..15) labels.add("Puasa Ayyamul Bidh")
+        val dow = tmrGreg.get(Calendar.DAY_OF_WEEK)
+        if (dow == Calendar.MONDAY) labels.add("Puasa Senin")
+        if (dow == Calendar.THURSDAY) labels.add("Puasa Kamis")
+        return if (labels.isEmpty()) null else labels.joinToString(" & ")
     }
 
     fun parseTimeToday(hhmm: String, addDays: Int = 0): Long? {

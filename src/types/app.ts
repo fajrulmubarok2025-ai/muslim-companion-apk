@@ -17,12 +17,17 @@ export type PrayerKey =
   | 'Isha';
 
 export type WajibPrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
-export type SunnahIbadahKey = 'dhuha' | 'tahajud' | 'rawatib';
+export type SunnahIbadahKey = 'dhuha' | 'tahajud' | 'rawatib' | 'sedekah';
 export type AdzanSlotTarget = 'regular' | 'subuh';
 export type WidgetThemeMode = 'emerald' | 'dark' | 'glass';
 export type WisdomFilterMode = 'all' | 'ayat' | 'hadits';
 export type WisdomIntervalHours = 1 | 3 | 6 | 24;
 export type WisdomThemeMode = 'emerald' | 'dark' | 'light';
+export type PrayerSoundChoice = 'default' | 'adzan_file' | 'chime' | 'silent';
+export type PrayerSoundOverrides = Partial<Record<WajibPrayerKey, PrayerSoundChoice>>;
+export type AppFontScale = 'normal' | 'large' | 'xlarge';
+export type AppAccentTheme = 'emerald' | 'gold' | 'indigo';
+export type TasbihSoundStyle = 'wood' | 'bell' | 'soft';
 
 export interface LockscreenWisdomConfig {
   enabled: boolean;
@@ -41,6 +46,18 @@ export interface SavedLocation {
   lon: number | null;
   name: string;
   isApprox?: boolean;
+}
+
+export interface FavoriteCityPreset {
+  id: string;
+  label: string;
+  location: SavedLocation;
+}
+
+export interface QadhaPuasaTracker {
+  remaining: number;
+  completed: number;
+  updatedAt: number;
 }
 
 export interface NextPrayerInfo {
@@ -106,6 +123,7 @@ export interface FavoriteAyatItem {
   namaLatin: string;
   ayat: number;
   snippet?: string;
+  note?: string;
   savedAt: number;
 }
 
@@ -114,6 +132,7 @@ export interface ExtraReminderSettings {
   dhuhaReminder: boolean;
   tahajudReminder: boolean;
   dzikirPagiPetang: boolean;
+  fastingH1Reminder: boolean;
 }
 
 export interface TvChannel {

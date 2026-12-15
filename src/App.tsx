@@ -32,14 +32,21 @@ import { parseYouTubeOrStreamUrl } from './data/tvChannels';
 import type {
   ActiveStreamSource,
   AdzanSlotTarget,
+  AppAccentTheme,
+  AppFontScale,
   DailyIbadahState,
   ExtraReminderSettings,
+  FavoriteCityPreset,
   LockscreenWisdomConfig,
+  PrayerSoundChoice,
+  PrayerSoundOverrides,
   PrayerTimings,
   PushNotificationEntry,
+  QadhaPuasaTracker,
   SavedLocation,
   SunnahIbadahKey,
   TabId,
+  TasbihSoundStyle,
   TvChannel,
   WajibPrayerKey,
   WidgetThemeMode,
@@ -101,14 +108,18 @@ import {
   getMonthlyCachedTimings,
   getMonthlyScheduleDaysMap,
   loadDailyIbadah,
+  loadFavoriteCities,
   loadPushHistory,
+  loadQadhaPuasa,
   loadSavedAdzanFile,
   markBackupExported,
   restoreAppBackupJson,
   saveCustomAdzanFile,
   saveDailyIbadah,
+  saveFavoriteCities,
   saveMonthlyScheduleCache,
   savePushHistory,
+  saveQadhaPuasa,
 } from './utils/storage';
 import {
   type WeatherInfo,
@@ -215,11 +226,28 @@ export default function App() {
     () => localStorage.getItem('dzikirVolumeEnabled') === 'true'
   );
   const [dzikirAudioCue, setDzikirAudioCue] = useState(() => localStorage.getItem('dzikirAudioCue') === 'true');
+  const [tasbihSoundStyle, setTasbihSoundStyle] = useState<TasbihSoundStyle>(() => {
+    const s = localStorage.getItem('tasbihSoundStyle');
+    return s === 'bell' || s === 'soft' ? s : 'wood';
+  });
   const [dzikirSensitivity, setDzikirSensitivity] = useState<DzikirSensitivity>(() => {
     const s = localStorage.getItem('dzikirSensitivity');
     return s === 'high' || s === 'low' ? s : 'medium';
   });
   const [lastTriggerLabel, setLastTriggerLabel] = useState<string | null>(null);
+
+  // Global Accessibility, Theme Accent, Qadha, & Favorite Cities
+  const [appFontScale, setAppFontScale] = useState<AppFontScale>(() => {
+    const s = localStorage.getItem('appFontScale');
+    return s === 'large' || s === 'xlarge' ? s : 'normal';
+  });
+  const [appAccentTheme, setAppAccentTheme] = useState<AppAccentTheme>(() => {
+    const a = localStorage.getItem('appAccentTheme');
+    return a === 'gold' || a === 'indigo' ? a : 'emerald';
+  });
+  const [simpleHomeMode, setSimpleHomeMode] = useState(() => localStorage.getItem('simpleHomeMode') === 'true');
+  const [qadhaTracker, setQadhaTracker] = useState<QadhaPuasaTracker>(() => loadQadhaPuasa());
+  const [favoriteCities, setFavoriteCities] = useState<FavoriteCityPreset[]>(() => loadFavoriteCities());
 
   // Notifications & Audio
   const [alarmsEnabled, setAlarmsEnabled] = useState(() => localStorage.getItem('alarmsEnabled') === 'true');
@@ -229,6 +257,15 @@ export default function App() {
   const [webSoundMode, setWebSoundMode] = useState<'adzan_file' | 'chime' | 'silent'>(() => {
     const m = localStorage.getItem('webSoundMode');
     return m === 'chime' || m === 'silent' ? m : 'adzan_file';
+  });
+  const [prayerSoundOverrides, setPrayerSoundOverrides] = useState<PrayerSoundOverrides>(() => {
+    try {
+      const raw = localStorage.getItem('prayerSoundOverrides');
+      if (raw) return JSON.parse(raw) as PrayerSoundOverrides;
+    } catch {
+      // ignore
+    }
+    return {};
   });
   const [adzanVolume, setAdzanVolume] = useState(() => {
     const v = Number(localStorage.getItem('adzanVolume') || '1');
@@ -253,6 +290,7 @@ export default function App() {
       dhuhaReminder: true,
       tahajudReminder: false,
       dzikirPagiPetang: false,
+      fastingH1Reminder: false,
     };
     try {
       const raw = localStorage.getItem('extraRemindersConfig');
@@ -263,6 +301,7 @@ export default function App() {
         dhuhaReminder: parsed.dhuhaReminder ?? true,
         tahajudReminder: Boolean(parsed.tahajudReminder),
         dzikirPagiPetang: Boolean(parsed.dzikirPagiPetang),
+        fastingH1Reminder: Boolean(parsed.fastingH1Reminder),
       };
     } catch {
       return defaults;
@@ -318,6 +357,7 @@ export default function App() {
   const tasbihTargetRef = useRef(tasbihTarget);
   const vibrateOnRef = useRef(vibrateOn);
   const dzikirAudioCueRef = useRef(dzikirAudioCue);
+  const tasbihSoundStyleRef = useRef(tasbihSoundStyle);
   const dzikirSensitivityRef = useRef(dzikirSensitivity);
   const dzikirHandlerRef = useRef<(source?: DzikirTriggerSource) => void>(() => {});
   const gravityRef = useRef({ x: 0, y: 0, z: 0 });
@@ -329,6 +369,7 @@ export default function App() {
   tasbihTargetRef.current = tasbihTarget;
   vibrateOnRef.current = vibrateOn;
   dzikirAudioCueRef.current = dzikirAudioCue;
+  tasbihSoundStyleRef.current = tasbihSoundStyle;
   dzikirSensitivityRef.current = dzikirSensitivity;
 
   const showToast = useCallback((msg: string) => {
@@ -342,7 +383,7 @@ export default function App() {
     return computeSunBasedTheme(timings, weather, new Date(minuteKey * 60000));
   }, [minuteKey, themeMode, timings, weather]);
 
-  // Theme sync on <html> & theme-color meta
+  // Theme, Accent, & Font-Scale sync on <html> & theme-color meta
   useEffect(() => {
     document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
     localStorage.setItem('appTheme', resolvedTheme);
@@ -352,6 +393,24 @@ export default function App() {
       meta.setAttribute('content', resolvedTheme === 'dark' ? '#090f1d' : '#f1f5f9');
     }
   }, [resolvedTheme, themeMode]);
+
+  useEffect(() => {
+    if (appFontScale === 'normal') {
+      delete document.documentElement.dataset.fontScale;
+    } else {
+      document.documentElement.dataset.fontScale = appFontScale;
+    }
+    localStorage.setItem('appFontScale', appFontScale);
+  }, [appFontScale]);
+
+  useEffect(() => {
+    if (appAccentTheme === 'emerald') {
+      delete document.documentElement.dataset.accent;
+    } else {
+      document.documentElement.dataset.accent = appAccentTheme;
+    }
+    localStorage.setItem('appAccentTheme', appAccentTheme);
+  }, [appAccentTheme]);
 
   // Service Worker registration & Android native permission/audio sync
   useEffect(() => {
@@ -1069,8 +1128,9 @@ export default function App() {
         extraReminders.sunriseWarning ||
         extraReminders.dhuhaReminder ||
         extraReminders.tahajudReminder ||
-        extraReminders.dzikirPagiPetang;
-      if ((!alarmsEnabled && !anyExtraEnabled) || !timings) return;
+        extraReminders.dzikirPagiPetang ||
+        extraReminders.fastingH1Reminder;
+      if (!alarmsEnabled && !anyExtraEnabled) return;
 
       const todayKey = formatDateKey(currentNow);
       const nowSec = currentNow.getHours() * 3600 + currentNow.getMinutes() * 60 + currentNow.getSeconds();
@@ -1078,6 +1138,29 @@ export default function App() {
         const [h, m] = hhmm.split(':').map(Number);
         return h * 3600 + m * 60;
       };
+
+      // H-1 Fasting Sunnah Reminder at 20:00 (runs regardless of prayer timings availability)
+      if (extraReminders.fastingH1Reminder && nowSec >= 20 * 3600 && nowSec <= 20 * 3600 + 300) {
+        const h1Id = `${todayKey}:extra:fastingH1`;
+        if (!firedNotificationsRef.current.has(h1Id)) {
+          const tmrDate = new Date(currentNow.getFullYear(), currentNow.getMonth(), currentNow.getDate() + 1);
+          const tmrItems = getFastingAndIslamicStatus(tmrDate, getHijriDate(tmrDate, hijriOffset)).items.filter(
+            (x) => x.type !== 'haram' && x.type !== 'wajib'
+          );
+          if (tmrItems.length > 0) {
+            markFired(todayKey, h1Id);
+            pushAndRecord(
+              'Pengingat Puasa Sunnah Besok',
+              `Besok ada jadwal ${tmrItems.map((f) => f.label).join(' & ')}. Niatkan sahur malam ini agar lebih berkah.`,
+              'puasa',
+              h1Id
+            );
+            if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+          }
+        }
+      }
+
+      if (!timings) return;
 
       if (alarmsEnabled) {
         for (const k of WAJIB_KEYS) {
@@ -1090,8 +1173,10 @@ export default function App() {
           if (nowSec >= targetSec && nowSec <= targetSec + 90 && !firedNotificationsRef.current.has(fireId)) {
             markFired(todayKey, fireId);
             pushAndRecord(`Waktu ${lbl} Telah Tiba`, `Sekarang pukul ${tStr} (${locationName}).`, 'adzan', fireId);
-            if (webSoundMode === 'adzan_file') playWebAdzan(lbl, false, k === 'Fajr');
-            else if (webSoundMode === 'chime') playGentleChime(adzanVolume);
+            const override = prayerSoundOverrides[k];
+            const resolvedSound = override && override !== 'default' ? override : webSoundMode;
+            if (resolvedSound === 'adzan_file') playWebAdzan(lbl, false, k === 'Fajr');
+            else if (resolvedSound === 'chime') playGentleChime(adzanVolume);
           }
 
           if (preAdzanMinutes > 0) {
@@ -1237,7 +1322,7 @@ export default function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [adzanVolume, alarmsEnabled, extraReminders, initLocation, locationName, playWebAdzan, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
+  }, [adzanVolume, alarmsEnabled, extraReminders, hijriOffset, initLocation, locationName, playWebAdzan, prayerSoundOverrides, preAdzanMinutes, pushAndRecord, timings, webSoundMode]);
 
   // Derived minute-level hero & widget metrics
   const derived = useMemo(() => {
@@ -1268,6 +1353,15 @@ export default function App() {
   const unreadNotifs = useMemo(() => pushHistory.filter((n) => !n.read).length, [pushHistory]);
   const weatherWidgetText = useMemo(() => formatWeatherWidgetText(weather), [weather]);
 
+  const monthlyScheduleDays = useMemo(() => {
+    if (!activeLocKey) return [];
+    const daysMap = getMonthlyScheduleDaysMap(activeLocKey);
+    if (!daysMap) return [];
+    return Object.entries(daysMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dateKey, dayTimings]) => ({ dateKey, timings: dayTimings }));
+  }, [activeLocKey, timings]);
+
   // Keep Native Android Alarms + Home Screen Widget & Volume Key Dzikir synced
   useEffect(() => {
     syncNativeAndroidSchedule({
@@ -1283,6 +1377,8 @@ export default function App() {
       webSoundMode,
       adzanVolume,
       widgetTheme,
+      extraReminders,
+      prayerSoundOverrides,
       timings,
       monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
     });
@@ -1293,8 +1389,10 @@ export default function App() {
     coords.lat,
     coords.lon,
     derived.hijriSummaryText,
+    extraReminders,
     hijriOffset,
     locationName,
+    prayerSoundOverrides,
     preAdzanMinutes,
     regionTimezoneLabel,
     timings,
@@ -1406,6 +1504,7 @@ export default function App() {
           dhuha: prev.sunnahDone?.dhuha ?? false,
           tahajud: prev.sunnahDone?.tahajud ?? false,
           rawatib: prev.sunnahDone?.rawatib ?? false,
+          sedekah: prev.sunnahDone?.sedekah ?? false,
           [key]: !(prev.sunnahDone?.[key] ?? false),
         },
       };
@@ -1456,7 +1555,7 @@ export default function App() {
           navigator.vibrate(reachedTarget ? [120, 60, 140] : 35);
         }
         if (dzikirAudioCueRef.current) {
-          playDzikirTick(reachedTarget);
+          playDzikirTick(reachedTarget, tasbihSoundStyleRef.current);
         }
 
         if (source === 'motion') {
@@ -1848,6 +1947,8 @@ export default function App() {
       webSoundMode,
       adzanVolume,
       widgetTheme,
+      extraReminders,
+      prayerSoundOverrides,
       timings,
       monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
     });
@@ -1864,8 +1965,10 @@ export default function App() {
     coords.lat,
     coords.lon,
     derived.hijriSummaryText,
+    extraReminders,
     hijriOffset,
     locationName,
+    prayerSoundOverrides,
     preAdzanMinutes,
     regionTimezoneLabel,
     showToast,
@@ -1892,6 +1995,8 @@ export default function App() {
         webSoundMode,
         adzanVolume,
         widgetTheme: theme,
+        extraReminders,
+        prayerSoundOverrides,
         timings,
         monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
       });
@@ -1904,8 +2009,10 @@ export default function App() {
       coords.lat,
       coords.lon,
       derived.hijriSummaryText,
+      extraReminders,
       hijriOffset,
       locationName,
+      prayerSoundOverrides,
       preAdzanMinutes,
       regionTimezoneLabel,
       timings,
@@ -1919,6 +2026,85 @@ export default function App() {
     setWebSoundMode(m);
     localStorage.setItem('webSoundMode', m);
   }, []);
+  const handleChangePrayerSoundOverride = useCallback(
+    (prayer: WajibPrayerKey, choice: PrayerSoundChoice) => {
+      setPrayerSoundOverrides((prev) => {
+        const next: PrayerSoundOverrides = { ...prev };
+        if (choice === 'default') delete next[prayer];
+        else next[prayer] = choice;
+        try {
+          localStorage.setItem('prayerSoundOverrides', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      const lbl = PRAYER_LABELS.find((p) => p.key === prayer)?.label || prayer;
+      showToast(`Audio khusus ${lbl} diperbarui`);
+    },
+    [showToast]
+  );
+  const handleSaveCurrentCity = useCallback(() => {
+    let savedLoc: SavedLocation | null = null;
+    try {
+      const raw = localStorage.getItem('savedLocation');
+      if (raw) savedLoc = JSON.parse(raw) as SavedLocation;
+    } catch {
+      savedLoc = null;
+    }
+    const cleanName = locationName.replace(/\s*\((Offline|Cache)\)$/i, '').trim() || 'Lokasi Tersimpan';
+    const locObj: SavedLocation = savedLoc || {
+      mode: 'coords',
+      lat: coords.lat,
+      lon: coords.lon,
+      name: cleanName,
+      isApprox: coords.isApprox,
+    };
+    const id =
+      locObj.mode === 'kemenag' && locObj.cityId
+        ? `k:${locObj.cityId}`
+        : `c:${(locObj.lat ?? coords.lat).toFixed(3)},${(locObj.lon ?? coords.lon).toFixed(3)}`;
+    setFavoriteCities((prev) => {
+      const next: FavoriteCityPreset[] = [
+        { id, label: cleanName, location: locObj },
+        ...prev.filter((item) => item.id !== id),
+      ].slice(0, 8);
+      saveFavoriteCities(next);
+      return next;
+    });
+    showToast(`"${cleanName}" disimpan ke kota favorit`);
+  }, [coords.isApprox, coords.lat, coords.lon, locationName, showToast]);
+
+  const handleSelectFavoriteCity = useCallback(
+    (city: FavoriteCityPreset) => {
+      const loc = city.location;
+      if (loc.mode === 'kemenag' && loc.cityId) {
+        loadByKemenagCity(loc.cityId, loc.name || city.label, loc.lat, loc.lon);
+      } else if (loc.lat != null && loc.lon != null) {
+        loadByCoords(loc.lat, loc.lon, loc.name || city.label, true);
+      }
+      showToast(`Lokasi beralih ke ${city.label}`);
+    },
+    [loadByCoords, loadByKemenagCity, showToast]
+  );
+
+  const handleRemoveFavoriteCity = useCallback(
+    (id: string) => {
+      setFavoriteCities((prev) => {
+        const next = prev.filter((c) => c.id !== id);
+        saveFavoriteCities(next);
+        return next;
+      });
+      showToast('Kota favorit dihapus');
+    },
+    [showToast]
+  );
+
+  const handleChangeQadha = useCallback((next: QadhaPuasaTracker) => {
+    setQadhaTracker(next);
+    saveQadhaPuasa(next);
+  }, []);
+
   const handleChangeAdzanVolume = useCallback((vol: number) => {
     const clamped = Math.min(1, Math.max(0.1, Number(vol.toFixed(2))));
     setAdzanVolume(clamped);
@@ -2322,6 +2508,7 @@ export default function App() {
               weather={weather}
               weatherLoading={weatherLoading}
               onRefreshWeather={handleRefreshWeather}
+              onOpenAlKahfi={() => handleOpenWisdomSurah(18, 1)}
             />
           )}
 
@@ -2395,33 +2582,37 @@ export default function App() {
           >
           {activeTab === 'sholat' && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-              <div className="xl:col-span-5">
-                <RealtimeWidgetHub
-                  locationName={locationName}
-                  regionTimezoneLabel={regionTimezoneLabel}
-                  hijriOffset={hijriOffset}
-                  timings={timings}
-                  dailyIbadah={dailyIbadah}
-                  qiblaBearing={qiblaBearing}
-                  handsFreeDzikirActive={dzikirMotionEnabled || dzikirVolumeEnabled}
-                  weather={weather}
-                  weatherLoading={weatherLoading}
-                  widgetTheme={widgetTheme}
-                  onChangeWidgetTheme={handleChangeWidgetTheme}
-                  onRefreshWeather={handleRefreshWeather}
-                  onTogglePrayerDone={handleTogglePrayerDone}
-                  onToggleSunnahDone={handleToggleSunnahDone}
-                  onOpenPushCenter={handleOpenPushCenter}
-                  onSyncHomeWidget={handleSyncHomeWidget}
-                  wisdomConfig={wisdomConfig}
-                  currentWisdom={currentWisdom}
-                  onCycleWisdom={handleCycleWisdom}
-                  onCopyWisdom={handleCopyWisdom}
-                  onOpenWisdomSurah={handleOpenWisdomSurah}
-                />
-              </div>
+              {!simpleHomeMode && (
+                <div className="xl:col-span-5">
+                  <RealtimeWidgetHub
+                    locationName={locationName}
+                    regionTimezoneLabel={regionTimezoneLabel}
+                    hijriOffset={hijriOffset}
+                    timings={timings}
+                    dailyIbadah={dailyIbadah}
+                    qiblaBearing={qiblaBearing}
+                    handsFreeDzikirActive={dzikirMotionEnabled || dzikirVolumeEnabled}
+                    weather={weather}
+                    weatherLoading={weatherLoading}
+                    widgetTheme={widgetTheme}
+                    onChangeWidgetTheme={handleChangeWidgetTheme}
+                    onRefreshWeather={handleRefreshWeather}
+                    onTogglePrayerDone={handleTogglePrayerDone}
+                    onToggleSunnahDone={handleToggleSunnahDone}
+                    qadhaTracker={qadhaTracker}
+                    onChangeQadha={handleChangeQadha}
+                    onOpenPushCenter={handleOpenPushCenter}
+                    onSyncHomeWidget={handleSyncHomeWidget}
+                    wisdomConfig={wisdomConfig}
+                    currentWisdom={currentWisdom}
+                    onCycleWisdom={handleCycleWisdom}
+                    onCopyWisdom={handleCopyWisdom}
+                    onOpenWisdomSurah={handleOpenWisdomSurah}
+                  />
+                </div>
+              )}
 
-              <div className="xl:col-span-7">
+              <div className={simpleHomeMode ? 'xl:col-span-12' : 'xl:col-span-7'}>
                 <SholatPanel
                   locationName={locationName}
                   lat={coords.lat}
@@ -2430,16 +2621,33 @@ export default function App() {
                   gpsLoading={gpsLoading}
                   sourceNote={sourceNote}
                   timings={timings}
+                  monthlyScheduleDays={monthlyScheduleDays}
                   nextPrayerKey={derived.nextPrayer?.key ?? null}
                   selectedPresetValue={selectedPresetValue}
+                  favoriteCities={favoriteCities}
+                  onSaveCurrentCity={handleSaveCurrentCity}
+                  onSelectFavoriteCity={handleSelectFavoriteCity}
+                  onRemoveFavoriteCity={handleRemoveFavoriteCity}
                   alarmsEnabled={alarmsEnabled}
                   webSoundMode={webSoundMode}
+                  prayerSoundOverrides={prayerSoundOverrides}
+                  onChangePrayerSoundOverride={handleChangePrayerSoundOverride}
                   adzanVolume={adzanVolume}
                   adzanFileLabel={adzanFileLabel}
                   hasCustomAdzan={hasCustomAdzan}
                   subuhFileLabel={subuhFileLabel}
                   hasCustomSubuh={hasCustomSubuh}
                   adzanPlayingLabel={adzanPlayingLabel}
+                  appFontScale={appFontScale}
+                  onChangeFontScale={setAppFontScale}
+                  appAccentTheme={appAccentTheme}
+                  onChangeAccentTheme={setAppAccentTheme}
+                  simpleHomeMode={simpleHomeMode}
+                  onToggleSimpleHomeMode={(val) => {
+                    setSimpleHomeMode(val);
+                    localStorage.setItem('simpleHomeMode', String(val));
+                    showToast(val ? 'Mode Sederhana diaktifkan' : 'Tampilan lengkap dikembalikan');
+                  }}
                   onSelectPreset={loadPreset}
                   onUseGps={handleUseGps}
                   onSelectKemenagCity={handleSelectKemenagCity}
@@ -2510,6 +2718,7 @@ export default function App() {
               dzikirMotionEnabled={dzikirMotionEnabled}
               dzikirVolumeEnabled={dzikirVolumeEnabled}
               dzikirAudioCue={dzikirAudioCue}
+              tasbihSoundStyle={tasbihSoundStyle}
               dzikirSensitivity={dzikirSensitivity}
               lastTriggerLabel={lastTriggerLabel}
               onDzikirIncrement={handleDzikirIncrement}
@@ -2549,6 +2758,11 @@ export default function App() {
                 if (val) getAudioCtx();
                 setDzikirAudioCue(val);
                 localStorage.setItem('dzikirAudioCue', String(val));
+              }}
+              onChangeTasbihSoundStyle={(style) => {
+                getAudioCtx();
+                setTasbihSoundStyle(style);
+                localStorage.setItem('tasbihSoundStyle', style);
               }}
               onChangeSensitivity={(val) => {
                 setDzikirSensitivity(val);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   DAYS_ID,
   HIJRI_MONTHS,
@@ -50,6 +50,12 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
   const [viewHijriYear, setViewHijriYear] = useState(initH.year);
   const [viewHijriMonth, setViewHijriMonth] = useState(initH.month);
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+  const [convOpen, setConvOpen] = useState(false);
+  const [convDir, setConvDir] = useState<'m2h' | 'h2m'>('m2h');
+  const [convGregInput, setConvGregInput] = useState(todayKey);
+  const [convHijriDay, setConvHijriDay] = useState(initH.day);
+  const [convHijriMonth, setConvHijriMonth] = useState(initH.month);
+  const [convHijriYear, setConvHijriYear] = useState(initH.year);
 
   const goPrev = () => {
     if (calMode === 'indonesia') {
@@ -510,6 +516,147 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
                 +
               </button>
             </div>
+          </div>
+
+          {/* Bidirectional Gregorian <-> Hijri Converter & Pasaran Jawa Finder */}
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <button
+              type="button"
+              onClick={() => setConvOpen((v) => !v)}
+              className="w-full min-h-[40px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between gap-2"
+            >
+              <span className="flex items-center gap-2">
+                <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Konverter Tanggal Masehi ↔ Hijriah &amp; Pasaran</span>
+              </span>
+              <span className="text-emerald-600 dark:text-emerald-400">{convOpen ? 'Tutup' : 'Buka'}</span>
+            </button>
+
+            {convOpen && (() => {
+              let resultDate: Date | null = null;
+              if (convDir === 'm2h') {
+                const parsed = new Date(`${convGregInput}T12:00:00`);
+                if (!Number.isNaN(parsed.getTime())) resultDate = parsed;
+              } else {
+                const cells = getDaysInHijriMonth(convHijriYear, convHijriMonth, hijriOffset);
+                const match = cells.find((c) => c.hijri.day === convHijriDay) || cells[cells.length - 1];
+                if (match) resultDate = match.date;
+              }
+              const resHijri = resultDate ? getHijriDate(resultDate, hijriOffset) : null;
+              const resStatus = resultDate && resHijri ? getFastingAndIslamicStatus(resultDate, resHijri) : null;
+
+              return (
+                <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setConvDir('m2h')}
+                      className={`min-h-[34px] rounded-md text-xs font-bold transition-colors ${
+                        convDir === 'm2h'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Masehi → Hijriah
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConvDir('h2m')}
+                      className={`min-h-[34px] rounded-md text-xs font-bold transition-colors ${
+                        convDir === 'h2m'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Hijriah → Masehi
+                    </button>
+                  </div>
+
+                  {convDir === 'm2h' ? (
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Pilih Tanggal Masehi
+                      </span>
+                      <input
+                        type="date"
+                        value={convGregInput}
+                        onChange={(e) => setConvGregInput(e.target.value)}
+                        className="w-full min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Tgl (1–30)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={convHijriDay}
+                          onChange={(e) => setConvHijriDay(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                          className="w-full min-h-[40px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Bulan</span>
+                        <select
+                          value={convHijriMonth}
+                          onChange={(e) => setConvHijriMonth(Number(e.target.value))}
+                          className="w-full min-h-[40px] px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                        >
+                          {HIJRI_MONTHS.map((m, idx) => (
+                            <option key={m} value={idx + 1}>
+                              {idx + 1}. {m}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Tahun H</span>
+                        <input
+                          type="number"
+                          min={1300}
+                          max={1600}
+                          value={convHijriYear}
+                          onChange={(e) => setConvHijriYear(Math.max(1300, Math.min(1600, Number(e.target.value) || initH.year)))}
+                          className="w-full min-h-[40px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {resultDate && resHijri && (
+                    <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 space-y-1.5 text-xs">
+                      <div className="font-bold text-slate-900 dark:text-slate-100">
+                        {DAYS_ID[resultDate.getDay()]} {getPasaran(resultDate)}, {resultDate.getDate()}{' '}
+                        {MASEHI_MONTHS[resultDate.getMonth()]} {resultDate.getFullYear()}
+                      </div>
+                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        Hijriah: {resHijri.day} {resHijri.monthName} {resHijri.year} H
+                      </div>
+                      {resStatus && resStatus.items.length > 0 && (
+                        <div className="text-[11px] text-sky-700 dark:text-sky-400">
+                          Puasa: {resStatus.items.map((x) => x.label).join(' · ')}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setViewGregYear(resultDate!.getFullYear());
+                          setViewGregMonth(resultDate!.getMonth());
+                          setViewHijriYear(resHijri.year);
+                          setViewHijriMonth(resHijri.month);
+                          setSelectedDateKey(formatDateKey(resultDate!));
+                        }}
+                        className="mt-1 min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold"
+                      >
+                        Lihat di Kalender
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

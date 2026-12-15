@@ -126,7 +126,8 @@ object NotificationHelper {
         title: String,
         body: String,
         category: String = "adzan",
-        notifId: Int = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        notifId: Int = (System.currentTimeMillis() and 0x7FFFFFFF).toInt(),
+        silent: Boolean = false
     ) {
         ensureChannels(context)
         if (!hasPermission(context)) return
@@ -153,6 +154,7 @@ object NotificationHelper {
                 else NotificationCompat.PRIORITY_DEFAULT
             )
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(tapPending)
             .build()
@@ -354,12 +356,31 @@ object NotificationHelper {
         }
     }
 
+    private fun nextDailyOffsetMillis(baseHhmm: String, offsetMinutes: Int, now: Long): Long? {
+        val t0 = PrayerStorage.parseTimeToday(baseHhmm, 0)?.plus(offsetMinutes * 60_000L)
+        if (t0 != null && t0 > now + 5_000L) return t0
+        return PrayerStorage.parseTimeToday(baseHhmm, 1)?.plus(offsetMinutes * 60_000L)
+    }
+
+    private fun computeNextTahajudMillis(schedule: StoredPrayerSchedule, now: Long): Long? {
+        val yestMaghrib = PrayerStorage.parseTimeToday(schedule.maghrib, -1)
+        val todayFajr = PrayerStorage.parseTimeToday(schedule.subuh, 0)
+        if (yestMaghrib != null && todayFajr != null && todayFajr > yestMaghrib) {
+            val third0 = yestMaghrib + ((todayFajr - yestMaghrib) * 2L) / 3L
+            if (third0 > now + 5_000L) return third0
+        }
+        val todayMaghrib = PrayerStorage.parseTimeToday(schedule.maghrib, 0) ?: return null
+        val tmrFajr = PrayerStorage.parseTimeToday(schedule.subuh, 1) ?: return null
+        if (tmrFajr <= todayMaghrib) return null
+        return todayMaghrib + ((tmrFajr - todayMaghrib) * 2L) / 3L
+    }
+
     fun scheduleAllPrayerAlarms(context: Context) {
         val schedule = PrayerStorage.load(context) ?: return
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        // Cancel existing request codes 100..135 cleanly
-        for (reqCode in 100..135) {
+        // Cancel existing request codes 100..159 cleanly
+        for (reqCode in 100..159) {
             val intent = Intent(context, PrayerAlarmReceiver::class.java)
             val pi = PendingIntent.getBroadcast(
                 context,
@@ -373,69 +394,174 @@ object NotificationHelper {
             }
         }
 
-        if (!schedule.alarmsEnabled) return
-
         val now = System.currentTimeMillis()
-        val entries = listOf(
-            Triple("Fajr", "Subuh", schedule.subuh),
-            Triple("Dhuhr", "Dzuhur", schedule.dzuhur),
-            Triple("Asr", "Ashar", schedule.ashar),
-            Triple("Maghrib", "Maghrib", schedule.maghrib),
-            Triple("Isha", "Isya", schedule.isya)
-        )
 
-        var code = 100
-        for ((key, label, timeStr) in entries) {
-            val todayMillis = PrayerStorage.parseTimeToday(timeStr, 0)
-            val targetMillis = if (todayMillis != null && todayMillis > now + 5_000L) {
-                todayMillis
-            } else {
-                PrayerStorage.parseTimeToday(timeStr, 1)
+        if (schedule.alarmsEnabled) {
+            val entries = listOf(
+                Triple("Fajr", "Subuh", schedule.subuh),
+                Triple("Dhuhr", "Dzuhur", schedule.dzuhur),
+                Triple("Asr", "Ashar", schedule.ashar),
+                Triple("Maghrib", "Maghrib", schedule.maghrib),
+                Triple("Isha", "Isya", schedule.isya)
+            )
+
+            var code = 100
+            for ((key, label, timeStr) in entries) {
+                val todayMillis = PrayerStorage.parseTimeToday(timeStr, 0)
+                val targetMillis = if (todayMillis != null && todayMillis > now + 5_000L) {
+                    todayMillis
+                } else {
+                    PrayerStorage.parseTimeToday(timeStr, 1)
+                }
+
+                if (targetMillis != null) {
+                    val resolvedMode = schedule.resolvedSoundModeFor(key)
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = code++,
+                        triggerAt = targetMillis,
+                        title = "Waktu $label Telah Tiba",
+                        body = "Sekarang pukul $timeStr (${schedule.locationName}).",
+                        category = "adzan",
+                        isSubuh = key == "Fajr",
+                        soundMode = resolvedMode
+                    )
+
+                    if (schedule.preAdzanMinutes > 0) {
+                        val preMillis = targetMillis - schedule.preAdzanMinutes * 60_000L
+                        if (preMillis > now + 5_000L) {
+                            scheduleSingleAlarm(
+                                context = context,
+                                am = am,
+                                requestCode = code++,
+                                triggerAt = preMillis,
+                                title = "${schedule.preAdzanMinutes} Menit Menuju $label",
+                                body = "Bersiap menunaikan sholat $label pukul $timeStr.",
+                                category = "pre-adzan",
+                                isSubuh = false,
+                                soundMode = "chime"
+                            )
+                        }
+                    }
+                }
             }
 
-            if (targetMillis != null) {
+            // Extra Imsak reminder
+            val imsakToday = PrayerStorage.parseTimeToday(schedule.imsak, 0)
+            val imsakTarget = if (imsakToday != null && imsakToday > now + 5_000L) imsakToday
+            else PrayerStorage.parseTimeToday(schedule.imsak, 1)
+            if (imsakTarget != null) {
                 scheduleSingleAlarm(
                     context = context,
                     am = am,
-                    requestCode = code++,
-                    triggerAt = targetMillis,
-                    title = "Waktu $label Telah Tiba",
-                    body = "Sekarang pukul $timeStr (${schedule.locationName}).",
-                    category = "adzan",
-                    isSubuh = key == "Fajr"
+                    requestCode = 128,
+                    triggerAt = imsakTarget,
+                    title = "Pengingat Imsak",
+                    body = "Masuk waktu Imsak pukul ${schedule.imsak} (${schedule.locationName}).",
+                    category = "reminder",
+                    isSubuh = false
                 )
+            }
 
-                if (schedule.preAdzanMinutes > 0) {
-                    val preMillis = targetMillis - schedule.preAdzanMinutes * 60_000L
-                    if (preMillis > now + 5_000L) {
-                        scheduleSingleAlarm(
-                            context = context,
-                            am = am,
-                            requestCode = code++,
-                            triggerAt = preMillis,
-                            title = "${schedule.preAdzanMinutes} Menit Menuju $label",
-                            body = "Bersiap menunaikan sholat $label pukul $timeStr.",
-                            category = "pre-adzan",
-                            isSubuh = false
-                        )
-                    }
+            // Extra Sunnah & Dzikir reminders
+            if (schedule.sunriseWarning) {
+                nextDailyOffsetMillis(schedule.terbit, -10, now)?.let { trig ->
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = 134,
+                        triggerAt = trig,
+                        title = "10 Menit Menuju Terbit (Syuruq)",
+                        body = "Waktu Subuh akan berakhir pukul ${schedule.terbit} (${schedule.locationName}).",
+                        category = "reminder",
+                        isSubuh = false
+                    )
+                }
+            }
+
+            if (schedule.dhuhaReminder) {
+                val dhuhaTarget = if (schedule.dhuha != "--:--" && schedule.dhuha.isNotBlank()) {
+                    nextDailyOffsetMillis(schedule.dhuha, 0, now)
+                } else {
+                    nextDailyOffsetMillis(schedule.terbit, 23, now)
+                }
+                dhuhaTarget?.let { trig ->
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = 135,
+                        triggerAt = trig,
+                        title = "Waktu Sholat Dhuha Telah Masuk",
+                        body = "Luangkan waktu untuk sholat Dhuha (${schedule.dhuha}) sebagai sedekah persendian.",
+                        category = "reminder",
+                        isSubuh = false
+                    )
+                }
+            }
+
+            if (schedule.tahajudReminder) {
+                computeNextTahajudMillis(schedule, now)?.let { trig ->
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = 136,
+                        triggerAt = trig,
+                        title = "Sepertiga Malam Terakhir (Tahajud)",
+                        body = "Waktu mustajab untuk Qiyamul Lail, istighfar, dan munajat sebelum Subuh (${schedule.subuh}).",
+                        category = "reminder",
+                        isSubuh = false
+                    )
+                }
+            }
+
+            if (schedule.dzikirPagiPetang) {
+                nextDailyOffsetMillis(schedule.subuh, 15, now)?.let { trig ->
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = 137,
+                        triggerAt = trig,
+                        title = "Waktunya Dzikir Pagi",
+                        body = "Luangkan 5 menit membaca Al-Ma'tsurat & doa pagi agar hari ini dilindungi Allah.",
+                        category = "reminder",
+                        isSubuh = false
+                    )
+                }
+                nextDailyOffsetMillis(schedule.ashar, 15, now)?.let { trig ->
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = 138,
+                        triggerAt = trig,
+                        title = "Waktunya Dzikir Petang",
+                        body = "Luangkan waktu membaca dzikir petang selepas sholat Ashar (${schedule.ashar}).",
+                        category = "reminder",
+                        isSubuh = false
+                    )
                 }
             }
         }
 
-        // Extra Imsak reminder
-        val imsakToday = PrayerStorage.parseTimeToday(schedule.imsak, 0)
-        val imsakTarget = if (imsakToday != null && imsakToday > now + 5_000L) imsakToday
-        else PrayerStorage.parseTimeToday(schedule.imsak, 1)
-        if (imsakTarget != null) {
+        // H-1 Puasa Sunnah reminder every evening at 20:00 (receiver validates whether tomorrow has a Sunnah fast)
+        if (schedule.fastingH1Reminder) {
+            val h1Cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 20)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= now + 5_000L) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
             scheduleSingleAlarm(
                 context = context,
                 am = am,
-                requestCode = 128,
-                triggerAt = imsakTarget,
-                title = "Pengingat Imsak",
-                body = "Masuk waktu Imsak pukul ${schedule.imsak} (${schedule.locationName}).",
-                category = "reminder",
+                requestCode = 139,
+                triggerAt = h1Cal.timeInMillis,
+                title = "Pengingat Puasa Sunnah Besok",
+                body = "",
+                category = "fasting_h1",
                 isSubuh = false
             )
         }
@@ -491,7 +617,8 @@ object NotificationHelper {
         title: String,
         body: String,
         category: String,
-        isSubuh: Boolean
+        isSubuh: Boolean,
+        soundMode: String = ""
     ) {
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             putExtra("title", title)
@@ -499,6 +626,7 @@ object NotificationHelper {
             putExtra("category", category)
             putExtra("notifId", 5000 + requestCode)
             putExtra("isSubuh", isSubuh)
+            if (soundMode.isNotBlank()) putExtra("soundMode", soundMode)
         }
         val pi = PendingIntent.getBroadcast(
             context,

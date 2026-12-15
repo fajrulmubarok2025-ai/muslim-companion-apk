@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw } from 'lucide-react';
+import { BookOpen, RefreshCw } from 'lucide-react';
 import type { PrayerTimings } from '../types/app';
 import {
   DAYS_ID,
@@ -22,6 +22,7 @@ interface HeroClockBannerProps {
   weather: WeatherInfo | null;
   weatherLoading?: boolean;
   onRefreshWeather: () => void;
+  onOpenAlKahfi?: () => void;
 }
 
 export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
@@ -32,6 +33,7 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     weather,
     weatherLoading = false,
     onRefreshWeather,
+    onOpenAlKahfi,
   }) => {
     const now = useLiveClock(true);
 
@@ -43,6 +45,7 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
       }
     }
 
+    const isFridayDay = now.getDay() === 5 && !afterMaghrib;
     const hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
     const refPasaranDate = afterMaghrib
       ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
@@ -54,10 +57,10 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
     return (
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 dark:from-emerald-900 dark:via-teal-950 dark:to-slate-950 text-white px-4 py-3.5 sm:px-6 sm:py-4.5 border border-emerald-600/35 shadow-sm space-y-3">
+      <section className="hero-accent-bg relative overflow-hidden rounded-2xl text-white px-4 py-3.5 sm:px-6 sm:py-4.5 border border-emerald-500/30 shadow-sm space-y-3">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-emerald-400/10 blur-2xl"
+          className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-white/10 blur-2xl"
         />
         {/* Subtle 8-point Islamic geometric lattice accent */}
         <svg
@@ -143,6 +146,22 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
             </span>
           )}
         </div>
+
+        {isFridayDay && onOpenAlKahfi && (
+          <div className="relative flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/15 text-xs">
+            <span className="text-amber-200 font-semibold">
+              Berkah Hari Jumat · Sunnah membaca QS. Al-Kahfi &amp; bershalawat
+            </span>
+            <button
+              type="button"
+              onClick={onOpenAlKahfi}
+              className="min-h-[32px] px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Baca Al-Kahfi</span>
+            </button>
+          </div>
+        )}
       </section>
     );
   }

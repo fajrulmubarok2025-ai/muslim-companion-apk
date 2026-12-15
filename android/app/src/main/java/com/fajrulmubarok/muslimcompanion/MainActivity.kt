@@ -494,6 +494,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         PrayerHomeWidgetProvider.updateAllWidgets(this)
+        WisdomHomeWidgetProvider.updateAllWidgets(this)
         NotificationHelper.syncLockscreenWisdom(this)
         if (compassActive) {
             registerCompassListeners()
@@ -720,6 +721,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             NotificationHelper.scheduleAllPrayerAlarms(this@MainActivity)
             NotificationHelper.syncLockscreenWisdom(this@MainActivity)
             PrayerHomeWidgetProvider.updateAllWidgets(this@MainActivity)
+            WisdomHomeWidgetProvider.updateAllWidgets(this@MainActivity)
         }
 
         @JavascriptInterface
@@ -732,11 +734,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         ) {
             PrayerStorage.saveWisdomConfig(this@MainActivity, enabled, filter, intervalHours, offset, theme)
             NotificationHelper.syncLockscreenWisdom(this@MainActivity)
+            WisdomHomeWidgetProvider.updateAllWidgets(this@MainActivity)
         }
 
         @JavascriptInterface
         fun refreshWidget() {
             PrayerHomeWidgetProvider.updateAllWidgets(this@MainActivity)
+            WisdomHomeWidgetProvider.updateAllWidgets(this@MainActivity)
         }
 
         @JavascriptInterface

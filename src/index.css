@@ -6,10 +6,46 @@
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-arab: "Amiri", "Scheherazade New", "Noto Naskh Arabic", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --accent-hero-from: #065f46;
+  --accent-hero-via: #115e59;
+  --accent-hero-to: #022c22;
+}
+
+html[data-font-scale="large"] {
+  font-size: 112.5%;
+}
+
+html[data-font-scale="xlarge"] {
+  font-size: 125%;
+}
+
+html[data-accent="gold"] {
+  --accent-hero-from: #92400e;
+  --accent-hero-via: #78350f;
+  --accent-hero-to: #291807;
+}
+
+html[data-accent="indigo"] {
+  --accent-hero-from: #1e3a8a;
+  --accent-hero-via: #1e293b;
+  --accent-hero-to: #020617;
 }
 
 html.dark {
   color-scheme: dark;
+}
+
+.hero-accent-bg {
+  background-image: linear-gradient(
+    135deg,
+    var(--accent-hero-from),
+    var(--accent-hero-via),
+    var(--accent-hero-to)
+  );
+}
+
+html.dark .hero-accent-bg {
+  filter: saturate(0.95) brightness(0.92);
 }
 
 * {

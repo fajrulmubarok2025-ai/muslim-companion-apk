@@ -9,7 +9,10 @@ import {
   Clock,
   Copy,
   Download,
+  Eye,
   EyeOff,
+  ImageDown,
+  NotebookPen,
   Pause,
   Play,
   Repeat,
@@ -19,6 +22,7 @@ import {
   SlidersHorizontal,
   Square,
   Star,
+  Sun,
   Target,
   Volume2,
   X,
@@ -41,6 +45,8 @@ import {
   idbGetTafsir,
   idbPutSurah,
   idbPutTafsir,
+  loadAyatNotes,
+  saveAyatNotes,
 } from '../utils/storage';
 
 interface JuzEntry {
@@ -237,21 +243,34 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     showArti: boolean;
     qari: string;
     repeatAyah: boolean;
+    repeatCount: 1 | 3 | 5 | 10 | 0;
     autoAdvanceSurah: boolean;
     playbackRate: number;
     focusMode: boolean;
   }>(() => {
     try {
+      const parsed = JSON.parse(localStorage.getItem('quranSettings') || '{}');
+      const repeatCount =
+        parsed.repeatCount === 0 ||
+        parsed.repeatCount === 1 ||
+        parsed.repeatCount === 3 ||
+        parsed.repeatCount === 5 ||
+        parsed.repeatCount === 10
+          ? parsed.repeatCount
+          : parsed.repeatAyah
+            ? 0
+            : 1;
       return {
         fontSize: 1.65,
         showLatin: true,
         showArti: true,
         qari: '05',
-        repeatAyah: false,
+        repeatAyah: repeatCount !== 1,
         autoAdvanceSurah: true,
         playbackRate: 1,
         focusMode: false,
-        ...JSON.parse(localStorage.getItem('quranSettings') || '{}'),
+        ...parsed,
+        repeatCount,
       };
     } catch {
       return {
@@ -260,11 +279,23 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         showArti: true,
         qari: '05',
         repeatAyah: false,
+        repeatCount: 1,
         autoAdvanceSurah: true,
         playbackRate: 1,
         focusMode: false,
       };
     }
+  });
+
+  const [hafalanMode, setHafalanMode] = useState(false);
+  const [peekedAyats, setPeekedAyats] = useState<Record<string, boolean>>({});
+  const [keepAwake, setKeepAwake] = useState(false);
+  const [ayatNotes, setAyatNotes] = useState<Record<string, string>>(() => loadAyatNotes());
+  const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [khatamDays, setKhatamDays] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('quranKhatamPlan') || '30');
+    return saved === 60 || saved === 90 ? saved : 30;
   });
 
   // Independent audio playback state (survives switching between Reader and List views)
@@ -284,6 +315,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cachedAudioBlobRef = useRef<string | null>(null);
   const nativeMurottalActiveRef = useRef(false);
+  const ayahLoopRef = useRef<{ surah: number; idx: number; done: number }>({ surah: 0, idx: -1, done: 0 });
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const loadTokenRef = useRef(0);
   const playTokenRef = useRef(0);
@@ -408,16 +440,46 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const updateSettings = (patch: Partial<typeof settings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
+      if (patch.repeatCount !== undefined) {
+        next.repeatAyah = patch.repeatCount !== 1;
+      }
       localStorage.setItem('quranSettings', JSON.stringify(next));
       if (patch.playbackRate !== undefined && audioRef.current) {
         audioRef.current.playbackRate = patch.playbackRate;
       }
       if (nativeMurottalActiveRef.current) {
-        updateNativeMurottalOptions(next.playbackRate || 1, next.repeatAyah, next.autoAdvanceSurah);
+        updateNativeMurottalOptions(next.playbackRate || 1, next.repeatCount !== 1, next.autoAdvanceSurah);
       }
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!readerOpen || !keepAwake) return;
+    let sentinel: { release?: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+    if (nav.wakeLock?.request) {
+      nav.wakeLock
+        .request('screen')
+        .then((s) => {
+          if (cancelled) {
+            void s?.release?.();
+          } else {
+            sentinel = s;
+          }
+        })
+        .catch(() => {
+          // Ignore wakeLock permission errors in restricted contexts
+        });
+    }
+    return () => {
+      cancelled = true;
+      void sentinel?.release?.();
+    };
+  }, [readerOpen, keepAwake]);
 
   const refreshCachedCount = useCallback(async () => {
     const ids = await getCachedSurahIds();
@@ -649,6 +711,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
 
     const token = ++playTokenRef.current;
     onBeforePlayAudio();
+    if (ayahLoopRef.current.surah !== surah.nomor || ayahLoopRef.current.idx !== idx) {
+      ayahLoopRef.current = { surah: surah.nomor, idx, done: 0 };
+    }
 
     setVisibleLimit((prev) => (idx + 15 > prev ? idx + 25 : prev));
     setPlayingSurah(surah);
@@ -783,9 +848,25 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     if (nativeMurottalActiveRef.current) return;
     if (!playingSurah || playingIdx === -1) return;
 
-    if (settings.repeatAyah) {
+    const repeatCount = settings.repeatCount;
+    if (repeatCount === 0) {
       void playFromSurah(playingSurah, playingIdx, { cont: autoNext, juzNum: activeJuzNum });
       return;
+    }
+    if (repeatCount > 1) {
+      if (
+        ayahLoopRef.current.surah === playingSurah.nomor &&
+        ayahLoopRef.current.idx === playingIdx
+      ) {
+        ayahLoopRef.current.done += 1;
+      } else {
+        ayahLoopRef.current = { surah: playingSurah.nomor, idx: playingIdx, done: 1 };
+      }
+      if (ayahLoopRef.current.done < repeatCount) {
+        void playFromSurah(playingSurah, playingIdx, { cont: autoNext, juzNum: activeJuzNum });
+        return;
+      }
+      ayahLoopRef.current = { surah: 0, idx: -1, done: 0 };
     }
 
     if (!autoNext) {
@@ -863,7 +944,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     playingSurah,
     refreshCachedCount,
     settings.autoAdvanceSurah,
-    settings.repeatAyah,
+    settings.repeatCount,
     stopAudio,
   ]);
 
@@ -1180,6 +1261,99 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     const text = `${ayatObj.teksArab}\n\n${ayatObj.teksLatin}\n"${ayatObj.teksIndonesia}"\n(QS. ${currentSurah.namaLatin} [${currentSurah.nomor}]: ${ayatObj.nomorAyat})`;
     const ok = await copyTextSafe(text);
     onToast(ok ? `Disalin: ${currentSurah.namaLatin} ${currentSurah.nomor}:${ayatObj.nomorAyat}` : 'Gagal menyalin ayat.');
+  };
+
+  const handleSaveAyatNote = (surahNum: number, ayatNum: number) => {
+    const key = `${surahNum}:${ayatNum}`;
+    const trimmed = noteDraft.trim();
+    const next = { ...ayatNotes };
+    if (trimmed) {
+      next[key] = trimmed;
+    } else {
+      delete next[key];
+    }
+    setAyatNotes(next);
+    saveAyatNotes(next);
+    setEditingNoteKey(null);
+    setNoteDraft('');
+    onToast(trimmed ? `Catatan QS. ${surahNum}:${ayatNum} disimpan` : 'Catatan ayat dihapus');
+  };
+
+  const handleDownloadAyahCard = (ayatObj: SurahDetail['ayat'][number]) => {
+    if (!currentSurah) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1080;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
+    grad.addColorStop(0, '#064e3b');
+    grad.addColorStop(0.55, '#0f766e');
+    grad.addColorStop(1, '#022c22');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1080, 1080);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(48, 48, 984, 984);
+
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`QS. ${currentSurah.namaLatin} (${currentSurah.nomor}) : Ayat ${ayatObj.nomorAyat}`, 540, 130);
+
+    const wrapLines = (text: string, maxW: number, fontSpec: string, maxLines: number) => {
+      ctx.font = fontSpec;
+      const words = text.split(/\s+/);
+      const lines: string[] = [];
+      let cur = '';
+      for (const w of words) {
+        const test = cur ? `${cur} ${w}` : w;
+        if (ctx.measureText(test).width > maxW && cur) {
+          lines.push(cur);
+          cur = w;
+          if (lines.length >= maxLines - 1) break;
+        } else {
+          cur = test;
+        }
+      }
+      if (cur && lines.length < maxLines) lines.push(cur);
+      return lines;
+    };
+
+    const arabLines = wrapLines(ayatObj.teksArab, 860, '52px serif', 5);
+    let y = 260;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '52px serif';
+    for (const ln of arabLines) {
+      ctx.fillText(ln, 540, y);
+      y += 78;
+    }
+
+    const artiLines = wrapLines(`"${ayatObj.teksIndonesia}"`, 860, '28px sans-serif', 7);
+    y = Math.max(y + 50, 620);
+    ctx.fillStyle = '#ecfdf5';
+    ctx.font = '28px sans-serif';
+    for (const ln of artiLines) {
+      ctx.fillText(ln, 540, y);
+      y += 42;
+    }
+
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = '22px sans-serif';
+    ctx.fillText('Muslim Companion · Pengingat & Panduan Ibadah', 540, 995);
+
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ayat-${currentSurah.nomor}-${ayatObj.nomorAyat}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onToast(`Kartu QS. ${currentSurah.namaLatin} ${currentSurah.nomor}:${ayatObj.nomorAyat} diunduh`);
+    }, 'image/png');
   };
 
   const handleDownloadAll = async () => {
@@ -1600,22 +1774,32 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                     <SkipForward className="w-3 h-3" />
                     <span>Lanjut Surat</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !settings.repeatAyah;
-                      updateSettings({ repeatAyah: next });
-                      onToast(next ? 'Mode ulang ayat aktif' : 'Mode ulang ayat dimatikan');
+                  <select
+                    aria-label="Ulangi bacaan ayat"
+                    value={String(settings.repeatCount)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value) as 1 | 3 | 5 | 10 | 0;
+                      updateSettings({ repeatCount: val, repeatAyah: val !== 1 });
+                      onToast(
+                        val === 1
+                          ? 'Pengulangan ayat dimatikan'
+                          : val === 0
+                            ? 'Ulang ayat terus-menerus (∞) aktif'
+                            : `Ulang tiap ayat ${val}x aktif`
+                      );
                     }}
-                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
-                      settings.repeatAyah
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 ${
+                      settings.repeatCount !== 1
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    <Repeat className="w-3 h-3" />
-                    <span>Ulang</span>
-                  </button>
+                    <option value="1">Ulang: 1x (Normal)</option>
+                    <option value="3">Ulang: 3x / ayat</option>
+                    <option value="5">Ulang: 5x / ayat</option>
+                    <option value="10">Ulang: 10x / ayat</option>
+                    <option value="0">Ulang: ∞ (Terus)</option>
+                  </select>
                   <button
                     type="button"
                     onClick={() => updateSettings({ showLatin: !settings.showLatin })}
@@ -1637,6 +1821,39 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                     }`}
                   >
                     Arti
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !hafalanMode;
+                      setHafalanMode(next);
+                      setPeekedAyats({});
+                      onToast(next ? 'Mode Hafalan aktif — ketuk ayat untuk mengintip' : 'Mode Hafalan dimatikan');
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                      hafalanMode
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Hafalan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !keepAwake;
+                      setKeepAwake(next);
+                      onToast(next ? 'Layar dijaga tetap menyala saat membaca' : 'Penjaga layar dimatikan');
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                      keepAwake
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Sun className="w-3 h-3" />
+                    <span>Tetap Nyala</span>
                   </button>
                   <button
                     type="button"
@@ -1753,6 +1970,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                       const isFav = favoriteAyats.some(
                         (f) => f.nomor === currentSurah.nomor && f.ayat === a.nomorAyat
                       );
+                      const noteKey = `${currentSurah.nomor}:${a.nomorAyat}`;
+                      const savedNote = ayatNotes[noteKey] || '';
+                      const isEditingNote = editingNoteKey === noteKey;
+                      const isBlurred = hafalanMode && !peekedAyats[noteKey];
                       return (
                         <div
                           key={a.nomorAyat}
@@ -1804,11 +2025,39 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => {
+                                    if (isEditingNote) {
+                                      setEditingNoteKey(null);
+                                    } else {
+                                      setEditingNoteKey(noteKey);
+                                      setNoteDraft(savedNote);
+                                    }
+                                  }}
+                                  className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 ${
+                                    savedNote || isEditingNote
+                                      ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-400 text-sky-700 dark:text-sky-300'
+                                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  <NotebookPen className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Catatan</span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => handleCopy(a)}
                                   className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
                                 >
                                   <Copy className="w-3 h-3" />
                                   Salin
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadAyahCard(a)}
+                                  title="Simpan kartu gambar ayat (PNG)"
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                                >
+                                  <ImageDown className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Kartu</span>
                                 </button>
                                 <button
                                   type="button"
@@ -1836,25 +2085,72 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                           </div>
 
                           <div
-                            className="arab-font text-right leading-[2.25] text-slate-900 dark:text-slate-100"
-                            dir="rtl"
-                            style={{ fontSize: `${settings.fontSize}rem` }}
+                            onClick={() => {
+                              if (hafalanMode) {
+                                setPeekedAyats((prev) => ({ ...prev, [noteKey]: !prev[noteKey] }));
+                              }
+                            }}
+                            title={hafalanMode ? 'Ketuk untuk intip / sembunyikan ayat hafalan' : undefined}
+                            className={`space-y-2.5 transition-all ${
+                              hafalanMode ? 'cursor-pointer select-none' : ''
+                            } ${isBlurred ? 'blur-sm opacity-45 hover:opacity-70' : ''}`}
                           >
-                            {a.teksArab}{' '}
-                            <span className="text-emerald-600 dark:text-emerald-400 text-[0.86em] whitespace-nowrap mr-1.5">
-                              ﴿{toArabicNum(a.nomorAyat)}﴾
-                            </span>
+                            <div
+                              className="arab-font text-right leading-[2.25] text-slate-900 dark:text-slate-100"
+                              dir="rtl"
+                              style={{ fontSize: `${settings.fontSize}rem` }}
+                            >
+                              {a.teksArab}{' '}
+                              <span className="text-emerald-600 dark:text-emerald-400 text-[0.86em] whitespace-nowrap mr-1.5">
+                                ﴿{toArabicNum(a.nomorAyat)}﴾
+                              </span>
+                            </div>
+
+                            {settings.showLatin && (
+                              <div className="text-sm italic text-emerald-700 dark:text-emerald-400 leading-relaxed">
+                                {a.teksLatin}
+                              </div>
+                            )}
+
+                            {settings.showArti && (
+                              <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                                {a.teksIndonesia}
+                              </div>
+                            )}
                           </div>
 
-                          {settings.showLatin && (
-                            <div className="text-sm italic text-emerald-700 dark:text-emerald-400 leading-relaxed">
-                              {a.teksLatin}
+                          {savedNote && !isEditingNote && (
+                            <div className="p-2.5 rounded-lg bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 text-xs text-sky-900 dark:text-sky-200">
+                              <strong className="font-semibold">Tadabbur: </strong>
+                              {savedNote}
                             </div>
                           )}
 
-                          {settings.showArti && (
-                            <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                              {a.teksIndonesia}
+                          {isEditingNote && (
+                            <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-800 space-y-2">
+                              <textarea
+                                rows={2}
+                                value={noteDraft}
+                                onChange={(e) => setNoteDraft(e.target.value)}
+                                placeholder="Tulis catatan tadabbur / pengingat pribadi untuk ayat ini..."
+                                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                              />
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingNoteKey(null)}
+                                  className="min-h-[32px] px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveAyatNote(currentSurah.nomor, a.nomorAyat)}
+                                  className="min-h-[32px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                                >
+                                  Simpan Catatan
+                                </button>
+                              </div>
                             </div>
                           )}
 
@@ -2177,22 +2473,43 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
               {/* 30-Juz Khatam Progress & Resume Tracker */}
               <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
-                    Progres Khatam: {completedJuz.length}/30 Juz ({khatamPct}%)
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
+                      Progres Khatam: {completedJuz.length}/30 Juz ({khatamPct}%)
+                    </div>
+                    <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80 tabular-nums">
+                      Target {khatamDays} hari · ~{Math.ceil(604 / khatamDays)} halaman/hari (~{(30 / khatamDays).toFixed(1)} juz/hari) · Sisa {Math.max(0, 30 - completedJuz.length)} juz
+                    </div>
                   </div>
-                  {resumeJuzEntry && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePlayJuz(resumeJuzEntry, true, resumeJuzPos)}
-                      className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1.5 shrink-0"
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      aria-label="Target durasi khatam Al-Qur'an"
+                      value={khatamDays}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setKhatamDays(v);
+                        localStorage.setItem('quranKhatamPlan', String(v));
+                      }}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
                     >
-                      <Play className="w-3 h-3" />
-                      <span className="tabular-nums">
-                        Lanjutkan Juz {resumeJuzEntry.j}
-                        {resumeJuzPos ? ` (${resumeJuzPos.surah}:${resumeJuzPos.ayat})` : ''}
-                      </span>
-                    </button>
-                  )}
+                      <option value={30}>Rencana 30 Hari</option>
+                      <option value={60}>Rencana 60 Hari</option>
+                      <option value={90}>Rencana 90 Hari</option>
+                    </select>
+                    {resumeJuzEntry && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePlayJuz(resumeJuzEntry, true, resumeJuzPos)}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1.5 shrink-0"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span className="tabular-nums">
+                          Lanjutkan Juz {resumeJuzEntry.j}
+                          {resumeJuzPos ? ` (${resumeJuzPos.surah}:${resumeJuzPos.ayat})` : ''}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="h-2 w-full rounded-full bg-amber-200/70 dark:bg-slate-800 overflow-hidden">
                   <div

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
+  CalendarDays,
   ChevronDown,
   Copy,
   Download,
@@ -13,11 +14,23 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Star,
   Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import type { AdzanSlotTarget, PrayerKey, PrayerTimings } from '../types/app';
+import type {
+  AdzanSlotTarget,
+  AppAccentTheme,
+  AppFontScale,
+  FavoriteCityPreset,
+  PrayerKey,
+  PrayerSoundChoice,
+  PrayerSoundOverrides,
+  PrayerTimings,
+  WajibPrayerKey,
+} from '../types/app';
 import { fetchAllKemenagCities } from '../utils/indonesiaLocation';
 import {
   copyTextSafe,
@@ -65,16 +78,29 @@ interface SholatPanelProps {
   gpsLoading?: boolean;
   sourceNote: string;
   timings: PrayerTimings | null;
+  monthlyScheduleDays?: Array<{ dateKey: string; timings: PrayerTimings }>;
   nextPrayerKey?: PrayerKey | null;
   selectedPresetValue: string;
+  favoriteCities?: FavoriteCityPreset[];
+  onSaveCurrentCity?: () => void;
+  onSelectFavoriteCity?: (city: FavoriteCityPreset) => void;
+  onRemoveFavoriteCity?: (id: string) => void;
   alarmsEnabled: boolean;
   webSoundMode: 'adzan_file' | 'chime' | 'silent';
+  prayerSoundOverrides: PrayerSoundOverrides;
+  onChangePrayerSoundOverride: (prayer: WajibPrayerKey, choice: PrayerSoundChoice) => void;
   adzanVolume: number;
   adzanFileLabel: string;
   hasCustomAdzan: boolean;
   subuhFileLabel: string;
   hasCustomSubuh: boolean;
   adzanPlayingLabel: string | null;
+  appFontScale: AppFontScale;
+  onChangeFontScale: (scale: AppFontScale) => void;
+  appAccentTheme: AppAccentTheme;
+  onChangeAccentTheme: (theme: AppAccentTheme) => void;
+  simpleHomeMode: boolean;
+  onToggleSimpleHomeMode: (val: boolean) => void;
   onSelectPreset: (value: string, kemenagQuery: string, label: string) => void;
   onUseGps: () => void;
   onSelectKemenagCity: (cityId: string, name: string) => void;
@@ -102,16 +128,29 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   gpsLoading = false,
   sourceNote,
   timings,
+  monthlyScheduleDays = [],
   nextPrayerKey,
   selectedPresetValue,
+  favoriteCities = [],
+  onSaveCurrentCity,
+  onSelectFavoriteCity,
+  onRemoveFavoriteCity,
   alarmsEnabled,
   webSoundMode,
+  prayerSoundOverrides,
+  onChangePrayerSoundOverride,
   adzanVolume,
   adzanFileLabel,
   hasCustomAdzan,
   subuhFileLabel,
   hasCustomSubuh,
   adzanPlayingLabel,
+  appFontScale,
+  onChangeFontScale,
+  appAccentTheme,
+  onChangeAccentTheme,
+  simpleHomeMode,
+  onToggleSimpleHomeMode,
   onSelectPreset,
   onUseGps,
   onSelectKemenagCity,
@@ -131,6 +170,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   onToast,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [monthlyScheduleOpen, setMonthlyScheduleOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
@@ -339,43 +379,92 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   return (
     <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
       {/* Location Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0 text-sm font-bold text-slate-900 dark:text-slate-100">
-          <MapPin className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span className="truncate">{locationName}</span>
-          {regionTimezoneLabel && (
-            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
-              · {regionTimezoneLabel}
-            </span>
-          )}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 text-sm font-bold text-slate-900 dark:text-slate-100">
+            <MapPin className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="truncate">{locationName}</span>
+            {regionTimezoneLabel && (
+              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                · {regionTimezoneLabel}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onSaveCurrentCity && (
+              <button
+                type="button"
+                onClick={onSaveCurrentCity}
+                title="Simpan kota ini ke daftar kota cepat"
+                aria-label="Simpan kota favorit"
+                className="min-h-[44px] min-w-[40px] px-2.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 text-xs font-semibold flex items-center justify-center"
+              >
+                <Star className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDrawerOpen((v) => !v)}
+              className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>{drawerOpen ? 'Tutup' : 'Ganti Kota'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={gpsLoading}
+              onClick={() => {
+                setDrawerOpen(false);
+                onUseGps();
+              }}
+              className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all"
+            >
+              {gpsLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <LocateFixed className="w-3.5 h-3.5" />
+              )}
+              <span>{gpsLoading ? 'Mencari...' : 'GPS'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen((v) => !v)}
-            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>{drawerOpen ? 'Tutup' : 'Ganti Kota'}</span>
-          </button>
-          <button
-            type="button"
-            disabled={gpsLoading}
-            onClick={() => {
-              setDrawerOpen(false);
-              onUseGps();
-            }}
-            className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all"
-          >
-            {gpsLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <LocateFixed className="w-3.5 h-3.5" />
-            )}
-            <span>{gpsLoading ? 'Mencari...' : 'GPS'}</span>
-          </button>
-        </div>
+        {favoriteCities.length > 0 && onSelectFavoriteCity && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {favoriteCities.map((fc) => {
+              const isCurrent = fc.label === locationName;
+              return (
+                <div
+                  key={fc.id}
+                  className={`inline-flex items-center rounded-lg border text-[11px] shrink-0 ${
+                    isCurrent
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectFavoriteCity(fc)}
+                    className="min-h-[30px] pl-2.5 pr-1.5 font-semibold whitespace-nowrap"
+                  >
+                    {fc.label}
+                  </button>
+                  {onRemoveFavoriteCity && (
+                    <button
+                      type="button"
+                      aria-label={`Hapus kota ${fc.label}`}
+                      onClick={() => onRemoveFavoriteCity(fc.id)}
+                      className="min-h-[30px] pr-2 pl-0.5 opacity-60 hover:text-rose-600 hover:opacity-100"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Location Picker Drawer */}
@@ -533,6 +622,16 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Salin Jadwal</span>
+              </button>
+            )}
+            {monthlyScheduleDays.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMonthlyScheduleOpen(true)}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Jadwal 1 Bulan</span>
               </button>
             )}
             <button
@@ -700,6 +799,112 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                   </div>
                 </div>
               )}
+
+              {/* Per-Prayer Sound Override Matrix */}
+              <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60 space-y-2">
+                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Suara Khusus Per Waktu Sholat
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {(
+                    [
+                      { key: 'Fajr', label: 'Subuh' },
+                      { key: 'Dhuhr', label: 'Dzuhur' },
+                      { key: 'Asr', label: 'Ashar' },
+                      { key: 'Maghrib', label: 'Maghrib' },
+                      { key: 'Isha', label: 'Isya' },
+                    ] as Array<{ key: WajibPrayerKey; label: string }>
+                  ).map((item) => (
+                    <label key={item.key} className="space-y-0.5 text-[11px]">
+                      <span className="block font-semibold text-slate-600 dark:text-slate-400">
+                        {item.label}
+                      </span>
+                      <select
+                        value={prayerSoundOverrides[item.key] || 'default'}
+                        onChange={(e) =>
+                          onChangePrayerSoundOverride(item.key, e.target.value as PrayerSoundChoice)
+                        }
+                        className="w-full min-h-[34px] px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-900 dark:text-slate-100"
+                      >
+                        <option value="default">Ikuti Utama</option>
+                        <option value="adzan_file">Adzan MP3</option>
+                        <option value="chime">Nada Lembut</option>
+                        <option value="silent">Senyap</option>
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Global Appearance, Text Size, Theme & Elderly Focus Mode */}
+              <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60 space-y-2.5">
+                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Tampilan, Ukuran Teks &amp; Mode Sederhana
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Ukuran Teks Global</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'normal', label: 'Normal' },
+                          { id: 'large', label: 'Besar' },
+                          { id: 'xlarge', label: 'Ekstra' },
+                        ] as const
+                      ).map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => onChangeFontScale(sc.id)}
+                          className={`min-h-[34px] rounded-lg text-[11px] font-bold border ${
+                            appFontScale === sc.id
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {sc.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Tema Warna Utama</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'emerald', label: 'Zamrud' },
+                          { id: 'gold', label: 'Emas' },
+                          { id: 'indigo', label: 'Malam' },
+                        ] as const
+                      ).map((th) => (
+                        <button
+                          key={th.id}
+                          type="button"
+                          onClick={() => onChangeAccentTheme(th.id)}
+                          className={`min-h-[34px] rounded-lg text-[11px] font-bold border ${
+                            appAccentTheme === th.id
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {th.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <label className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/60 cursor-pointer min-h-[36px]">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Mode Sederhana / Orang Tua (ringkas dasbor Sholat)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={simpleHomeMode}
+                    onChange={(e) => onToggleSimpleHomeMode(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                </label>
+              </div>
 
               {/* Data Backup & Restore Strip + In-App APK Update Checker */}
               <div className="space-y-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
@@ -869,6 +1074,99 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
       </div>
 
       <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{sourceNote}</p>
+
+      {/* Full 1-Month Prayer Schedule Modal */}
+      {monthlyScheduleOpen && monthlyScheduleDays.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Jadwal Sholat 1 Bulan"
+          onClick={() => setMonthlyScheduleOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-2xl max-h-[88vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                  Jadwal Sholat 1 Bulan · {locationName}
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Menampilkan {monthlyScheduleDays.length} hari tersimpan ({regionTimezoneLabel || 'WIB'})
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const rows = monthlyScheduleDays.map(
+                      (d) =>
+                        `${d.dateKey} | Imsak ${d.timings.Imsak} | Subuh ${d.timings.Fajr} | Dzuhur ${d.timings.Dhuhr} | Ashar ${d.timings.Asr} | Maghrib ${d.timings.Maghrib} | Isya ${d.timings.Isha}`
+                    );
+                    const ok = await copyTextSafe(`Jadwal Sholat 1 Bulan — ${locationName}\n\n${rows.join('\n')}`);
+                    onToast(ok ? 'Jadwal 1 bulan disalin' : 'Gagal menyalin jadwal');
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonthlyScheduleOpen(false)}
+                  aria-label="Tutup jadwal 1 bulan"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="overflow-auto p-3 sm:p-4">
+              <table className="w-full text-left border-collapse text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
+                    <th className="py-2 pr-2 font-bold">Tanggal</th>
+                    <th className="py-2 px-1.5 font-bold">Imsak</th>
+                    <th className="py-2 px-1.5 font-bold">Subuh</th>
+                    <th className="py-2 px-1.5 font-bold">Dzuhur</th>
+                    <th className="py-2 px-1.5 font-bold">Ashar</th>
+                    <th className="py-2 px-1.5 font-bold">Maghrib</th>
+                    <th className="py-2 pl-1.5 font-bold">Isya</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthlyScheduleDays.map((row) => {
+                    const todayIso = new Date().toISOString().slice(0, 10);
+                    const isTodayRow = row.dateKey === todayIso;
+                    return (
+                      <tr
+                        key={row.dateKey}
+                        className={`border-b border-slate-100 dark:border-slate-800 ${
+                          isTodayRow ? 'bg-emerald-50 dark:bg-emerald-950/40 font-bold' : ''
+                        }`}
+                      >
+                        <td className="py-2 pr-2 whitespace-nowrap text-slate-700 dark:text-slate-200">
+                          {row.dateKey.slice(5)}
+                        </td>
+                        <td className="py-2 px-1.5 text-slate-600 dark:text-slate-300">{row.timings.Imsak}</td>
+                        <td className="py-2 px-1.5 text-slate-800 dark:text-slate-100">{row.timings.Fajr}</td>
+                        <td className="py-2 px-1.5 text-slate-800 dark:text-slate-100">{row.timings.Dhuhr}</td>
+                        <td className="py-2 px-1.5 text-slate-800 dark:text-slate-100">{row.timings.Asr}</td>
+                        <td className="py-2 px-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">
+                          {row.timings.Maghrib}
+                        </td>
+                        <td className="py-2 pl-1.5 text-slate-800 dark:text-slate-100">{row.timings.Isha}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

@@ -534,6 +534,11 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     label: 'Dzikir Pagi & Petang',
                     desc: '15 menit setelah Subuh & setelah Ashar',
                   },
+                  {
+                    key: 'fastingH1Reminder',
+                    label: 'Puasa Sunnah Besok (H-1 jam 20:00)',
+                    desc: 'Pengingat malam sebelum Senin/Kamis, Ayyamul Bidh, dll.',
+                  },
                 ] as const
               ).map((item) => (
                 <label

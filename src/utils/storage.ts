@@ -1,9 +1,11 @@
 import type {
   AdzanSlotTarget,
   DailyIbadahState,
+  FavoriteCityPreset,
   IbadahHistoryEntry,
   PrayerTimings,
   PushNotificationEntry,
+  QadhaPuasaTracker,
   SunnahIbadahKey,
   SurahDetail,
   WajibPrayerKey,
@@ -22,6 +24,7 @@ const DEFAULT_SUNNAH_DONE: Record<SunnahIbadahKey, boolean> = {
   dhuha: false,
   tahajud: false,
   rawatib: false,
+  sedekah: false,
 };
 
 const HISTORY_STORAGE_KEY = 'ibadahHistoryLog';
@@ -542,7 +545,16 @@ const BACKUP_KEYS = [
   'webSoundMode',
   'adzanVolume',
   'extraRemindersConfig',
+  'prayerSoundOverrides',
   'savedLocation',
+  'favoriteCitiesList',
+  'qadhaPuasaTracker',
+  'quranAyatNotes',
+  'quranKhatamPlan',
+  'appFontScale',
+  'appAccentTheme',
+  'tasbihSoundStyle',
+  'simpleHomeMode',
   'githubUpdateRepo',
   'customKajianList',
   'savedKajianVideos',
@@ -550,6 +562,73 @@ const BACKUP_KEYS = [
   'pushNotifHistory',
   'lockscreenWisdomConfig',
 ] as const;
+
+export function loadQadhaPuasa(): QadhaPuasaTracker {
+  try {
+    const raw = localStorage.getItem('qadhaPuasaTracker');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<QadhaPuasaTracker>;
+      return {
+        remaining: Math.max(0, Math.round(Number(parsed.remaining || 0))),
+        completed: Math.max(0, Math.round(Number(parsed.completed || 0))),
+        updatedAt: Number(parsed.updatedAt || Date.now()),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { remaining: 0, completed: 0, updatedAt: Date.now() };
+}
+
+export function saveQadhaPuasa(next: QadhaPuasaTracker): void {
+  try {
+    localStorage.setItem('qadhaPuasaTracker', JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFavoriteCities(): FavoriteCityPreset[] {
+  try {
+    const raw = localStorage.getItem('favoriteCitiesList');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as FavoriteCityPreset[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveFavoriteCities(list: FavoriteCityPreset[]): void {
+  try {
+    localStorage.setItem('favoriteCitiesList', JSON.stringify(list.slice(0, 8)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAyatNotes(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem('quranAyatNotes');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, string>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+export function saveAyatNotes(notes: Record<string, string>): void {
+  try {
+    localStorage.setItem('quranAyatNotes', JSON.stringify(notes));
+  } catch {
+    // ignore
+  }
+}
 
 export const LAST_BACKUP_STORAGE_KEY = 'lastBackupAt';
 

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, ExternalLink, Loader2, LocateFixed, MapPin, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Compass, ExternalLink, Loader2, LocateFixed, MapPin, ShieldAlert, ShieldCheck, Sun } from 'lucide-react';
 import {
   isNativeAndroidApk,
   openExternalUrlSafe,
   startNativeCompassSensor,
   stopNativeCompassSensor,
 } from '../utils/notifications';
+import { calculateSolarPosition } from '../utils/solarQibla';
 
 interface KiblatPanelProps {
   locationName: string;
@@ -40,9 +41,21 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
   const [accuracyLevel, setAccuracyLevel] = useState<number | null>(null);
   const [usingNativeSensor, setUsingNativeSensor] = useState(false);
   const [statusText, setStatusText] = useState('Sensor belum aktif (mode statis)');
+  const [minuteNow, setMinuteNow] = useState(() => Math.floor(Date.now() / 60000));
   const smoothedHeadingRef = useRef<number | null>(null);
   const hasAbsoluteRef = useRef(false);
   const wasAlignedRef = useRef(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setMinuteNow(Math.floor(Date.now() / 60000)), 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const solar = useMemo(
+    () => calculateSolarPosition(new Date(minuteNow * 60000), lat, lon),
+    [minuteNow, lat, lon]
+  );
+  const diffFromSun = ((qiblaBearing - solar.azimuthDeg + 540) % 360) - 180;
 
   const smoothHeading = (raw: number): number => {
     const normalized = ((raw % 360) + 360) % 360;
@@ -306,6 +319,21 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
                   strokeWidth="2"
                 />
               </g>
+              {solar.isDaylight && (
+                <g transform={`rotate(${solar.azimuthDeg} 100 100)`}>
+                  <line
+                    x1="100"
+                    y1="100"
+                    x2="100"
+                    y2="34"
+                    stroke="#fbbf24"
+                    strokeWidth="1.5"
+                    strokeDasharray="3 3"
+                    opacity="0.7"
+                  />
+                  <circle cx="100" cy="24" r="6" fill="#f59e0b" stroke="#fef3c7" strokeWidth="1.5" />
+                </g>
+              )}
               <circle cx="100" cy="100" r="6" fill="#f8fafc" />
             </svg>
           </div>
@@ -375,6 +403,23 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
                 {isApprox ? ' (perkiraan)' : ''}
               </div>
             </div>
+          </div>
+
+          <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                <Sun className="w-3.5 h-3.5" />
+                <span>Panduan Matahari (Tanpa Kompas)</span>
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                Matahari {solar.azimuthDeg.toFixed(0)}° ({getDirName(solar.azimuthDeg)})
+              </span>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+              {solar.isDaylight
+                ? `Matahari sedang berada di ketinggian ${solar.elevationDeg.toFixed(0)}°. Menghadap ke matahari, arah Kiblat berada ${Math.abs(Math.round(diffFromSun))}° ke ${diffFromSun >= 0 ? 'kanan' : 'kiri'} Anda.`
+                : 'Saat ini matahari telah terbenam (malam). Gunakan sensor kompas di atas atau arah barat-barat laut sesuai lokasi Anda.'}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

@@ -10,6 +10,7 @@ class WidgetSyncReceiver : BroadcastReceiver() {
             action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
         }
         context.sendBroadcast(refreshIntent)
+        WisdomHomeWidgetProvider.updateAllWidgets(context)
         NotificationHelper.syncLockscreenWisdom(context)
     }
 }

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Calculator, Check, Copy, RotateCcw, Smartphone, Sun, Sunset, Volume2 } from 'lucide-react';
+import { Calculator, Check, Copy, RotateCcw, Search, Smartphone, Sun, Sunset, Volume2, X } from 'lucide-react';
 import {
   DOA_HARIAN_STEPS,
   DOA_STEPS,
@@ -11,6 +11,13 @@ import {
   TASBIH_ARAB,
   WUDHU_STEPS,
 } from '../data/guides';
+import {
+  ASMAUL_HUSNA_LIST,
+  NIAT_PUASA_STEPS,
+  SHOLAT_SUNNAH_STEPS,
+  TAJWID_WAQAF_STEPS,
+} from '../data/extraGuides';
+import type { TasbihSoundStyle } from '../types/app';
 
 export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
 export type DzikirSensitivity = 'high' | 'medium' | 'low';
@@ -25,6 +32,7 @@ interface PanduanPanelProps {
   dzikirMotionEnabled: boolean;
   dzikirVolumeEnabled: boolean;
   dzikirAudioCue: boolean;
+  tasbihSoundStyle: TasbihSoundStyle;
   dzikirSensitivity: DzikirSensitivity;
   lastTriggerLabel: string | null;
   onDzikirIncrement: (source?: DzikirTriggerSource) => void;
@@ -36,6 +44,7 @@ interface PanduanPanelProps {
   onToggleMotionTrigger: (val: boolean) => void;
   onToggleVolumeTrigger: (val: boolean) => void;
   onToggleAudioCue: (val: boolean) => void;
+  onChangeTasbihSoundStyle: (style: TasbihSoundStyle) => void;
   onChangeSensitivity: (val: DzikirSensitivity) => void;
   onToast: (msg: string) => void;
 }
@@ -122,6 +131,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   dzikirMotionEnabled,
   dzikirVolumeEnabled,
   dzikirAudioCue,
+  tasbihSoundStyle,
   dzikirSensitivity,
   lastTriggerLabel,
   onDzikirIncrement,
@@ -133,20 +143,35 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   onToggleMotionTrigger,
   onToggleVolumeTrigger,
   onToggleAudioCue,
+  onChangeTasbihSoundStyle,
   onChangeSensitivity,
   onToast,
 }) => {
   const [mode, setMode] = useState<
-    'wudhu' | 'sholat' | 'dzikir' | 'pagipetang' | 'doa' | 'doaharian' | 'tasbih' | 'zakat'
+    | 'wudhu'
+    | 'sholat'
+    | 'sunnah'
+    | 'dzikir'
+    | 'pagipetang'
+    | 'doa'
+    | 'doaharian'
+    | 'tajwid'
+    | 'asmaul'
+    | 'tasbih'
+    | 'zakat'
   >('wudhu');
+  const [guideSearch, setGuideSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [pagiPetangTime, setPagiPetangTime] = useState<'pagi' | 'petang'>(() =>
     new Date().getHours() < 15 ? 'pagi' : 'petang'
   );
   const [ppCounts, setPpCounts] = useState<Record<string, number>>({});
   const [copiedTitle, setCopiedTitle] = useState<string | null>(null);
-  const [zakatType, setZakatType] = useState<'fitrah' | 'penghasilan' | 'maal'>('fitrah');
+  const [zakatType, setZakatType] = useState<'fitrah' | 'penghasilan' | 'maal' | 'fidyah'>('fitrah');
   const [fitrahJiwa, setFitrahJiwa] = useState(1);
   const [fitrahHargaBeras, setFitrahHargaBeras] = useState(15000);
+  const [fidyahHari, setFidyahHari] = useState(7);
+  const [fidyahHargaMakan, setFidyahHargaMakan] = useState(30000);
   const [zakatEmasHarga, setZakatEmasHarga] = useState(1500000);
   const [gajiBulanan, setGajiBulanan] = useState(8500000);
   const [bonusBulanan, setBonusBulanan] = useState(0);
@@ -211,18 +236,22 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   const intros: Record<typeof mode, string> = {
     wudhu: "Panduan Tata Cara Wudhu sesuai Al-Qur'an (QS. Al-Ma'idah: 6) dan Hadits Shahih.",
     sholat: "Panduan Tata Cara Sholat sesuai Al-Qur'an dan Sifat Sholat Nabi SAW (HR. Bukhari & Muslim).",
+    sunnah: 'Panduan Sholat Sunnah (Dhuha, Tahajud, Istikharah, Hajat, Jenazah) serta Niat Puasa Wajib & Sunnah.',
     dzikir: 'Urutan Dzikir Setelah Sholat Fardhu sesuai Sunnah & Hadits Shahih Rasulullah SAW.',
     pagipetang:
       'Dzikir Pagi (Ba’da Subuh hingga terbit/Dhuha) & Petang (Ba’da Ashar hingga Maghrib) lengkap dengan penghitung target bacaan.',
     doa: "Kumpulan Doa Penting Setelah Sholat sesuai Al-Qur'an dan Hadits Shahih.",
     doaharian: 'Kumpulan Doa Harian Tematik untuk aktivitas sehari-hari sesuai Al-Qur’an dan Sunnah Shahih.',
+    tajwid: 'Ringkasan Hukum Bacaan Tajwid Dasar (Nun Mati, Mim Mati, Qalqalah, Mad) dan Tanda Waqaf Al-Qur’an.',
+    asmaul: '99 Asmaul Husna lengkap dengan tulisan Arab, transliterasi Latin, dan artinya yang dapat dicari.',
     tasbih: 'Tasbih Digital tanpa jeda sentuhan, mendukung goyangan perangkat & tombol volume agar bisa berdzikir tanpa melihat layar.',
-    zakat: 'Kalkulator Zakat Fitrah, Zakat Penghasilan/Profesi, dan Zakat Maal mengacu pada nisab 85 gram emas (BAZNAS).',
+    zakat: 'Kalkulator Zakat Fitrah, Zakat Penghasilan, Zakat Maal (nisab 85g emas BAZNAS), dan Fidyah Puasa.',
   };
 
   const formatRp = (val: number) => `Rp ${Math.max(0, Math.round(val)).toLocaleString('id-ID')}`;
   const fitrahBerasTotalKg = fitrahJiwa * 2.5;
   const fitrahTotalRp = fitrahJiwa * 2.5 * fitrahHargaBeras;
+  const fidyahTotalRp = fidyahHari * fidyahHargaMakan;
   const nisabTahunan = 85 * zakatEmasHarga;
   const nisabBulanan = Math.round(nisabTahunan / 12);
   const bersihPenghasilan = Math.max(0, gajiBulanan + bonusBulanan - kebutuhanPokok);
@@ -232,43 +261,81 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   const wajibMaal = totalHartaMaal >= nisabTahunan && nisabTahunan > 0;
   const zakatMaalRp = wajibMaal ? Math.round(totalHartaMaal * 0.025) : 0;
 
-  const steps =
-    mode === 'wudhu'
-      ? WUDHU_STEPS
-      : mode === 'sholat'
-        ? SHOLAT_STEPS
-        : mode === 'dzikir'
-          ? DZIKIR_STEPS
-          : mode === 'pagipetang'
-            ? pagiPetangTime === 'pagi'
-              ? DZIKIR_PAGI_STEPS
-              : DZIKIR_PETANG_STEPS
-            : mode === 'doaharian'
-              ? DOA_HARIAN_STEPS
-              : DOA_STEPS;
+  const baseSteps = useMemo(() => {
+    if (mode === 'wudhu') return WUDHU_STEPS;
+    if (mode === 'sholat') return SHOLAT_STEPS;
+    if (mode === 'sunnah') return [...SHOLAT_SUNNAH_STEPS, ...NIAT_PUASA_STEPS];
+    if (mode === 'dzikir') return DZIKIR_STEPS;
+    if (mode === 'pagipetang') return pagiPetangTime === 'pagi' ? DZIKIR_PAGI_STEPS : DZIKIR_PETANG_STEPS;
+    if (mode === 'doaharian') return DOA_HARIAN_STEPS;
+    if (mode === 'tajwid') return TAJWID_WAQAF_STEPS;
+    return DOA_STEPS;
+  }, [mode, pagiPetangTime]);
+
+  const categories = useMemo(() => {
+    const cats = Array.from(new Set(baseSteps.map((s) => s.category).filter((c): c is string => Boolean(c))));
+    return cats.length > 0 ? ['Semua', ...cats] : [];
+  }, [baseSteps]);
+
+  const steps = useMemo(() => {
+    const q = guideSearch.trim().toLowerCase();
+    return baseSteps.filter((s) => {
+      if (selectedCategory !== 'Semua' && categories.includes(selectedCategory) && s.category !== selectedCategory) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.desc.toLowerCase().includes(q) ||
+        s.latin.toLowerCase().includes(q) ||
+        s.arti.toLowerCase().includes(q) ||
+        s.dalil.toLowerCase().includes(q) ||
+        (s.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [baseSteps, guideSearch, selectedCategory, categories]);
+
+  const filteredAsmaul = useMemo(() => {
+    const q = guideSearch.trim().toLowerCase();
+    if (!q) return ASMAUL_HUSNA_LIST;
+    return ASMAUL_HUSNA_LIST.filter(
+      (a) =>
+        String(a.no) === q ||
+        a.latin.toLowerCase().includes(q) ||
+        a.arti.toLowerCase().includes(q) ||
+        a.arab.includes(guideSearch.trim())
+    );
+  }, [guideSearch]);
 
   const handsFreeActive = dzikirMotionEnabled || dzikirVolumeEnabled;
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
-      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+      <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
         {(
           [
             { id: 'wudhu', label: 'Wudhu' },
             { id: 'sholat', label: 'Sholat' },
+            { id: 'sunnah', label: 'Sunnah & Puasa' },
             { id: 'dzikir', label: 'Dzikir' },
             { id: 'pagipetang', label: 'Pagi/Petang' },
             { id: 'doa', label: 'Doa Sholat' },
             { id: 'doaharian', label: 'Doa Harian' },
+            { id: 'tajwid', label: 'Tajwid' },
+            { id: 'asmaul', label: '99 Asma' },
             { id: 'tasbih', label: 'Tasbih' },
-            { id: 'zakat', label: 'Zakat' },
+            { id: 'zakat', label: 'Zakat & Fidyah' },
           ] as const
         ).map((tab) => (
           <button
             key={tab.id}
             type="button"
-            onClick={() => setMode(tab.id)}
-            className={`min-h-[40px] px-1 rounded-lg text-[11px] font-bold transition-colors leading-tight ${
+            onClick={() => {
+              setMode(tab.id);
+              setSelectedCategory('Semua');
+              setGuideSearch('');
+            }}
+            className={`flex-[1_0_29%] sm:flex-[1_0_18%] min-h-[38px] px-1.5 rounded-lg text-[11px] font-bold transition-colors leading-tight ${
               mode === tab.id
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -480,15 +547,29 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer min-h-[34px]">
-                <input
-                  type="checkbox"
-                  checked={dzikirAudioCue}
-                  onChange={(e) => onToggleAudioCue(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                <span>Suara ketukan lembut</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer min-h-[34px]">
+                  <input
+                    type="checkbox"
+                    checked={dzikirAudioCue}
+                    onChange={(e) => onToggleAudioCue(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  <span>Suara ketukan</span>
+                </label>
+                {dzikirAudioCue && (
+                  <select
+                    aria-label="Jenis suara ketukan tasbih"
+                    value={tasbihSoundStyle}
+                    onChange={(e) => onChangeTasbihSoundStyle(e.target.value as TasbihSoundStyle)}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="wood">Kayu (Tasbih)</option>
+                    <option value="bell">Lonceng lembut</option>
+                    <option value="soft">Detik halus</option>
+                  </select>
+                )}
+              </div>
             </div>
           </div>
 
@@ -593,12 +674,13 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
         </div>
       ) : mode === 'zakat' ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             {(
               [
                 { id: 'fitrah', label: 'Zakat Fitrah' },
                 { id: 'penghasilan', label: 'Penghasilan' },
                 { id: 'maal', label: 'Zakat Maal' },
+                { id: 'fidyah', label: 'Fidyah Puasa' },
               ] as const
             ).map((z) => (
               <button
@@ -775,9 +857,149 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
               </div>
             </div>
           )}
+
+          {zakatType === 'fidyah' && (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <NumericField
+                  label="Jumlah Hari Puasa yang Ditinggalkan"
+                  value={fidyahHari}
+                  min={1}
+                  max={365}
+                  isCurrency={false}
+                  onChange={setFidyahHari}
+                />
+                <NumericField
+                  label="Biaya 1 Porsi Makan Layak / Hari (Rp)"
+                  value={fidyahHargaMakan}
+                  min={0}
+                  onChange={setFidyahHargaMakan}
+                />
+              </div>
+
+              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Calculator className="w-4 h-4" />
+                  <span>Total Fidyah ({fidyahHari} hari × 1 mud / 1 porsi makan)</span>
+                </div>
+                <div className="font-mono text-2xl font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200">
+                  {formatRp(fidyahTotalRp)}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  Disalurkan kepada {fidyahHari} fakir miskin (1 porsi/beras ±0,75 kg per hari puasa yang ditinggalkan, QS. Al-Baqarah: 184).
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-800 space-y-1.5">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                  Niat Membayar Fidyah Puasa
+                </div>
+                <div className="arab-font text-xl text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                  نَوَيْتُ أَنْ أُخْرِجَ هٰذِهِ الْفِدْيَةَ عَنْ إِفْطَارِ صَوْمِ رَمَضَانَ فَرْضًا لِلّٰهِ تَعَالٰى
+                </div>
+                <div className="text-xs italic text-slate-500 dark:text-slate-400">
+                  Nawaitu an ukhrija hāżihil-fidyata ‘an ifṭāri ṣaumi Ramaḍāna farḍan lillāhi ta‘ālā.
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : mode === 'asmaul' ? (
+        <div className="space-y-3.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={guideSearch}
+              onChange={(e) => setGuideSearch(e.target.value)}
+              placeholder="Cari nomor, bacaan Latin, Arab, atau arti Asmaul Husna..."
+              className="w-full min-h-[42px] pl-10 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+            />
+            {guideSearch && (
+              <button
+                type="button"
+                onClick={() => setGuideSearch('')}
+                aria-label="Hapus pencarian Asmaul Husna"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {filteredAsmaul.map((item) => (
+              <div
+                key={item.no}
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/45 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      #{item.no}
+                    </span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {item.latin}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 leading-snug">{item.arti}</div>
+                </div>
+                <div className="arab-font text-2xl font-bold text-emerald-800 dark:text-emerald-300 shrink-0" dir="rtl">
+                  {item.arab}
+                </div>
+              </div>
+            ))}
+            {filteredAsmaul.length === 0 && (
+              <div className="col-span-full py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Tidak ada Asmaul Husna yang cocok dengan pencarian &ldquo;{guideSearch}&rdquo;.
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={guideSearch}
+                onChange={(e) => setGuideSearch(e.target.value)}
+                placeholder="Cari judul bacaan, kata kunci, atau dalil..."
+                className="w-full min-h-[40px] pl-10 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+              />
+              {guideSearch && (
+                <button
+                  type="button"
+                  onClick={() => setGuideSearch('')}
+                  aria-label="Hapus pencarian panduan"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {categories.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`min-h-[32px] px-3 rounded-lg text-[11px] font-bold transition-colors ${
+                      selectedCategory === cat
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
             {steps.map((s, i) => (
               <button
