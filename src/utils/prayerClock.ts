@@ -122,3 +122,35 @@ export function computeSunBasedTheme(
   }
   return now.getHours() >= 6 && now.getHours() < 18 ? 'light' : 'dark';
 }
+
+export interface SunnahWindowsInfo {
+  ishraqStart: string;
+  ishraqEnd: string;
+  istiwaStart: string;
+  istiwaEnd: string;
+  isfirarStart: string;
+  isfirarEnd: string;
+  summaryText: string;
+}
+
+export function calculateSunnahWindows(timings: PrayerTimings | null): SunnahWindowsInfo | null {
+  if (!timings || !isValidHHMM(timings.Sunrise) || !isValidHHMM(timings.Dhuhr) || !isValidHHMM(timings.Maghrib)) {
+    return null;
+  }
+  const ishraqStart = timings.Sunrise;
+  const ishraqEnd = addMinutesToHHMM(timings.Sunrise, 45);
+  const istiwaStart = addMinutesToHHMM(timings.Dhuhr, -10);
+  const istiwaEnd = timings.Dhuhr;
+  const isfirarStart = addMinutesToHHMM(timings.Maghrib, -45);
+  const isfirarEnd = timings.Maghrib;
+  return {
+    ishraqStart,
+    ishraqEnd,
+    istiwaStart,
+    istiwaEnd,
+    isfirarStart,
+    isfirarEnd,
+    summaryText: `Ishraq ${ishraqStart}–${ishraqEnd} · Istiwa ${istiwaStart}–${istiwaEnd} · Isfirar ${isfirarStart}–${isfirarEnd}`,
+  };
+}
+

@@ -12,5 +12,6 @@ class WidgetSyncReceiver : BroadcastReceiver() {
         context.sendBroadcast(refreshIntent)
         WisdomHomeWidgetProvider.updateAllWidgets(context)
         NotificationHelper.syncLockscreenWisdom(context)
+        LockscreenWallpaperHelper.syncIfEnabled(context)
     }
 }

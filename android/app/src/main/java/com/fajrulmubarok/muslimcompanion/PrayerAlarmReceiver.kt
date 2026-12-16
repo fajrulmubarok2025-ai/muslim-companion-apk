@@ -49,5 +49,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         WisdomHomeWidgetProvider.updateAllWidgets(context)
         NotificationHelper.scheduleAllPrayerAlarms(context)
         NotificationHelper.syncLockscreenWisdom(context)
+        LockscreenWallpaperHelper.syncIfEnabled(context)
     }
 }

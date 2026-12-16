@@ -3,6 +3,7 @@ import type {
   DailyIbadahState,
   FavoriteCityPreset,
   IbadahHistoryEntry,
+  LockscreenWallpaperConfig,
   PrayerTimings,
   PushNotificationEntry,
   QadhaPuasaTracker,
@@ -561,6 +562,7 @@ const BACKUP_KEYS = [
   'pinnedTvIds',
   'pushNotifHistory',
   'lockscreenWisdomConfig',
+  'lockscreenWallpaperConfig',
 ] as const;
 
 export function loadQadhaPuasa(): QadhaPuasaTracker {
@@ -725,3 +727,67 @@ export function restoreAppBackupJson(rawText: string): { restoredKeys: number } 
   }
   return { restoredKeys };
 }
+
+export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {
+  enabled: false,
+  scene: 'auto',
+  showWisdom: true,
+  showSchedule: true,
+  showSunnahStrip: true,
+  overlayDim: 0.45,
+};
+
+export function loadLockscreenWallpaperConfig(): LockscreenWallpaperConfig {
+  try {
+    const raw = localStorage.getItem('lockscreenWallpaperConfig');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<LockscreenWallpaperConfig>;
+      return {
+        enabled: typeof p.enabled === 'boolean' ? p.enabled : false,
+        scene:
+          p.scene === 'sunset' || p.scene === 'night' || p.scene === 'dawn' || p.scene === 'emerald'
+            ? p.scene
+            : 'auto',
+        showWisdom: typeof p.showWisdom === 'boolean' ? p.showWisdom : true,
+        showSchedule: typeof p.showSchedule === 'boolean' ? p.showSchedule : true,
+        showSunnahStrip: typeof p.showSunnahStrip === 'boolean' ? p.showSunnahStrip : true,
+        overlayDim:
+          typeof p.overlayDim === 'number' && Number.isFinite(p.overlayDim)
+            ? Math.min(0.7, Math.max(0.15, p.overlayDim))
+            : 0.45,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG };
+}
+
+export function saveLockscreenWallpaperConfig(cfg: LockscreenWallpaperConfig): void {
+  try {
+    localStorage.setItem('lockscreenWallpaperConfig', JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadCustomLockscreenPhoto(): string {
+  try {
+    return localStorage.getItem('lockscreenWallpaperPhoto') || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveCustomLockscreenPhoto(dataUrl: string): void {
+  try {
+    if (!dataUrl) {
+      localStorage.removeItem('lockscreenWallpaperPhoto');
+    } else {
+      localStorage.setItem('lockscreenWallpaperPhoto', dataUrl);
+    }
+  } catch {
+    // ignore quota error
+  }
+}
+

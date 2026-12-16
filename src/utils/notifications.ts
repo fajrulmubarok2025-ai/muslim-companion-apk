@@ -1,5 +1,6 @@
 import type {
   ExtraReminderSettings,
+  LockscreenWallpaperConfig,
   PrayerSoundOverrides,
   PrayerTimings,
   PushNotificationEntry,
@@ -57,6 +58,10 @@ interface AndroidBridgeApi {
   controlNativeMurottal?: (command: string) => void;
   updateNativeMurottalOptions?: (speed: number, repeatAyah: boolean, autoAdvanceSurah: boolean) => void;
   openExternalUrl?: (url: string) => boolean;
+  syncLockscreenWallpaper?: (configJson: string, customPhotoBase64: string) => boolean;
+  applyLockscreenWallpaperNow?: () => boolean;
+  clearCustomLockscreenWallpaperPhoto?: () => void;
+  consumeWidgetTasbihDelta?: () => number;
 }
 
 declare global {
@@ -326,6 +331,12 @@ export function syncNativeAndroidSchedule(payload: {
   prayerSoundOverrides?: PrayerSoundOverrides;
   timings: PrayerTimings | null;
   monthlyDays?: Record<string, PrayerTimings> | null;
+  streakDays?: number;
+  weeklyDaysDone?: Array<{ label: string; count: number; isToday: boolean }>;
+  dzikirToday?: number;
+  tasbihCount?: number;
+  tasbihTarget?: number;
+  tasbihPhrase?: string;
 }): void {
   if (typeof window === 'undefined' || !window.AndroidBridge?.syncPrayerData || !payload.timings) return;
   try {
@@ -369,6 +380,52 @@ export function syncNativeLockscreenWisdom(config: {
     }
   }
   return false;
+}
+
+export function syncNativeLockscreenWallpaper(
+  config: LockscreenWallpaperConfig,
+  customPhotoBase64 = ''
+): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWallpaper) {
+      return Boolean(
+        window.AndroidBridge.syncLockscreenWallpaper(JSON.stringify(config), customPhotoBase64)
+      );
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function applyNativeLockscreenWallpaperNow(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.applyLockscreenWallpaperNow) {
+      return Boolean(window.AndroidBridge.applyLockscreenWallpaperNow());
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function clearNativeLockscreenWallpaperPhoto(): void {
+  try {
+    window.AndroidBridge?.clearCustomLockscreenWallpaperPhoto?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function consumeNativeWidgetTasbihDelta(): number {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.consumeWidgetTasbihDelta) {
+      return Number(window.AndroidBridge.consumeWidgetTasbihDelta()) || 0;
+    }
+  } catch {
+    // ignore
+  }
+  return 0;
 }
 
 export function setNativeVolumeDzikir(enabled: boolean): void {

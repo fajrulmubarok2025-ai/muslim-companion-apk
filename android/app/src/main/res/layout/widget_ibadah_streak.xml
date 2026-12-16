@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/streak_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_dark"
+    android:orientation="vertical"
+    android:padding="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/streak_widget_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Streak: 0 hari"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/streak_widget_sub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Konsistensi sholat 7 hari terakhir"
+                android:textColor="#94A3B8"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/streak_tasbih_tap_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_cell_active"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingLeft="10dp"
+            android:paddingTop="5dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:id="@+id/streak_tasbih_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Dzikir: 0 (+1)"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:background="#26FFFFFF" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_0" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Sen" android:textColor="#94A3B8" android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_1" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Sel" android:textColor="#94A3B8" android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_2" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Rab" android:textColor="#94A3B8" android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_3" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Kam" android:textColor="#94A3B8" android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_4" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Jum" android:textColor="#94A3B8" android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_5" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Sab" android:textColor="#94A3B8" android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:id="@+id/st_dot_6" android:layout_width="26dp" android:layout_height="26dp" android:background="@drawable/widget_circle_idle" android:gravity="center" android:text="0" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/st_lbl_6" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Hari Ini" android:textColor="#6EE7B7" android:textSize="9sp" android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

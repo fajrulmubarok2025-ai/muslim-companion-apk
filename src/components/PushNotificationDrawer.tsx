@@ -11,11 +11,13 @@ import {
   Settings,
   ShieldAlert,
   Trash2,
+  Wallpaper,
   X,
 } from 'lucide-react';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
 import type {
   ExtraReminderSettings,
+  LockscreenWallpaperConfig,
   LockscreenWisdomConfig,
   PushNotificationEntry,
   WisdomFilterMode,
@@ -42,6 +44,9 @@ interface PushNotificationDrawerProps {
   onCycleWisdom: () => void;
   onCopyWisdom: () => void;
   onOpenWisdomSurah: (surahNum: number, ayatNum?: number) => void;
+  lockscreenWallpaper: LockscreenWallpaperConfig;
+  onUpdateLockscreenWallpaper: (patch: Partial<LockscreenWallpaperConfig>) => void;
+  onOpenWallpaperStudio: () => void;
   onRequestPermission: () => void;
   onToggleAlarms: (val: boolean) => void;
   onChangePreAdzan: (mins: number) => void;
@@ -118,6 +123,9 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onCycleWisdom,
   onCopyWisdom,
   onOpenWisdomSurah,
+  lockscreenWallpaper,
+  onUpdateLockscreenWallpaper,
+  onOpenWallpaperStudio,
   onRequestPermission,
   onToggleAlarms,
   onChangePreAdzan,
@@ -453,6 +461,41 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                 ? 'Pastikan opsi "Tampilkan konten notifikasi di layar terkunci" di Setelan HP Android tidak disembunyikan agar ayat/hadits terbaca jelas.'
                 : 'Mode Lock Screen penuh aktif otomatis saat terpasang sebagai APK Android; di browser web tetap berganti otomatis di dasbor Sholat.'}
             </p>
+
+            {/* Lockscreen Wallpaper Auto-Sync Card */}
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-700/80 space-y-2.5">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Wallpaper className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      Wallpaper Layar Kunci Otomatis (Foto + Jadwal + Ayat)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Pasang latar masjid/foto sendiri lengkap dengan 6 jadwal sholat &amp; Ishraq · Istiwa · Isfirar
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={lockscreenWallpaper.enabled}
+                  onChange={(e) => onUpdateLockscreenWallpaper({ enabled: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWallpaperStudio();
+                }}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-2 transition-colors"
+              >
+                <Wallpaper className="w-3.5 h-3.5" />
+                <span>Pratinjau &amp; Atur Wallpaper Layar Kunci</span>
+              </button>
+            </div>
           </div>
 
           {/* Permission & Settings */}

@@ -1,0 +1,109 @@
+package com.fajrulmubarok.muslimcompanion
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.widget.RemoteViews
+
+class PrayerTimelineWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        for (appWidgetId in appWidgetIds) {
+            updateSingleWidget(context, appWidgetManager, appWidgetId)
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET) {
+            updateAllWidgets(context)
+        }
+    }
+
+    companion object {
+        fun updateAllWidgets(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, PrayerTimelineWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            for (id in ids) {
+                updateSingleWidget(context, manager, id)
+            }
+        }
+
+        private fun updateSingleWidget(
+            context: Context,
+            manager: AppWidgetManager,
+            appWidgetId: Int
+        ) {
+            val views = RemoteViews(context.packageName, R.layout.widget_prayer_timeline)
+            val schedule = PrayerStorage.load(context)
+            val calDates = PrayerStorage.buildIndonesianDates(schedule)
+
+            if (schedule != null) {
+                views.setTextViewText(R.id.tl_time_subuh, schedule.subuh)
+                views.setTextViewText(R.id.tl_time_dzuhur, schedule.dzuhur)
+                views.setTextViewText(R.id.tl_time_ashar, schedule.ashar)
+                views.setTextViewText(R.id.tl_time_maghrib, schedule.maghrib)
+                views.setTextViewText(R.id.tl_time_isya, schedule.isya)
+
+                val city = schedule.locationName.substringBefore(",").trim().ifBlank { "Muslim Companion" }
+                views.setTextViewText(R.id.timeline_subtitle, "$city · ${calDates.hijriLabel}")
+
+                val next = PrayerStorage.computeNextWajib(schedule)
+                val nextKey = next?.key
+                if (next != null) {
+                    views.setTextViewText(R.id.timeline_next_name, next.label)
+                    views.setTextViewText(R.id.timeline_next_time, next.timeStr)
+                    val remaining = (next.triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+                    views.setChronometerCountDown(R.id.timeline_countdown, true)
+                    views.setChronometer(
+                        R.id.timeline_countdown,
+                        SystemClock.elapsedRealtime() + remaining,
+                        null,
+                        true
+                    )
+                } else {
+                    views.setTextViewText(R.id.timeline_next_name, "Jadwal Sholat")
+                    views.setTextViewText(R.id.timeline_next_time, "--:--")
+                    views.setChronometer(R.id.timeline_countdown, SystemClock.elapsedRealtime(), null, false)
+                }
+
+                val cellMap = listOf(
+                    "Fajr" to R.id.tl_cell_subuh,
+                    "Dhuhr" to R.id.tl_cell_dzuhur,
+                    "Asr" to R.id.tl_cell_ashar,
+                    "Maghrib" to R.id.tl_cell_maghrib,
+                    "Isha" to R.id.tl_cell_isya
+                )
+                for ((key, cellId) in cellMap) {
+                    val bg = if (key == nextKey) R.drawable.widget_cell_active else R.drawable.widget_cell_bg_dark
+                    views.setInt(cellId, "setBackgroundResource", bg)
+                }
+            } else {
+                views.setTextViewText(R.id.timeline_subtitle, calDates.hijriLabel)
+                views.setChronometer(R.id.timeline_countdown, SystemClock.elapsedRealtime(), null, false)
+            }
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val launchPending = PendingIntent.getActivity(
+                context,
+                6300 + appWidgetId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.timeline_widget_root, launchPending)
+
+            manager.updateAppWidget(appWidgetId, views)
+        }
+    }
+}

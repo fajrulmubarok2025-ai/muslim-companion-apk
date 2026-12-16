@@ -7,4 +7,12 @@
     <string name="widget_compact_description">Widget tipis 1 baris berisi jam, tanggal Hijriah, cuaca singkat, dan jadwal sholat berikutnya.</string>
     <string name="widget_wisdom_name">Ayat &amp; Hadits Pilihan</string>
     <string name="widget_wisdom_description">Menampilkan ayat Al-Qur\u2019an dan hadits shahih pilihan yang berganti otomatis dengan tombol ganti cepat.</string>
+    <string name="widget_horizon_name">Horizon Sholat Berikutnya (2x2)</string>
+    <string name="widget_horizon_description">Widget gradien senja 2x2 menampilkan waktu sholat berikutnya dan hitung mundur langsung.</string>
+    <string name="widget_timeline_name">Timeline 5 Waktu (4x2)</string>
+    <string name="widget_timeline_description">Widget modern 4x2 dengan jadwal 5 waktu sejajar dan hitung mundur sholat berikutnya.</string>
+    <string name="widget_asmaul_name">Asmaul Husna (2x2)</string>
+    <string name="widget_asmaul_description">Menampilkan 99 Nama Allah beserta arti dan tombol ganti cepat di layar utama.</string>
+    <string name="widget_streak_name">Streak Sholat &amp; Dzikir +1 (4x2)</string>
+    <string name="widget_streak_description">Pantau konsistensi sholat 7 hari terakhir sekaligus tambah dzikir harian langsung dari widget.</string>
 </resources>

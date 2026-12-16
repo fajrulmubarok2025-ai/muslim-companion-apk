@@ -1,36 +1,46 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
   BookOpen,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Circle,
   Compass,
   Copy,
+  Download,
   Droplets,
   Flame,
   ImageDown,
+  ImagePlus,
   LayoutGrid,
   Minus,
   Plus,
   RefreshCw,
   Smartphone,
+  Trash2,
+  Wallpaper,
   Wind,
   X,
 } from 'lucide-react';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
+import { ASMAUL_HUSNA_LIST } from '../data/extraGuides';
 import type {
   DailyIbadahState,
+  LockscreenWallpaperConfig,
+  LockscreenWallpaperScene,
   LockscreenWisdomConfig,
   PrayerTimings,
   QadhaPuasaTracker,
   SunnahIbadahKey,
   WajibPrayerKey,
+  WidgetStylePreset,
   WidgetThemeMode,
 } from '../types/app';
 import { DAYS_ID, getHijriDate, getPasaran } from '../utils/hijriCalendar';
+import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
 import { copyTextSafe, isNativeAndroidApk } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
 import { getMonthlyIbadahStats, getWeeklyIbadahStats } from '../utils/storage';
@@ -62,6 +72,12 @@ interface RealtimeWidgetHubProps {
   onCycleWisdom: () => void;
   onCopyWisdom: () => void;
   onOpenWisdomSurah: (surahNum: number, ayatNum?: number) => void;
+  lockscreenWallpaper: LockscreenWallpaperConfig;
+  customLockscreenPhoto: string;
+  onUpdateLockscreenWallpaper: (patch: Partial<LockscreenWallpaperConfig>) => void;
+  onChangeCustomLockscreenPhoto: (dataUrl: string) => void;
+  onApplyLockscreenWallpaperNow: () => void;
+  openWallpaperToken?: number;
 }
 
 const WAJIB_LIST: Array<{ key: WajibPrayerKey; label: string }> = [
@@ -147,9 +163,21 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onCycleWisdom,
     onCopyWisdom,
     onOpenWisdomSurah,
+    lockscreenWallpaper,
+    customLockscreenPhoto,
+    onUpdateLockscreenWallpaper,
+    onChangeCustomLockscreenPhoto,
+    onApplyLockscreenWallpaperNow,
+    openWallpaperToken = 0,
   }) => {
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
-    const [widgetSizePreview, setWidgetSizePreview] = useState<'4x3' | '4x1'>('4x3');
+    const [studioTab, setStudioTab] = useState<'widgets' | 'wallpaper'>('widgets');
+    const [widgetSizePreview, setWidgetSizePreview] = useState<WidgetStylePreset>('4x3');
+    const [asmaulIdx, setAsmaulIdx] = useState(0);
+    const [simulateSystemClock, setSimulateSystemClock] = useState(true);
+    const [downloadingWallpaper, setDownloadingWallpaper] = useState(false);
+    const wallpaperCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const photoInputRef = useRef<HTMLInputElement | null>(null);
     const [monthlyModalOpen, setMonthlyModalOpen] = useState(false);
     const [copiedReport, setCopiedReport] = useState(false);
     const [reportCursor, setReportCursor] = useState(() => {
@@ -158,6 +186,13 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     });
 
     const now = useLiveClock(true);
+
+    useEffect(() => {
+      if (openWallpaperToken > 0) {
+        setStudioTab('wallpaper');
+        setWidgetModalOpen(true);
+      }
+    }, [openWallpaperToken]);
 
     const nextPrayer = computeNextPrayer(timings, now);
     const completedCount = WAJIB_LIST.filter((w) => dailyIbadah.prayersDone[w.key]).length;
@@ -180,29 +215,127 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
       WIDGET_THEME_OPTIONS.find((t) => t.id === widgetTheme) || WIDGET_THEME_OPTIONS[0];
 
     let afterMaghrib = false;
-    let hijriHero = null as ReturnType<typeof getHijriDate> | null;
-    let refPasaranDate = now;
-    let tzLabel = '';
-    let clockStr = '';
-    let compactClockStr = '';
-    if (widgetModalOpen) {
-      if (isValidHHMM(timings?.Maghrib)) {
-        const [mh, mm] = timings.Maghrib.split(':').map(Number);
-        if (now.getHours() * 60 + now.getMinutes() >= mh * 60 + mm) {
-          afterMaghrib = true;
-        }
+    if (isValidHHMM(timings?.Maghrib)) {
+      const [mh, mm] = timings.Maghrib.split(':').map(Number);
+      if (now.getHours() * 60 + now.getMinutes() >= mh * 60 + mm) {
+        afterMaghrib = true;
       }
-      hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
-      refPasaranDate = afterMaghrib
-        ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-        : now;
-      tzLabel = regionTimezoneLabel || getTimezoneLabel();
-      const hh = String(now.getHours()).padStart(2, '0');
-      const mn = String(now.getMinutes()).padStart(2, '0');
-      const ss = String(now.getSeconds()).padStart(2, '0');
-      clockStr = `${hh}:${mn}:${ss}`;
-      compactClockStr = `${hh}:${mn}`;
     }
+    const hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
+    const refPasaranDate = afterMaghrib
+      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      : now;
+    const tzLabel = regionTimezoneLabel || getTimezoneLabel();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mn = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    const clockStr = `${hh}:${mn}:${ss}`;
+    const compactClockStr = `${hh}:${mn}`;
+    const hijriFullLabel = `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H`;
+    const shortGregLabel = now.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+
+    useEffect(() => {
+      if (!widgetModalOpen || studioTab !== 'wallpaper' || !wallpaperCanvasRef.current) return;
+      let cancelled = false;
+      const canvas = wallpaperCanvasRef.current;
+      void renderLockscreenWallpaperCanvas(canvas, {
+        width: 540,
+        height: 1140,
+        config: lockscreenWallpaper,
+        timings,
+        nextPrayerKey: nextPrayer?.key ?? null,
+        wisdom: currentWisdom,
+        hijriLabel: hijriFullLabel,
+        gregorianLabel: shortGregLabel,
+        clockStr: compactClockStr,
+        customPhotoDataUrl: customLockscreenPhoto || undefined,
+        includeSimulatedClock: simulateSystemClock,
+      }).then(() => {
+        if (cancelled) return;
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [
+      widgetModalOpen,
+      studioTab,
+      lockscreenWallpaper,
+      timings,
+      nextPrayer?.key,
+      currentWisdom,
+      hijriFullLabel,
+      shortGregLabel,
+      compactClockStr,
+      customLockscreenPhoto,
+      simulateSystemClock,
+    ]);
+
+    const handleDownloadWallpaperPng = async () => {
+      setDownloadingWallpaper(true);
+      try {
+        const exportCanvas = document.createElement('canvas');
+        await renderLockscreenWallpaperCanvas(exportCanvas, {
+          width: 1080,
+          height: 2280,
+          config: lockscreenWallpaper,
+          timings,
+          nextPrayerKey: nextPrayer?.key ?? null,
+          wisdom: currentWisdom,
+          hijriLabel: hijriFullLabel,
+          gregorianLabel: shortGregLabel,
+          clockStr: compactClockStr,
+          customPhotoDataUrl: customLockscreenPhoto || undefined,
+          includeSimulatedClock: false,
+        });
+        await new Promise<void>((resolve) => {
+          exportCanvas.toBlob((blob) => {
+            if (blob) {
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `wallpaper-lockscreen-sholat.png`;
+              a.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+            }
+            resolve();
+          }, 'image/png');
+        });
+      } finally {
+        setDownloadingWallpaper(false);
+      }
+    };
+
+    const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const srcUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!srcUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 1280;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const cw = Math.max(1, Math.round(img.width * scale));
+          const ch = Math.max(1, Math.round(img.height * scale));
+          const c = document.createElement('canvas');
+          c.width = cw;
+          c.height = ch;
+          const ctx = c.getContext('2d');
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, cw, ch);
+          const compressed = c.toDataURL('image/jpeg', 0.85);
+          onChangeCustomLockscreenPhoto(compressed);
+        };
+        img.src = srcUrl;
+      };
+      reader.readAsDataURL(file);
+    };
 
     const shiftReportMonth = (delta: number) => {
       setReportCursor((prev) => {
@@ -622,250 +755,666 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           </div>
         </div>
 
-        {/* Home Screen Widget Preview, Size & Theme Customizer Modal */}
+        {/* Home Screen Widget Suite & Lockscreen Wallpaper Studio Modal */}
         {widgetModalOpen && (
           <div
             className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
             role="dialog"
             aria-modal="true"
-            aria-label="Widget Layar Depan HP"
+            aria-label="Studio Widget & Wallpaper Layar Kunci"
             onClick={() => setWidgetModalOpen(false)}
           >
             <div
-              className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl"
+              className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="sm:hidden flex justify-center -mt-0.5">
                 <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <LayoutGrid className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                    Widget Layar Depan (Home Screen)
+                <div className="flex items-center gap-2 min-w-0">
+                  {studioTab === 'wallpaper' ? (
+                    <Wallpaper className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  ) : (
+                    <LayoutGrid className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  )}
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {studioTab === 'wallpaper'
+                      ? 'Wallpaper Layar Kunci Otomatis'
+                      : 'Koleksi Widget Layar Depan'}
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setWidgetModalOpen(false)}
-                  aria-label="Tutup widget depan"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="Tutup studio widget"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Widget Size Switcher & Theme Picker */}
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setWidgetSizePreview('4x3')}
-                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
-                      widgetSizePreview === '4x3'
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    Lengkap (4x3)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWidgetSizePreview('4x1')}
-                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
-                      widgetSizePreview === '4x1'
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    Ringkas (4x1)
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Tema Latar Widget:
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {WIDGET_THEME_OPTIONS.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => onChangeWidgetTheme(t.id)}
-                        className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold transition-all ${
-                          widgetTheme === t.id
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {/* Studio Mode Tabs */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('widgets')}
+                  className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    studioTab === 'widgets'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Widget Layar Utama</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('wallpaper')}
+                  className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    studioTab === 'wallpaper'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Wallpaper className="w-3.5 h-3.5" />
+                  <span>Wallpaper Layar Kunci</span>
+                </button>
               </div>
 
-              {/* Wallpaper Backdrop Showcase for Glass Theme Realism */}
-              <div
-                className={
-                  widgetTheme === 'glass'
-                    ? 'p-2.5 rounded-2xl bg-gradient-to-br from-sky-700 via-teal-700 to-amber-700'
-                    : ''
-                }
-              >
-                {widgetSizePreview === '4x3' ? (
-                  <div
-                    className={`rounded-2xl border p-4 space-y-2.5 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-2xl font-extrabold tabular-nums tracking-tight leading-none">
-                            {clockStr}
-                          </span>
-                          {tzLabel && (
-                            <span className={`text-[11px] font-bold ${activeThemeMeta.subTextClass}`}>
-                              {tzLabel}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] font-medium mt-1 truncate">
-                          {now.toLocaleDateString('id-ID', {
-                            weekday: 'long',
-                            day: 'numeric',
-                            month: 'long',
-                            year: 'numeric',
-                          })}
-                        </div>
-                        <div className={`text-[10px] truncate ${activeThemeMeta.subTextClass}`}>
-                          {locationName}
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
-                          {afterMaghrib ? 'Malam Hijriah' : 'Kalender Hijriah'}
-                        </div>
-                        <div className={`text-xs font-extrabold tabular-nums ${activeThemeMeta.accentTextClass}`}>
-                          {hijriHero ? `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H` : ''}
-                        </div>
-                        <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
-                          {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
-                        </div>
-                      </div>
+              {studioTab === 'widgets' ? (
+                <>
+                  {/* 6-Preset Selector Grid */}
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                      {(
+                        [
+                          { id: '4x3', label: 'Lengkap 4x3' },
+                          { id: '4x1', label: 'Ringkas 4x1' },
+                          { id: 'timeline', label: 'Timeline 4x2' },
+                          { id: 'horizon', label: 'Horizon 2x2' },
+                          { id: 'asmaul', label: 'Asmaul 2x2' },
+                          { id: 'streak', label: 'Streak +1' },
+                        ] as Array<{ id: WidgetStylePreset; label: string }>
+                      ).map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setWidgetSizePreview(preset.id)}
+                          className={`min-h-[36px] px-2 rounded-lg text-[11px] font-bold transition-colors truncate ${
+                            widgetSizePreview === preset.id
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700/60'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
                     </div>
 
-                    <div className="border-t border-white/15 pt-2 flex items-center justify-between gap-2 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={onRefreshWeather}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/20 border border-white/20 text-[11px] font-semibold transition-colors max-w-[175px]"
-                      >
-                        {weather ? (
-                          <>
-                            <WeatherIcon kind={weather.kind} className="w-3.5 h-3.5 shrink-0" />
-                            <span className="font-bold tabular-nums shrink-0">{weather.tempC}°C</span>
-                            <span className="truncate">{weather.description}</span>
-                          </>
-                        ) : (
-                          <span>Cuaca · Segarkan</span>
-                        )}
-                        <RefreshCw
-                          className={`w-3 h-3 shrink-0 ${weatherLoading ? 'animate-spin' : ''}`}
-                        />
-                      </button>
-
-                      <span className={`font-bold tabular-nums shrink-0 ${activeThemeMeta.accentTextClass}`}>
-                        {nextPrayer ? `${nextPrayer.label} ${nextPrayer.timeStr}` : 'Hari Ini'}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-1 pt-0.5">
-                      {WAJIB_LIST.map((w) => {
-                        const active = nextPrayer?.key === w.key;
-                        return (
-                          <div
-                            key={w.key}
-                            className={`rounded-lg py-1.5 px-1 text-center border ${
-                              active ? activeThemeMeta.cellActiveClass : activeThemeMeta.cellIdleClass
-                            }`}
-                          >
-                            <div className="text-[10px] opacity-85">{w.label}</div>
-                            <div className="text-[11px] font-bold tabular-nums mt-0.5">
-                              {timings?.[w.key] || '--:--'}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
-                  >
-                    <div className="min-w-0 shrink-0">
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-xl font-extrabold tabular-nums tracking-tight leading-none">
-                          {compactClockStr}
+                    {(widgetSizePreview === '4x3' ||
+                      widgetSizePreview === '4x1' ||
+                      widgetSizePreview === 'asmaul' ||
+                      widgetSizePreview === 'streak') && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          Tema Latar Widget:
                         </span>
-                        {tzLabel && (
-                          <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
-                            {tzLabel}
-                          </span>
-                        )}
-                      </div>
-                      <div className={`text-[10px] truncate max-w-[115px] mt-1 ${activeThemeMeta.subTextClass}`}>
-                        {locationName}
-                      </div>
-                    </div>
-
-                    <div className="flex-1 min-w-0 border-l border-white/15 pl-3">
-                      <div className={`text-[11px] font-extrabold tabular-nums truncate ${activeThemeMeta.accentTextClass}`}>
-                        {nextPrayer
-                          ? `Berikutnya: ${nextPrayer.label} ${nextPrayer.timeStr}`
-                          : 'Jadwal Sholat'}
-                      </div>
-                      <div className={`text-[10px] truncate mt-0.5 ${activeThemeMeta.subTextClass}`}>
-                        {hijriHero ? `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H` : ''}
-                      </div>
-                    </div>
-
-                    {weather && (
-                      <div className="shrink-0 text-right">
-                        <div className="text-xs font-extrabold tabular-nums">{weather.tempC}°C</div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {WIDGET_THEME_OPTIONS.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => onChangeWidgetTheme(t.id)}
+                              className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold transition-all ${
+                                widgetTheme === t.id
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-                <p className="font-semibold text-slate-900 dark:text-slate-100">
-                  Cara memasang widget di layar depan HP Android:
-                </p>
-                <ol className="list-decimal list-inside space-y-1">
-                  <li>Tekan dan tahan area kosong di layar depan (Home Screen) HP Android.</li>
-                  <li>Pilih menu <strong>Widget</strong> lalu cari <strong>Muslim Companion</strong>.</li>
-                  <li>
-                    Pilih <strong>Jadwal Sholat, Jam &amp; Cuaca (4x3)</strong> atau{' '}
-                    <strong>Widget Ringkas (4x1)</strong> lalu seret ke layar depan.
-                  </li>
-                </ol>
-              </div>
+                  {/* Interactive Realistic Preview Frame */}
+                  <div
+                    className={
+                      widgetTheme === 'glass'
+                        ? 'p-2.5 rounded-2xl bg-gradient-to-br from-sky-700 via-teal-700 to-amber-700'
+                        : ''
+                    }
+                  >
+                    {widgetSizePreview === '4x3' && (
+                      <div
+                        className={`rounded-2xl border p-4 space-y-2.5 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="text-2xl font-extrabold tabular-nums tracking-tight leading-none">
+                                {clockStr}
+                              </span>
+                              {tzLabel && (
+                                <span className={`text-[11px] font-bold ${activeThemeMeta.subTextClass}`}>
+                                  {tzLabel}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-medium mt-1 truncate">
+                              {now.toLocaleDateString('id-ID', {
+                                weekday: 'long',
+                                day: 'numeric',
+                                month: 'long',
+                                year: 'numeric',
+                              })}
+                            </div>
+                            <div className={`text-[10px] truncate ${activeThemeMeta.subTextClass}`}>
+                              {locationName}
+                            </div>
+                          </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onSyncHomeWidget();
-                  if (inApk) setWidgetModalOpen(false);
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
-              >
-                <RefreshCw className="w-4 h-4" />
-                <span>
-                  {inApk ? 'Sinkronkan Tema & Widget Layar Depan' : 'Sinkronkan Jam, Tema & Widget'}
-                </span>
-              </button>
+                          <div className="text-right shrink-0">
+                            <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
+                              {afterMaghrib ? 'Malam Hijriah' : 'Kalender Hijriah'}
+                            </div>
+                            <div className={`text-xs font-extrabold tabular-nums ${activeThemeMeta.accentTextClass}`}>
+                              {hijriFullLabel}
+                            </div>
+                            <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
+                              {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-white/15 pt-2 flex items-center justify-between gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={onRefreshWeather}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/20 border border-white/20 text-[11px] font-semibold transition-colors max-w-[175px]"
+                          >
+                            {weather ? (
+                              <>
+                                <WeatherIcon kind={weather.kind} className="w-3.5 h-3.5 shrink-0" />
+                                <span className="font-bold tabular-nums shrink-0">{weather.tempC}°C</span>
+                                <span className="truncate">{weather.description}</span>
+                              </>
+                            ) : (
+                              <span>Cuaca · Segarkan</span>
+                            )}
+                            <RefreshCw
+                              className={`w-3 h-3 shrink-0 ${weatherLoading ? 'animate-spin' : ''}`}
+                            />
+                          </button>
+
+                          <span className={`font-bold tabular-nums shrink-0 ${activeThemeMeta.accentTextClass}`}>
+                            {nextPrayer ? `${nextPrayer.label} ${nextPrayer.timeStr}` : 'Hari Ini'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-5 gap-1 pt-0.5">
+                          {WAJIB_LIST.map((w) => {
+                            const active = nextPrayer?.key === w.key;
+                            return (
+                              <div
+                                key={w.key}
+                                className={`rounded-lg py-1.5 px-1 text-center border ${
+                                  active ? activeThemeMeta.cellActiveClass : activeThemeMeta.cellIdleClass
+                                }`}
+                              >
+                                <div className="text-[10px] opacity-85">{w.label}</div>
+                                <div className="text-[11px] font-bold tabular-nums mt-0.5">
+                                  {timings?.[w.key] || '--:--'}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {widgetSizePreview === '4x1' && (
+                      <div
+                        className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
+                      >
+                        <div className="min-w-0 shrink-0">
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-xl font-extrabold tabular-nums tracking-tight leading-none">
+                              {compactClockStr}
+                            </span>
+                            {tzLabel && (
+                              <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
+                                {tzLabel}
+                              </span>
+                            )}
+                          </div>
+                          <div className={`text-[10px] truncate max-w-[115px] mt-1 ${activeThemeMeta.subTextClass}`}>
+                            {locationName}
+                          </div>
+                        </div>
+
+                        <div className="flex-1 min-w-0 border-l border-white/15 pl-3">
+                          <div className={`text-[11px] font-extrabold tabular-nums truncate ${activeThemeMeta.accentTextClass}`}>
+                            {nextPrayer
+                              ? `Berikutnya: ${nextPrayer.label} ${nextPrayer.timeStr}`
+                              : 'Jadwal Sholat'}
+                          </div>
+                          <div className={`text-[10px] truncate mt-0.5 ${activeThemeMeta.subTextClass}`}>
+                            {hijriFullLabel}
+                          </div>
+                        </div>
+
+                        {weather && (
+                          <div className="shrink-0 text-right">
+                            <div className="text-xs font-extrabold tabular-nums">{weather.tempC}°C</div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {widgetSizePreview === 'timeline' && (
+                      <div className="rounded-2xl border border-slate-700/80 bg-gradient-to-br from-slate-900 via-[#1f2942] to-[#3c2d42] text-white p-4 space-y-3 shadow-lg">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-baseline gap-2">
+                              <span className="text-base font-extrabold">
+                                {nextPrayer ? nextPrayer.label : 'Jadwal Sholat'}
+                              </span>
+                              <span className="text-sm font-bold text-amber-200 tabular-nums">
+                                {nextPrayer?.timeStr || '--:--'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300 truncate">
+                              {locationName} · {hijriFullLabel}
+                            </div>
+                          </div>
+                          <div className="px-2.5 py-1 rounded-lg bg-white/15 border border-white/20 text-xs font-extrabold tabular-nums shrink-0">
+                            {nextPrayer ? nextPrayer.countdown : '--:--:--'}
+                          </div>
+                        </div>
+
+                        <div className="border-t border-white/15 pt-2.5 grid grid-cols-5 gap-1.5">
+                          {WAJIB_LIST.map((w) => {
+                            const active = nextPrayer?.key === w.key;
+                            return (
+                              <div
+                                key={w.key}
+                                className={`rounded-xl py-2 px-1 text-center border transition-colors ${
+                                  active
+                                    ? 'bg-emerald-600/90 border-emerald-300 text-white'
+                                    : 'bg-slate-900/55 border-white/10 text-slate-200'
+                                }`}
+                              >
+                                <div className="text-[10px] opacity-85">{w.label}</div>
+                                <div className="text-[11px] font-bold tabular-nums mt-0.5">
+                                  {timings?.[w.key] || '--:--'}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {widgetSizePreview === 'horizon' && (
+                      <div className="flex justify-center">
+                        <div className="relative overflow-hidden w-52 h-52 rounded-3xl border border-amber-300/30 bg-gradient-to-b from-[#1e2b4b] via-[#8c5460] to-[#342126] text-white p-4 flex flex-col justify-between shadow-xl">
+                          <svg
+                            viewBox="0 0 200 100"
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 bottom-7 w-full opacity-55"
+                            fill="none"
+                          >
+                            <path
+                              d="M0 78 Q100 12 200 78"
+                              stroke="rgba(253,230,138,0.85)"
+                              strokeWidth="2"
+                            />
+                            <circle cx="100" cy="45" r="5" fill="#FDE68A" />
+                          </svg>
+
+                          <div className="relative flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-sm font-extrabold leading-tight">
+                                {nextPrayer ? nextPrayer.label : 'Sholat Berikutnya'}
+                              </div>
+                              <div className="text-base font-extrabold text-amber-200 tabular-nums mt-0.5">
+                                {nextPrayer ? nextPrayer.countdown : '--:--:--'}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-bold text-amber-100/90 uppercase">
+                              {tzLabel || 'WIB'}
+                            </span>
+                          </div>
+
+                          <div className="relative">
+                            <div className="text-3xl font-extrabold tabular-nums tracking-tight leading-none">
+                              {nextPrayer?.timeStr || '--:--'}
+                            </div>
+                            <div className="text-[10px] text-amber-100/85 mt-1 truncate">
+                              {hijriFullLabel}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {widgetSizePreview === 'asmaul' && (() => {
+                      const entry = ASMAUL_HUSNA_LIST[asmaulIdx % ASMAUL_HUSNA_LIST.length];
+                      return (
+                        <div className="flex justify-center">
+                          <div
+                            className={`w-52 h-52 rounded-3xl border p-4 flex flex-col justify-between shadow-xl ${activeThemeMeta.containerClass}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
+                                Asmaul Husna #{entry.no}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setAsmaulIdx((i) => (i + 1) % ASMAUL_HUSNA_LIST.length)}
+                                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white transition-colors"
+                              >
+                                Ganti
+                              </button>
+                            </div>
+                            <div className="text-center space-y-1 my-auto">
+                              <div dir="rtl" lang="ar" className="arab-font text-3xl font-bold text-white leading-normal">
+                                {entry.arab}
+                              </div>
+                              <div className={`text-xs font-extrabold ${activeThemeMeta.accentTextClass}`}>
+                                {entry.latin}
+                              </div>
+                              <div className={`text-[11px] leading-snug ${activeThemeMeta.subTextClass}`}>
+                                {entry.arti}
+                              </div>
+                            </div>
+                            <div className="text-[9px] text-center opacity-70">
+                              99 Nama Allah · Ketuk Ganti
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {widgetSizePreview === 'streak' && (
+                      <div
+                        className={`rounded-2xl border p-4 space-y-3 shadow-lg ${
+                          widgetTheme === 'emerald'
+                            ? activeThemeMeta.containerClass
+                            : widgetTheme === 'glass'
+                              ? activeThemeMeta.containerClass
+                              : 'bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 border-slate-700 text-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold tabular-nums">
+                              Streak: {weeklyStats.streakDays} hari
+                            </div>
+                            <div className="text-[11px] text-slate-300/90 truncate">
+                              Konsistensi sholat 7 hari terakhir
+                            </div>
+                          </div>
+                          <div className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold tabular-nums shrink-0">
+                            Dzikir: {dailyIbadah.dzikirToday} (+1)
+                          </div>
+                        </div>
+
+                        <div className="border-t border-white/15 pt-2.5 grid grid-cols-7 gap-1.5">
+                          {weeklyStats.days.map((d) => {
+                            const done = d.wajibCount >= 5;
+                            return (
+                              <div key={d.dateKey} className="flex flex-col items-center gap-1">
+                                <div
+                                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold border ${
+                                    done
+                                      ? 'bg-emerald-500 border-emerald-300 text-white'
+                                      : 'bg-white/10 border-white/25 text-slate-200'
+                                  }`}
+                                >
+                                  {done ? <Check className="w-3.5 h-3.5" /> : d.wajibCount}
+                                </div>
+                                <span
+                                  className={`text-[9px] ${
+                                    d.isToday ? 'text-emerald-300 font-bold' : 'text-slate-300'
+                                  }`}
+                                >
+                                  {d.isToday ? 'Hari Ini' : d.shortLabel}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                      Cara memasang widget di layar depan HP Android:
+                    </p>
+                    <ol className="list-decimal list-inside space-y-1">
+                      <li>Tekan dan tahan area kosong di layar depan (Home Screen) HP Android.</li>
+                      <li>Pilih menu <strong>Widget</strong> lalu cari <strong>Muslim Companion</strong>.</li>
+                      <li>
+                        Pilih salah satu dari 6 gaya: <strong>Lengkap (4x3)</strong>,{' '}
+                        <strong>Ringkas (4x1)</strong>, <strong>Timeline (4x2)</strong>,{' '}
+                        <strong>Horizon (2x2)</strong>, <strong>Asmaul Husna (2x2)</strong>, atau{' '}
+                        <strong>Streak &amp; Dzikir +1</strong>.
+                      </li>
+                    </ol>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSyncHomeWidget();
+                      if (inApk) setWidgetModalOpen(false);
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>
+                      {inApk ? 'Sinkronkan Tema & Widget Layar Depan' : 'Sinkronkan Jam, Tema & Widget'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                /* Lockscreen Wallpaper Studio */
+                <div className="space-y-4">
+                  {/* Live 9:19 Phone Lockscreen Canvas Preview */}
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="w-[215px] sm:w-[235px] aspect-[9/19] rounded-[28px] border-[3px] border-slate-800 dark:border-slate-700 bg-slate-950 overflow-hidden shadow-2xl">
+                      <canvas
+                        ref={wallpaperCanvasRef}
+                        width={540}
+                        height={1140}
+                        className="w-full h-full object-cover block"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={simulateSystemClock}
+                        onChange={(e) => setSimulateSystemClock(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                      <span>Tampilkan simulasi jam sistem pada pratinjau</span>
+                    </label>
+                  </div>
+
+                  {/* Auto Apply Lockscreen Switch (Android APK) */}
+                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Wallpaper Layar Kunci Otomatis
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Perbarui wallpaper Lock Screen saat pergantian sholat &amp; ayat (APK Android)
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={lockscreenWallpaper.enabled}
+                      onChange={(e) => onUpdateLockscreenWallpaper({ enabled: e.target.checked })}
+                      className="w-5 h-5 accent-emerald-600 shrink-0"
+                    />
+                  </label>
+
+                  {/* Scene / Background Selector */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Latar Masjid &amp; Langit:
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          ref={photoInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={handlePhotoUpload}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => photoInputRef.current?.click()}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>{customLockscreenPhoto ? 'Ganti Foto' : 'Foto Sendiri'}</span>
+                        </button>
+                        {customLockscreenPhoto && (
+                          <button
+                            type="button"
+                            onClick={() => onChangeCustomLockscreenPhoto('')}
+                            aria-label="Hapus foto kustom"
+                            className="min-h-[32px] px-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Reset</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {(
+                        [
+                          { id: 'auto', label: 'Otomatis' },
+                          { id: 'sunset', label: 'Senja' },
+                          { id: 'night', label: 'Malam' },
+                          { id: 'dawn', label: 'Fajar' },
+                          { id: 'emerald', label: 'Zamrud' },
+                        ] as Array<{ id: LockscreenWallpaperScene; label: string }>
+                      ).map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          disabled={Boolean(customLockscreenPhoto)}
+                          onClick={() => onUpdateLockscreenWallpaper({ scene: sc.id })}
+                          className={`min-h-[34px] rounded-lg border text-[11px] font-semibold transition-all disabled:opacity-45 ${
+                            lockscreenWallpaper.scene === sc.id && !customLockscreenPhoto
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {sc.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Overlay Elements & Dimmer */}
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-3.5 space-y-2.5">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      Informasi di Wallpaper:
+                    </div>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Ayat Al-Qur&apos;an / Hadits &amp; Terjemahan</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.showWisdom}
+                        onChange={(e) => onUpdateLockscreenWallpaper({ showWisdom: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Jadwal 6 Waktu (Subuh, Terbit, Dzuhur, Ashar, Maghrib, Isya)</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.showSchedule}
+                        onChange={(e) => onUpdateLockscreenWallpaper({ showSchedule: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Waktu Sunnah &amp; Terlarang (Ishraq · Istiwa · Isfirar)</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.showSunnahStrip}
+                        onChange={(e) => onUpdateLockscreenWallpaper({ showSunnahStrip: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <div className="pt-1 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+                        <span>Kegelapan Scrim Bawah</span>
+                        <span className="tabular-nums font-semibold">
+                          {Math.round(lockscreenWallpaper.overlayDim * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={0.7}
+                        step={0.05}
+                        value={lockscreenWallpaper.overlayDim}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ overlayDim: Number(e.target.value) })
+                        }
+                        className="w-full accent-emerald-600"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Apply / Download Buttons */}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    {inApk && (
+                      <button
+                        type="button"
+                        onClick={onApplyLockscreenWallpaperNow}
+                        className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                      >
+                        <Smartphone className="w-4 h-4" />
+                        <span>Pasang ke Layar Kunci</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={downloadingWallpaper}
+                      onClick={() => void handleDownloadWallpaperPng()}
+                      className={`flex-1 min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${
+                        inApk
+                          ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      }`}
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {downloadingWallpaper ? 'Membuat Gambar...' : 'Unduh Wallpaper (PNG)'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    File PNG diunduh tanpa jam simulasi agar pas langsung dengan jam bawaan layar kunci HP Anda. Di APK Android, wallpaper dapat diperbarui otomatis setiap berganti waktu sholat.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         )}

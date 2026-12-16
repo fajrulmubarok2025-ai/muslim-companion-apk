@@ -101,6 +101,10 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                 updateSingleWidget(context, manager, id)
             }
             PrayerCompactWidgetProvider.updateAllWidgets(context)
+            PrayerHorizonWidgetProvider.updateAllWidgets(context)
+            PrayerTimelineWidgetProvider.updateAllWidgets(context)
+            AsmaulHusnaWidgetProvider.updateAllWidgets(context)
+            IbadahStreakWidgetProvider.updateAllWidgets(context)
         }
 
         private fun updateSingleWidget(

@@ -113,6 +113,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private val tasbihDeltaReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::webView.isInitialized) return
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('nativeWidgetTasbihDelta'));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun resolveDisplayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -465,6 +477,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            tasbihDeltaReceiver,
+            IntentFilter(IbadahStreakWidgetProvider.ACTION_TASBIH_DELTA_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
         NotificationHelper.syncLockscreenWisdom(this)
 
         val prefs = getSharedPreferences("MuslimCompanionPrefs", Context.MODE_PRIVATE)
@@ -496,6 +515,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         PrayerHomeWidgetProvider.updateAllWidgets(this)
         WisdomHomeWidgetProvider.updateAllWidgets(this)
         NotificationHelper.syncLockscreenWisdom(this)
+        LockscreenWallpaperHelper.syncIfEnabled(this)
         if (compassActive) {
             registerCompassListeners()
         }
@@ -521,6 +541,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         try {
             unregisterReceiver(wisdomOffsetReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            unregisterReceiver(tasbihDeltaReceiver)
         } catch (_: Exception) {
             // ignore
         }
@@ -722,6 +747,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             NotificationHelper.syncLockscreenWisdom(this@MainActivity)
             PrayerHomeWidgetProvider.updateAllWidgets(this@MainActivity)
             WisdomHomeWidgetProvider.updateAllWidgets(this@MainActivity)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
         }
 
         @JavascriptInterface
@@ -735,6 +761,29 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             PrayerStorage.saveWisdomConfig(this@MainActivity, enabled, filter, intervalHours, offset, theme)
             NotificationHelper.syncLockscreenWisdom(this@MainActivity)
             WisdomHomeWidgetProvider.updateAllWidgets(this@MainActivity)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun syncLockscreenWallpaper(configJson: String, customPhotoBase64: String) {
+            PrayerStorage.saveWallpaperConfig(this@MainActivity, configJson, customPhotoBase64)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun applyLockscreenWallpaperNow(): Boolean {
+            return LockscreenWallpaperHelper.applyAsync(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun clearCustomLockscreenWallpaperPhoto() {
+            PrayerStorage.clearCustomWallpaper(this@MainActivity)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun consumeWidgetTasbihDelta(): Int {
+            return PrayerStorage.consumeWidgetTasbihDelta(this@MainActivity)
         }
 
         @JavascriptInterface

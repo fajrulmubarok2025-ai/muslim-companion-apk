@@ -37,6 +37,7 @@ import type {
   DailyIbadahState,
   ExtraReminderSettings,
   FavoriteCityPreset,
+  LockscreenWallpaperConfig,
   LockscreenWisdomConfig,
   PrayerSoundChoice,
   PrayerSoundOverrides,
@@ -59,8 +60,11 @@ import {
   getPasaran,
 } from './utils/hijriCalendar';
 import {
+  applyNativeLockscreenWallpaperNow,
   clearNativeAdzanAudio,
+  clearNativeLockscreenWallpaperPhoto,
   clearNativeSubuhAdzanAudio,
+  consumeNativeWidgetTasbihDelta,
   copyTextSafe,
   dispatchSystemNotification,
   getAudioCtx,
@@ -81,6 +85,7 @@ import {
   setNativeVolumeDzikir,
   stopNativeAdzanAudio,
   syncNativeAndroidSchedule,
+  syncNativeLockscreenWallpaper,
   syncNativeLockscreenWisdom,
 } from './utils/notifications';
 import {
@@ -107,16 +112,21 @@ import {
   getDaysSinceLastBackup,
   getMonthlyCachedTimings,
   getMonthlyScheduleDaysMap,
+  getWeeklyIbadahStats,
+  loadCustomLockscreenPhoto,
   loadDailyIbadah,
   loadFavoriteCities,
+  loadLockscreenWallpaperConfig,
   loadPushHistory,
   loadQadhaPuasa,
   loadSavedAdzanFile,
   markBackupExported,
   restoreAppBackupJson,
   saveCustomAdzanFile,
+  saveCustomLockscreenPhoto,
   saveDailyIbadah,
   saveFavoriteCities,
+  saveLockscreenWallpaperConfig,
   saveMonthlyScheduleCache,
   savePushHistory,
   saveQadhaPuasa,
@@ -284,6 +294,13 @@ export default function App() {
   const [wisdomConfig, setWisdomConfig] = useState<LockscreenWisdomConfig>(() =>
     loadLockscreenWisdomConfig()
   );
+  const [lockscreenWallpaper, setLockscreenWallpaper] = useState<LockscreenWallpaperConfig>(() =>
+    loadLockscreenWallpaperConfig()
+  );
+  const [customLockscreenPhoto, setCustomLockscreenPhoto] = useState<string>(() =>
+    loadCustomLockscreenPhoto()
+  );
+  const [openWallpaperToken, setOpenWallpaperToken] = useState(0);
   const [extraReminders, setExtraReminders] = useState<ExtraReminderSettings>(() => {
     const defaults: ExtraReminderSettings = {
       sunriseWarning: false,
@@ -433,9 +450,50 @@ export default function App() {
     const onNativeAdzanEnded = () => {
       setAdzanPlayingLabel(null);
     };
+    const flushNativeTasbihDelta = () => {
+      const delta = consumeNativeWidgetTasbihDelta();
+      if (delta <= 0) return;
+      setDailyIbadah((prev) => {
+        const next: DailyIbadahState = {
+          ...prev,
+          dateKey: formatDateKey(new Date()),
+          dzikirToday: prev.dzikirToday + delta,
+        };
+        saveDailyIbadah(next);
+        return next;
+      });
+      setTasbihTotal((prevTotal) => {
+        const nextTotal = prevTotal + delta;
+        localStorage.setItem('tasbihTotal', String(nextTotal));
+        return nextTotal;
+      });
+      const target = tasbihTargetRef.current;
+      const sum = tasbihCountRef.current + delta;
+      if (target > 0 && sum >= target) {
+        const extraRounds = Math.floor(sum / target);
+        const rem = sum % target;
+        tasbihCountRef.current = rem;
+        setTasbihCount(rem);
+        localStorage.setItem('tasbihCount', String(rem));
+        setTasbihRound((r) => {
+          const nr = r + extraRounds;
+          localStorage.setItem('tasbihRound', String(nr));
+          return nr;
+        });
+      } else {
+        tasbihCountRef.current = sum;
+        setTasbihCount(sum);
+        localStorage.setItem('tasbihCount', String(sum));
+      }
+    };
     const onAndroidResumed = () => {
       setNotifPerm(getNotificationPermissionState());
+      flushNativeTasbihDelta();
     };
+    const onNativeWidgetTasbihDelta = () => {
+      flushNativeTasbihDelta();
+    };
+    flushNativeTasbihDelta();
     const onNativeWisdomOffsetChanged = (e: CustomEvent<number>) => {
       const nextOffset = Number(e.detail);
       if (!Number.isFinite(nextOffset)) return;
@@ -464,6 +522,7 @@ export default function App() {
     window.addEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
     window.addEventListener('nativeAdzanEnded', onNativeAdzanEnded);
     window.addEventListener('androidAppResumed', onAndroidResumed);
+    window.addEventListener('nativeWidgetTasbihDelta', onNativeWidgetTasbihDelta);
     window.addEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
     window.addEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
     return () => {
@@ -472,6 +531,7 @@ export default function App() {
       window.removeEventListener('nativeSubuhAdzanSaved', onNativeSubuhAdzanSaved as EventListener);
       window.removeEventListener('nativeAdzanEnded', onNativeAdzanEnded);
       window.removeEventListener('androidAppResumed', onAndroidResumed);
+      window.removeEventListener('nativeWidgetTasbihDelta', onNativeWidgetTasbihDelta);
       window.removeEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
       window.removeEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
     };
@@ -1364,6 +1424,7 @@ export default function App() {
 
   // Keep Native Android Alarms + Home Screen Widget & Volume Key Dzikir synced
   useEffect(() => {
+    const weekly = getWeeklyIbadahStats(dailyIbadah);
     syncNativeAndroidSchedule({
       locationName,
       timezoneLabel: regionTimezoneLabel,
@@ -1381,6 +1442,16 @@ export default function App() {
       prayerSoundOverrides,
       timings,
       monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
+      streakDays: weekly.streakDays,
+      weeklyDaysDone: weekly.days.map((d) => ({
+        label: d.shortLabel,
+        count: d.wajibCount,
+        isToday: d.isToday,
+      })),
+      dzikirToday: dailyIbadah.dzikirToday,
+      tasbihCount,
+      tasbihTarget,
+      tasbihPhrase,
     });
   }, [
     activeLocKey,
@@ -1388,6 +1459,7 @@ export default function App() {
     alarmsEnabled,
     coords.lat,
     coords.lon,
+    dailyIbadah,
     derived.hijriSummaryText,
     extraReminders,
     hijriOffset,
@@ -1395,6 +1467,9 @@ export default function App() {
     prayerSoundOverrides,
     preAdzanMinutes,
     regionTimezoneLabel,
+    tasbihCount,
+    tasbihPhrase,
+    tasbihTarget,
     timings,
     weatherWidgetText,
     webSoundMode,
@@ -1408,6 +1483,10 @@ export default function App() {
   useEffect(() => {
     syncNativeLockscreenWisdom(wisdomConfig);
   }, [wisdomConfig]);
+
+  useEffect(() => {
+    syncNativeLockscreenWallpaper(lockscreenWallpaper, customLockscreenPhoto);
+  }, [customLockscreenPhoto, lockscreenWallpaper]);
 
   const currentWisdom = useMemo(
     () => selectWisdomItem(wisdomConfig, minuteKey * 60000).item,
@@ -1455,6 +1534,53 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handleUpdateLockscreenWallpaper = useCallback(
+    (patch: Partial<LockscreenWallpaperConfig>) => {
+      setLockscreenWallpaper((prev) => {
+        const next: LockscreenWallpaperConfig = { ...prev, ...patch };
+        saveLockscreenWallpaperConfig(next);
+        return next;
+      });
+      if (typeof patch.enabled === 'boolean') {
+        showToast(
+          patch.enabled
+            ? 'Wallpaper Layar Kunci otomatis diaktifkan'
+            : 'Wallpaper Layar Kunci otomatis dimatikan'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleChangeCustomLockscreenPhoto = useCallback(
+    (dataUrl: string) => {
+      setCustomLockscreenPhoto(dataUrl);
+      saveCustomLockscreenPhoto(dataUrl);
+      if (!dataUrl) {
+        clearNativeLockscreenWallpaperPhoto();
+        showToast('Foto latar wallpaper dikembalikan ke suasana masjid');
+      } else {
+        showToast('Foto latar wallpaper layar kunci disimpan');
+      }
+    },
+    [showToast]
+  );
+
+  const handleApplyLockscreenWallpaperNow = useCallback(() => {
+    syncNativeLockscreenWallpaper(lockscreenWallpaper, customLockscreenPhoto);
+    const ok = applyNativeLockscreenWallpaperNow();
+    showToast(
+      ok
+        ? 'Wallpaper Layar Kunci sedang dipasang di perangkat Android'
+        : 'Gunakan tombol Unduh PNG di browser web'
+    );
+  }, [customLockscreenPhoto, lockscreenWallpaper, showToast]);
+
+  const handleOpenWallpaperStudio = useCallback(() => {
+    setActiveTab('sholat');
+    setOpenWallpaperToken((t) => t + 1);
+  }, []);
 
   const handleCycleWisdom = useCallback(() => {
     setWisdomConfig((prev) => {
@@ -1934,6 +2060,7 @@ export default function App() {
   }, [showToast, stopWebAdzan]);
 
   const handleSyncHomeWidget = useCallback(() => {
+    const weekly = getWeeklyIbadahStats(dailyIbadah);
     syncNativeAndroidSchedule({
       locationName,
       timezoneLabel: regionTimezoneLabel,
@@ -1951,6 +2078,16 @@ export default function App() {
       prayerSoundOverrides,
       timings,
       monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
+      streakDays: weekly.streakDays,
+      weeklyDaysDone: weekly.days.map((d) => ({
+        label: d.shortLabel,
+        count: d.wajibCount,
+        isToday: d.isToday,
+      })),
+      dzikirToday: dailyIbadah.dzikirToday,
+      tasbihCount,
+      tasbihTarget,
+      tasbihPhrase,
     });
     const synced = refreshNativeAndroidWidget();
     showToast(
@@ -1964,6 +2101,7 @@ export default function App() {
     alarmsEnabled,
     coords.lat,
     coords.lon,
+    dailyIbadah,
     derived.hijriSummaryText,
     extraReminders,
     hijriOffset,
@@ -1972,6 +2110,9 @@ export default function App() {
     preAdzanMinutes,
     regionTimezoneLabel,
     showToast,
+    tasbihCount,
+    tasbihPhrase,
+    tasbihTarget,
     timings,
     weatherWidgetText,
     webSoundMode,
@@ -1982,6 +2123,7 @@ export default function App() {
     (theme: WidgetThemeMode) => {
       setWidgetTheme(theme);
       localStorage.setItem('widgetTheme', theme);
+      const weekly = getWeeklyIbadahStats(dailyIbadah);
       syncNativeAndroidSchedule({
         locationName,
         timezoneLabel: regionTimezoneLabel,
@@ -1999,6 +2141,16 @@ export default function App() {
         prayerSoundOverrides,
         timings,
         monthlyDays: activeLocKey ? getMonthlyScheduleDaysMap(activeLocKey) : null,
+        streakDays: weekly.streakDays,
+        weeklyDaysDone: weekly.days.map((d) => ({
+          label: d.shortLabel,
+          count: d.wajibCount,
+          isToday: d.isToday,
+        })),
+        dzikirToday: dailyIbadah.dzikirToday,
+        tasbihCount,
+        tasbihTarget,
+        tasbihPhrase,
       });
       refreshNativeAndroidWidget();
     },
@@ -2008,6 +2160,7 @@ export default function App() {
       alarmsEnabled,
       coords.lat,
       coords.lon,
+      dailyIbadah,
       derived.hijriSummaryText,
       extraReminders,
       hijriOffset,
@@ -2015,6 +2168,9 @@ export default function App() {
       prayerSoundOverrides,
       preAdzanMinutes,
       regionTimezoneLabel,
+      tasbihCount,
+      tasbihPhrase,
+      tasbihTarget,
       timings,
       weatherWidgetText,
       webSoundMode,
@@ -2608,6 +2764,12 @@ export default function App() {
                     onCycleWisdom={handleCycleWisdom}
                     onCopyWisdom={handleCopyWisdom}
                     onOpenWisdomSurah={handleOpenWisdomSurah}
+                    lockscreenWallpaper={lockscreenWallpaper}
+                    customLockscreenPhoto={customLockscreenPhoto}
+                    onUpdateLockscreenWallpaper={handleUpdateLockscreenWallpaper}
+                    onChangeCustomLockscreenPhoto={handleChangeCustomLockscreenPhoto}
+                    onApplyLockscreenWallpaperNow={handleApplyLockscreenWallpaperNow}
+                    openWallpaperToken={openWallpaperToken}
                   />
                 </div>
               )}
@@ -2863,6 +3025,9 @@ export default function App() {
         onCycleWisdom={handleCycleWisdom}
         onCopyWisdom={handleCopyWisdom}
         onOpenWisdomSurah={handleOpenWisdomSurah}
+        lockscreenWallpaper={lockscreenWallpaper}
+        onUpdateLockscreenWallpaper={handleUpdateLockscreenWallpaper}
+        onOpenWallpaperStudio={handleOpenWallpaperStudio}
         onRequestPermission={async () => {
           const p = await requestPushPermission();
           setNotifPerm(p);

@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
     <application
         android:allowBackup="true"
@@ -90,6 +91,60 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/wisdom_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PrayerHorizonWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_horizon_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/prayer_horizon_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PrayerTimelineWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_timeline_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/prayer_timeline_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".AsmaulHusnaWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_asmaul_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_NEXT_ASMAUL" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/asmaul_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".IbadahStreakWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_streak_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_TAP_TASBIH" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ibadah_streak_widget_info" />
         </receiver>
 
         <receiver

@@ -36,7 +36,13 @@ data class StoredPrayerSchedule(
     val tahajudReminder: Boolean = false,
     val dzikirPagiPetang: Boolean = false,
     val fastingH1Reminder: Boolean = false,
-    val prayerSoundOverrides: Map<String, String> = emptyMap()
+    val prayerSoundOverrides: Map<String, String> = emptyMap(),
+    val streakDays: Int = 0,
+    val weeklyDaysDone: List<Triple<String, Int, Boolean>> = emptyList(),
+    val dzikirToday: Int = 0,
+    val tasbihCount: Int = 0,
+    val tasbihTarget: Int = 33,
+    val tasbihPhrase: String = "Subhanallah"
 ) {
     fun resolvedSoundModeFor(prayerKey: String): String {
         val override = prayerSoundOverrides[prayerKey]
@@ -69,6 +75,15 @@ data class LockscreenWisdomPrefs(
     val theme: String
 )
 
+data class LockscreenWallpaperPrefs(
+    val enabled: Boolean,
+    val scene: String,
+    val showWisdom: Boolean,
+    val showSchedule: Boolean,
+    val showSunnahStrip: Boolean,
+    val overlayDim: Float
+)
+
 object PrayerStorage {
     private const val PREF_NAME = "MuslimCompanionPrefs"
     private const val KEY_JSON = "prayer_schedule_json"
@@ -77,11 +92,15 @@ object PrayerStorage {
     private const val KEY_SUBUH_NAME = "custom_adzan_subuh_file_name"
     private const val FILE_CUSTOM_ADZAN = "custom_adzan_audio"
     private const val FILE_SUBUH_ADZAN = "custom_adzan_subuh_audio"
+    private const val FILE_CUSTOM_WALLPAPER = "custom_lockscreen_wallpaper.jpg"
     private const val KEY_WISDOM_ENABLED = "lockscreen_wisdom_enabled"
     private const val KEY_WISDOM_FILTER = "lockscreen_wisdom_filter"
     private const val KEY_WISDOM_INTERVAL = "lockscreen_wisdom_interval_hours"
     private const val KEY_WISDOM_OFFSET = "lockscreen_wisdom_offset"
     private const val KEY_WISDOM_THEME = "lockscreen_wisdom_theme"
+    private const val KEY_WALLPAPER_CONFIG = "lockscreen_wallpaper_config_json"
+    private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
+    private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
 
     private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
     private val MONTHS_ID = arrayOf(
@@ -156,8 +175,90 @@ object PrayerStorage {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_JSON, jsonStr)
+            .putInt(KEY_WIDGET_TASBIH_DELTA, 0)
             .remove(KEY_WEATHER_OVERRIDE)
             .apply()
+    }
+
+    fun getCustomWallpaperFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_WALLPAPER)
+
+    fun saveWallpaperConfig(context: Context, configJson: String, customPhotoBase64: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WALLPAPER_CONFIG, configJson)
+            .apply()
+        if (customPhotoBase64.isNotBlank()) {
+            try {
+                val clean = customPhotoBase64.substringAfter("base64,", customPhotoBase64)
+                val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    getCustomWallpaperFile(context).writeBytes(bytes)
+                }
+            } catch (_: Exception) {
+                // ignore bad image payload
+            }
+        }
+    }
+
+    fun clearCustomWallpaper(context: Context) {
+        try {
+            val f = getCustomWallpaperFile(context)
+            if (f.exists()) f.delete()
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    fun loadWallpaperConfig(context: Context): LockscreenWallpaperPrefs {
+        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_WALLPAPER_CONFIG, null)
+        if (raw.isNullOrBlank()) {
+            return LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)
+        }
+        return try {
+            val o = JSONObject(raw)
+            LockscreenWallpaperPrefs(
+                enabled = o.optBoolean("enabled", false),
+                scene = o.optString("scene", "auto").takeIf {
+                    it in listOf("auto", "sunset", "night", "dawn", "emerald")
+                } ?: "auto",
+                showWisdom = o.optBoolean("showWisdom", true),
+                showSchedule = o.optBoolean("showSchedule", true),
+                showSunnahStrip = o.optBoolean("showSunnahStrip", true),
+                overlayDim = o.optDouble("overlayDim", 0.45).toFloat().coerceIn(0.15f, 0.7f)
+            )
+        } catch (_: Exception) {
+            LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)
+        }
+    }
+
+    fun getAsmaulWidgetOffset(context: Context): Int =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getInt(KEY_ASMAUL_OFFSET, 0)
+
+    fun bumpAsmaulWidgetOffset(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val next = (prefs.getInt(KEY_ASMAUL_OFFSET, 0) + 1) % 99
+        prefs.edit().putInt(KEY_ASMAUL_OFFSET, next).apply()
+        return next
+    }
+
+    fun getWidgetTasbihDelta(context: Context): Int =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getInt(KEY_WIDGET_TASBIH_DELTA, 0)
+
+    fun incrementWidgetTasbihDelta(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val next = prefs.getInt(KEY_WIDGET_TASBIH_DELTA, 0) + 1
+        prefs.edit().putInt(KEY_WIDGET_TASBIH_DELTA, next).apply()
+        return next
+    }
+
+    fun consumeWidgetTasbihDelta(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val delta = prefs.getInt(KEY_WIDGET_TASBIH_DELTA, 0)
+        if (delta > 0) {
+            prefs.edit().putInt(KEY_WIDGET_TASBIH_DELTA, 0).apply()
+        }
+        return delta
     }
 
     fun updateWeatherOverride(context: Context, weatherText: String) {
@@ -254,6 +355,23 @@ object PrayerStorage {
                 }
             }
 
+            val weeklyArr = obj.optJSONArray("weeklyDaysDone")
+            val weeklyList = mutableListOf<Triple<String, Int, Boolean>>()
+            if (weeklyArr != null) {
+                for (i in 0 until weeklyArr.length()) {
+                    val item = weeklyArr.optJSONObject(i) ?: continue
+                    weeklyList.add(
+                        Triple(
+                            item.optString("label", ""),
+                            item.optInt("count", 0),
+                            item.optBoolean("isToday", false)
+                        )
+                    )
+                }
+            }
+
+            val delta = getWidgetTasbihDelta(context)
+
             StoredPrayerSchedule(
                 locationName = obj.optString("locationName", "Muslim Companion"),
                 timezoneLabel = obj.optString("timezoneLabel", ""),
@@ -280,7 +398,13 @@ object PrayerStorage {
                 tahajudReminder = extraObj?.optBoolean("tahajudReminder", false) ?: false,
                 dzikirPagiPetang = extraObj?.optBoolean("dzikirPagiPetang", false) ?: false,
                 fastingH1Reminder = extraObj?.optBoolean("fastingH1Reminder", false) ?: false,
-                prayerSoundOverrides = overridesMap
+                prayerSoundOverrides = overridesMap,
+                streakDays = obj.optInt("streakDays", 0),
+                weeklyDaysDone = weeklyList,
+                dzikirToday = obj.optInt("dzikirToday", 0) + delta,
+                tasbihCount = obj.optInt("tasbihCount", 0) + delta,
+                tasbihTarget = obj.optInt("tasbihTarget", 33).coerceAtLeast(1),
+                tasbihPhrase = obj.optString("tasbihPhrase", "Subhanallah")
             )
         } catch (_: Exception) {
             null
@@ -351,6 +475,23 @@ object PrayerStorage {
         }
         val tmr = parseTimeToday(schedule.subuh, 1) ?: return null
         return NextPrayerEntry("Fajr", "Subuh", schedule.subuh, tmr)
+    }
+
+    fun addMinutesToHHMM(hhmm: String, minutesDelta: Int): String? {
+        val parts = hhmm.trim().split(":")
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        val total = ((h * 60 + m + minutesDelta) % 1440 + 1440) % 1440
+        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60)
+    }
+
+    fun buildSunnahWindowsSummary(schedule: StoredPrayerSchedule): String? {
+        val ishraqEnd = addMinutesToHHMM(schedule.terbit, 45) ?: return null
+        val istiwaStart = addMinutesToHHMM(schedule.dzuhur, -10) ?: return null
+        val isfirarStart = addMinutesToHHMM(schedule.maghrib, -45) ?: return null
+        return "Ishraq ${schedule.terbit}–$ishraqEnd · Istiwa $istiwaStart–${schedule.dzuhur} · Isfirar $isfirarStart–${schedule.maghrib}"
     }
 
     fun buildIndonesianDates(
