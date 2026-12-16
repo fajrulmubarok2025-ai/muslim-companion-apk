@@ -60,10 +60,9 @@ class AsmaulHusnaWidgetProvider : AppWidgetProvider() {
             }
             views.setInt(R.id.asmaul_widget_root, "setBackgroundResource", rootBg)
 
-            val offset = PrayerStorage.getAsmaulWidgetOffset(context)
-            val entry = AsmaulHusnaCatalog.selectCurrent(offset)
+            val entry = AsmaulHusnaCatalog.selectCurrent(context)
             views.setTextViewText(R.id.asmaul_widget_no, "Asmaul Husna #${entry.no}")
-            views.setTextViewText(R.id.asmaul_widget_arabic, entry.arabic)
+            views.setTextViewText(R.id.asmaul_widget_arabic, entry.arab)
             views.setTextViewText(R.id.asmaul_widget_latin, entry.latin)
             views.setTextViewText(R.id.asmaul_widget_arti, entry.arti)
 
