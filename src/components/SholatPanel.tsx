@@ -32,10 +32,14 @@ import type {
   FavoriteCityPreset,
   FridayChecklistState,
   HomeDomicileLocation,
+  NightRoutineState,
   PrayerKey,
   PrayerSoundChoice,
   PrayerSoundOverrides,
   PrayerTimings,
+  QadhaPuasaTracker,
+  QadhaSholatCounts,
+  RawatibDailyState,
   WajibPrayerKey,
 } from '../types/app';
 import { computeGeoDistanceKm, fetchAllKemenagCities } from '../utils/indonesiaLocation';
@@ -50,6 +54,8 @@ import {
 import { PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
 import type { WeatherInfo } from '../utils/weather';
 import { CONTEXTUAL_DOAS, FRIDAY_SUNNAH_ITEMS, SAFAR_FIQH_SUMMARY } from '../data/hajjUmrahGuides';
+import { IbadahRoutineHub } from './IbadahRoutineHub';
+import { MasjidLanggananSection } from './MasjidLanggananSection';
 
 export const PRESET_CITIES = [
   { value: '-2.6833,111.6167', kemenag: 'kotawaringin barat', label: 'Kab. Kotawaringin Barat (Pangkalan Bun)' },
@@ -113,6 +119,8 @@ interface SholatPanelProps {
   onChangeAccentTheme: (theme: AppAccentTheme) => void;
   simpleHomeMode: boolean;
   onToggleSimpleHomeMode: (val: boolean) => void;
+  seniorMode?: boolean;
+  onToggleSeniorMode?: (val: boolean) => void;
   onSelectPreset: (value: string, kemenagQuery: string, label: string) => void;
   onUseGps: () => void;
   onSelectKemenagCity: (cityId: string, name: string) => void;
@@ -139,6 +147,16 @@ interface SholatPanelProps {
   fridayChecklist?: FridayChecklistState;
   onToggleFridayItem?: (id: string) => void;
   onOpenSurahFromSholat?: (surahNum: number, ayatNum?: number) => void;
+  qadhaSholat?: QadhaSholatCounts;
+  onChangeQadhaSholat?: (prayer: WajibPrayerKey, delta: number) => void;
+  qadhaPuasa?: QadhaPuasaTracker;
+  onChangeQadhaPuasa?: (delta: number, isCompleted?: boolean) => void;
+  rawatib?: RawatibDailyState;
+  onToggleRawatibSlot?: (slotId: string) => void;
+  nightRoutine?: NightRoutineState;
+  onUpdateNightRoutine?: (next: NightRoutineState) => void;
+  tahajudReminderEnabled?: boolean;
+  onEnableTahajudReminder?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -175,6 +193,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   onChangeAccentTheme,
   simpleHomeMode,
   onToggleSimpleHomeMode,
+  seniorMode = false,
+  onToggleSeniorMode,
   onSelectPreset,
   onUseGps,
   onSelectKemenagCity,
@@ -201,6 +221,16 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   fridayChecklist,
   onToggleFridayItem,
   onOpenSurahFromSholat,
+  qadhaSholat,
+  onChangeQadhaSholat,
+  qadhaPuasa,
+  onChangeQadhaPuasa,
+  rawatib,
+  onToggleRawatibSlot,
+  nightRoutine,
+  onUpdateNightRoutine,
+  tahajudReminderEnabled = false,
+  onEnableTahajudReminder,
   onToast,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -987,6 +1017,29 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
         )
       )}
 
+      {/* Masjid Langganan & Hitung Mundur Iqomah */}
+      {!simpleHomeMode && (
+        <MasjidLanggananSection timings={timings} onToast={onToast} />
+      )}
+
+      {/* Pelacak Rawatib 12 Rakaat, Qadha Sholat/Puasa & Amalan Sebelum Tidur */}
+      {!simpleHomeMode && qadhaSholat && onChangeQadhaSholat && qadhaPuasa && onChangeQadhaPuasa && rawatib && onToggleRawatibSlot && nightRoutine && onUpdateNightRoutine && (
+        <IbadahRoutineHub
+          qadhaSholat={qadhaSholat}
+          onChangeQadhaSholat={onChangeQadhaSholat}
+          qadhaPuasa={qadhaPuasa}
+          onChangeQadhaPuasa={onChangeQadhaPuasa}
+          rawatib={rawatib}
+          onToggleRawatibSlot={onToggleRawatibSlot}
+          nightRoutine={nightRoutine}
+          onUpdateNightRoutine={onUpdateNightRoutine}
+          tahajudReminderEnabled={tahajudReminderEnabled}
+          onEnableTahajudReminder={onEnableTahajudReminder || (() => {})}
+          onOpenSurah={onOpenSurahFromSholat}
+          onToast={onToast}
+        />
+      )}
+
       {/* Daily Prayer Quick Actions + Collapsible Advanced Audio & Data Settings */}
       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1301,6 +1354,24 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                     className="w-4 h-4 accent-emerald-600"
                   />
                 </label>
+                {onToggleSeniorMode && (
+                  <label className="flex items-start justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 cursor-pointer min-h-[42px]">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Mode Ramah Lansia (Teks Sangat Besar &amp; Kontras Tinggi)
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Perbesar huruf, tombol minimal 50px, dan sederhanakan tampilan otomatis.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={seniorMode}
+                      onChange={(e) => onToggleSeniorMode(e.target.checked)}
+                      className="mt-0.5 w-5 h-5 accent-emerald-600 shrink-0"
+                    />
+                  </label>
+                )}
               </div>
 
               {/* Data Backup & Restore Strip + In-App APK Update Checker */}

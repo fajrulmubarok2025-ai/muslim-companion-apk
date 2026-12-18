@@ -41,11 +41,14 @@ import type {
   HomeDomicileLocation,
   LockscreenWallpaperConfig,
   LockscreenWisdomConfig,
+  NightRoutineState,
   PrayerSoundChoice,
   PrayerSoundOverrides,
   PrayerTimings,
   PushNotificationEntry,
   QadhaPuasaTracker,
+  QadhaSholatCounts,
+  RawatibDailyState,
   SavedLocation,
   SedekahAmanahStore,
   SunnahIbadahKey,
@@ -125,8 +128,11 @@ import {
   loadFridayChecklist,
   loadHomeDomicile,
   loadLockscreenWallpaperConfig,
+  loadNightRoutine,
   loadPushHistory,
   loadQadhaPuasa,
+  loadQadhaSholat,
+  loadRawatibState,
   loadSavedAdzanFile,
   loadSedekahAmanah,
   markBackupExported,
@@ -139,8 +145,11 @@ import {
   saveHomeDomicile,
   saveLockscreenWallpaperConfig,
   saveMonthlyScheduleCache,
+  saveNightRoutine,
   savePushHistory,
   saveQadhaPuasa,
+  saveQadhaSholat,
+  saveRawatibState,
   saveSedekahAmanah,
 } from './utils/storage';
 import {
@@ -269,7 +278,13 @@ export default function App() {
     return a === 'gold' || a === 'indigo' ? a : 'emerald';
   });
   const [simpleHomeMode, setSimpleHomeMode] = useState(() => localStorage.getItem('simpleHomeMode') === 'true');
+  const [seniorMode, setSeniorMode] = useState(() => localStorage.getItem('seniorMode') === 'true');
   const [qadhaTracker, setQadhaTracker] = useState<QadhaPuasaTracker>(() => loadQadhaPuasa());
+  const [qadhaSholat, setQadhaSholat] = useState<QadhaSholatCounts>(() => loadQadhaSholat());
+  const [rawatib, setRawatib] = useState<RawatibDailyState>(() => loadRawatibState(formatDateKey(new Date())));
+  const [nightRoutine, setNightRoutine] = useState<NightRoutineState>(() =>
+    loadNightRoutine(formatDateKey(new Date()))
+  );
   const [favoriteCities, setFavoriteCities] = useState<FavoriteCityPreset[]>(() => loadFavoriteCities());
   const [domicile, setDomicile] = useState<HomeDomicileLocation | null>(() => loadHomeDomicile());
   const [safarPreview, setSafarPreview] = useState(false);
@@ -328,6 +343,9 @@ export default function App() {
       dzikirPagiPetang: false,
       fastingH1Reminder: false,
       mustajabReminder: true,
+      quranDailyReminder: false,
+      autoSilentPrayer: false,
+      autoSilentMinutes: 15,
     };
     try {
       const raw = localStorage.getItem('extraRemindersConfig');
@@ -340,6 +358,9 @@ export default function App() {
         dzikirPagiPetang: Boolean(parsed.dzikirPagiPetang),
         fastingH1Reminder: Boolean(parsed.fastingH1Reminder),
         mustajabReminder: parsed.mustajabReminder ?? true,
+        quranDailyReminder: Boolean(parsed.quranDailyReminder),
+        autoSilentPrayer: Boolean(parsed.autoSilentPrayer),
+        autoSilentMinutes: parsed.autoSilentMinutes === 20 ? 20 : 15,
       };
     } catch {
       return defaults;
@@ -447,6 +468,15 @@ export default function App() {
     }
     localStorage.setItem('appFontScale', appFontScale);
   }, [appFontScale]);
+
+  useEffect(() => {
+    if (seniorMode) {
+      document.documentElement.dataset.seniorMode = 'true';
+    } else {
+      delete document.documentElement.dataset.seniorMode;
+    }
+    localStorage.setItem('seniorMode', String(seniorMode));
+  }, [seniorMode]);
 
   useEffect(() => {
     if (appAccentTheme === 'emerald') {
@@ -1357,7 +1387,8 @@ export default function App() {
         extraReminders.tahajudReminder ||
         extraReminders.dzikirPagiPetang ||
         extraReminders.fastingH1Reminder ||
-        extraReminders.mustajabReminder;
+        extraReminders.mustajabReminder ||
+        Boolean(extraReminders.quranDailyReminder);
       if (!alarmsEnabled && !anyExtraEnabled) return;
 
       const todayKey = formatDateKey(currentNow);
@@ -1385,6 +1416,21 @@ export default function App() {
             );
             if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
           }
+        }
+      }
+
+      // Daily Target Mengaji Reminder at 20:30
+      if (extraReminders.quranDailyReminder && nowSec >= 20 * 3600 + 1800 && nowSec <= 20 * 3600 + 2100) {
+        const qId = `${todayKey}:extra:quranDaily`;
+        if (!firedNotificationsRef.current.has(qId)) {
+          markFired(todayKey, qId);
+          pushAndRecord(
+            "Waktunya Mengaji Al-Qur'an Malam Ini",
+            'Luangkan 5–10 menit membaca Al-Qur’an & muraja’ah hafalan sebelum beristirahat.',
+            'system',
+            qId
+          );
+          if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
         }
       }
 
@@ -1555,6 +1601,8 @@ export default function App() {
         firedNotificationsRef.current.clear();
         setDailyIbadah(loadDailyIbadah());
         setFridayChecklist(loadFridayChecklist(key));
+        setRawatib(loadRawatibState(key));
+        setNightRoutine(loadNightRoutine(key));
         initLocation();
       }
       checkAlarms(currentNow);
@@ -2472,6 +2520,92 @@ export default function App() {
     saveQadhaPuasa(next);
   }, []);
 
+  const handleChangeQadhaPuasaDelta = useCallback(
+    (delta: number, isCompleted = false) => {
+      setQadhaTracker((prev) => {
+        const nextRemaining = Math.max(0, prev.remaining + delta);
+        const nextCompleted = isCompleted ? prev.completed + 1 : prev.completed;
+        const next: QadhaPuasaTracker = {
+          remaining: nextRemaining,
+          completed: nextCompleted,
+          updatedAt: Date.now(),
+        };
+        saveQadhaPuasa(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleChangeQadhaSholat = useCallback((prayer: WajibPrayerKey, delta: number) => {
+    setQadhaSholat((prev) => {
+      const next: QadhaSholatCounts = {
+        ...prev,
+        [prayer]: Math.max(0, (prev[prayer] || 0) + delta),
+      };
+      saveQadhaSholat(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleRawatibSlot = useCallback((slotId: string) => {
+    const todayKey = formatDateKey(new Date());
+    setRawatib((prev) => {
+      const baseSlots = prev.dateKey === todayKey ? prev.slotsDone : {};
+      const next: RawatibDailyState = {
+        dateKey: todayKey,
+        slotsDone: { ...baseSlots, [slotId]: !baseSlots[slotId] },
+      };
+      saveRawatibState(next);
+      const rakaatDone =
+        (next.slotsDone.q_subuh ? 2 : 0) +
+        (next.slotsDone.q_dzuhur ? 4 : 0) +
+        (next.slotsDone.b_dzuhur ? 2 : 0) +
+        (next.slotsDone.b_maghrib ? 2 : 0) +
+        (next.slotsDone.b_isya ? 2 : 0);
+      setDailyIbadah((dPrev) => {
+        const nextDone = rakaatDone >= 12;
+        if (dPrev.sunnahDone.rawatib === nextDone) return dPrev;
+        const dNext: DailyIbadahState = {
+          ...dPrev,
+          dateKey: todayKey,
+          sunnahDone: { ...dPrev.sunnahDone, rawatib: nextDone },
+        };
+        saveDailyIbadah(dNext);
+        return dNext;
+      });
+      return next;
+    });
+  }, []);
+
+  const handleUpdateNightRoutine = useCallback((next: NightRoutineState) => {
+    const todayKey = formatDateKey(new Date());
+    const normalized: NightRoutineState = { ...next, dateKey: todayKey };
+    setNightRoutine(normalized);
+    saveNightRoutine(normalized);
+  }, []);
+
+  const handleEnableTahajudReminder = useCallback(() => {
+    void handleChangeExtraReminders({ tahajudReminder: true });
+    showToast('Pengingat Sepertiga Malam (Tahajud) diaktifkan');
+  }, [handleChangeExtraReminders, showToast]);
+
+  const handleToggleSeniorMode = useCallback(
+    (enabled: boolean) => {
+      setSeniorMode(enabled);
+      if (enabled) {
+        setSimpleHomeMode(true);
+        localStorage.setItem('simpleHomeMode', 'true');
+        setAppFontScale('xlarge');
+        showToast('Mode Ramah Lansia aktif: teks sangat besar, tombol lebar & tampilan ringkas');
+      } else {
+        setAppFontScale('normal');
+        showToast('Mode Ramah Lansia dimatikan');
+      }
+    },
+    [showToast]
+  );
+
   const handleSetDomicileCurrent = useCallback(() => {
     const cleanName = locationName.replace(/\s*\((Offline|Cache)\)$/i, '').trim() || 'Kota Domisili';
     const next: HomeDomicileLocation = {
@@ -3075,6 +3209,8 @@ export default function App() {
                     localStorage.setItem('simpleHomeMode', String(val));
                     showToast(val ? 'Mode Sederhana diaktifkan' : 'Tampilan lengkap dikembalikan');
                   }}
+                  seniorMode={seniorMode}
+                  onToggleSeniorMode={handleToggleSeniorMode}
                   onSelectPreset={handleSelectPreset}
                   onUseGps={handleUseGps}
                   onSelectKemenagCity={handleSelectKemenagCity}
@@ -3101,6 +3237,16 @@ export default function App() {
                   fridayChecklist={fridayChecklist}
                   onToggleFridayItem={handleToggleFridayItem}
                   onOpenSurahFromSholat={handleOpenWisdomSurah}
+                  qadhaSholat={qadhaSholat}
+                  onChangeQadhaSholat={handleChangeQadhaSholat}
+                  qadhaPuasa={qadhaTracker}
+                  onChangeQadhaPuasa={handleChangeQadhaPuasaDelta}
+                  rawatib={rawatib}
+                  onToggleRawatibSlot={handleToggleRawatibSlot}
+                  nightRoutine={nightRoutine}
+                  onUpdateNightRoutine={handleUpdateNightRoutine}
+                  tahajudReminderEnabled={extraReminders.tahajudReminder}
+                  onEnableTahajudReminder={handleEnableTahajudReminder}
                   onToast={showToast}
                 />
               </div>
@@ -3209,6 +3355,16 @@ export default function App() {
               onOpenSurah={handleOpenWisdomSurah}
               sedekahAmanah={sedekahAmanah}
               onUpdateSedekahAmanah={handleUpdateSedekahAmanah}
+              qadhaSholat={qadhaSholat}
+              onChangeQadhaSholat={handleChangeQadhaSholat}
+              qadhaPuasa={qadhaTracker}
+              onChangeQadhaPuasa={handleChangeQadhaPuasaDelta}
+              rawatib={rawatib}
+              onToggleRawatibSlot={handleToggleRawatibSlot}
+              nightRoutine={nightRoutine}
+              onUpdateNightRoutine={handleUpdateNightRoutine}
+              tahajudReminderEnabled={extraReminders.tahajudReminder}
+              onEnableTahajudReminder={handleEnableTahajudReminder}
               onToast={showToast}
             />
           )}

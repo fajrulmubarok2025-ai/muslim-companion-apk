@@ -275,7 +275,17 @@ class MurottalPlayerService : Service() {
                     .build()
             )
             mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-            mp.setDataSource(track.url)
+            val offlineFile = PrayerStorage.getOfflineMurottalFile(
+                applicationContext,
+                qariCode,
+                track.surahNum,
+                track.ayatNum
+            )
+            if (offlineFile.exists() && offlineFile.length() > 0L) {
+                mp.setDataSource(offlineFile.absolutePath)
+            } else {
+                mp.setDataSource(track.url)
+            }
             mp.setOnPreparedListener { preparedMp ->
                 if (token != sessionToken) {
                     try {
@@ -397,8 +407,35 @@ class MurottalPlayerService : Service() {
         val token = ++sessionToken
         broadcastState("loading", curTrack, 0)
         ioExecutor.execute {
-            val nextQueue = fetchSurahTracksFromApi(nextSurahNum, qariCode)
+            var nextQueue = fetchSurahTracksFromApi(nextSurahNum, qariCode)
             if (token != sessionToken) return@execute
+            if (nextQueue.isEmpty()) {
+                val offlineTracks = mutableListOf<MurottalTrack>()
+                var ayatCursor = 1
+                while (ayatCursor <= 286) {
+                    val offlineFile = PrayerStorage.getOfflineMurottalFile(
+                        applicationContext,
+                        qariCode,
+                        nextSurahNum,
+                        ayatCursor
+                    )
+                    if (!offlineFile.exists() || offlineFile.length() <= 0L) break
+                    offlineTracks.add(
+                        MurottalTrack(
+                            url = offlineFile.absolutePath,
+                            surahNum = nextSurahNum,
+                            surahName = "Surat $nextSurahNum",
+                            totalAyat = ayatCursor,
+                            ayatNum = ayatCursor
+                        )
+                    )
+                    ayatCursor++
+                }
+                if (offlineTracks.isNotEmpty()) {
+                    val total = offlineTracks.size
+                    nextQueue = offlineTracks.map { it.copy(totalAyat = total) }.toMutableList()
+                }
+            }
             if (nextQueue.isEmpty()) {
                 stopPlaybackAndService(0)
                 return@execute

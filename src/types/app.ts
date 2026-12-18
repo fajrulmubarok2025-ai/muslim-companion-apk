@@ -145,6 +145,9 @@ export interface ExtraReminderSettings {
   dzikirPagiPetang: boolean;
   fastingH1Reminder: boolean;
   mustajabReminder: boolean;
+  quranDailyReminder?: boolean;
+  autoSilentPrayer?: boolean;
+  autoSilentMinutes?: 15 | 20;
 }
 
 export interface HomeDomicileLocation {
@@ -182,6 +185,41 @@ export interface SedekahAmanahStore {
 export interface FridayChecklistState {
   dateKey: string;
   doneIds: string[];
+}
+
+export type QadhaSholatCounts = Record<WajibPrayerKey, number>;
+
+export interface RawatibDailyState {
+  dateKey: string;
+  slotsDone: Record<string, boolean>;
+}
+
+export interface NightRoutineState {
+  dateKey: string;
+  doneIds: string[];
+  qulCounts: Record<string, number>;
+  tasbihFatimah: number;
+}
+
+export interface FavoriteMosqueEntry {
+  id: string;
+  name: string;
+  address: string;
+  iqomahMinutes: Record<WajibPrayerKey, number>;
+  facilities: string[];
+  kajianNote: string;
+}
+
+export interface TahfidzItem {
+  id: string;
+  surahNum: number;
+  surahName: string;
+  startAyat: number;
+  endAyat: number;
+  status: 'learning' | 'mutqin';
+  lastReviewedAt: number;
+  nextReviewAt: number;
+  reviewCount: number;
 }
 
 export interface TvChannel {

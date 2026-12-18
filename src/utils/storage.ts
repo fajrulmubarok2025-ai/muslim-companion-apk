@@ -2,16 +2,21 @@ import type {
   AdzanSlotTarget,
   DailyIbadahState,
   FavoriteCityPreset,
+  FavoriteMosqueEntry,
   FridayChecklistState,
   HomeDomicileLocation,
   IbadahHistoryEntry,
   LockscreenWallpaperConfig,
+  NightRoutineState,
   PrayerTimings,
   PushNotificationEntry,
   QadhaPuasaTracker,
+  QadhaSholatCounts,
+  RawatibDailyState,
   SedekahAmanahStore,
   SunnahIbadahKey,
   SurahDetail,
+  TahfidzItem,
   WajibPrayerKey,
 } from '../types/app';
 import { formatDateKey } from './hijriCalendar';
@@ -882,6 +887,169 @@ export function loadFridayChecklist(dateKey: string): FridayChecklistState {
 export function saveFridayChecklist(state: FridayChecklistState): void {
   try {
     localStorage.setItem('fridayChecklistData', JSON.stringify(state));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadQadhaSholat(): QadhaSholatCounts {
+  const def: QadhaSholatCounts = { Fajr: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 };
+  try {
+    const raw = localStorage.getItem('qadhaSholatCounts');
+    if (!raw) return def;
+    const p = JSON.parse(raw) as Partial<QadhaSholatCounts>;
+    return {
+      Fajr: Math.max(0, Number(p.Fajr || 0)),
+      Dhuhr: Math.max(0, Number(p.Dhuhr || 0)),
+      Asr: Math.max(0, Number(p.Asr || 0)),
+      Maghrib: Math.max(0, Number(p.Maghrib || 0)),
+      Isha: Math.max(0, Number(p.Isha || 0)),
+    };
+  } catch {
+    return def;
+  }
+}
+
+export function saveQadhaSholat(counts: QadhaSholatCounts): void {
+  try {
+    localStorage.setItem('qadhaSholatCounts', JSON.stringify(counts));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRawatibState(dateKey: string): RawatibDailyState {
+  try {
+    const raw = localStorage.getItem('rawatibDailyState');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<RawatibDailyState>;
+      if (p.dateKey === dateKey && p.slotsDone && typeof p.slotsDone === 'object') {
+        return { dateKey, slotsDone: p.slotsDone };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { dateKey, slotsDone: {} };
+}
+
+export function saveRawatibState(state: RawatibDailyState): void {
+  try {
+    localStorage.setItem('rawatibDailyState', JSON.stringify(state));
+    const histRaw = localStorage.getItem('rawatibWeeklyLog');
+    const hist = (histRaw ? JSON.parse(histRaw) : {}) as Record<string, number>;
+    const countMap: Record<string, number> = {
+      q_subuh: 2,
+      q_dzuhur: 4,
+      b_dzuhur: 2,
+      b_maghrib: 2,
+      b_isya: 2,
+    };
+    let totalRakaat = 0;
+    for (const [k, v] of Object.entries(state.slotsDone)) {
+      if (v) totalRakaat += countMap[k] || 2;
+    }
+    hist[state.dateKey] = totalRakaat;
+    const keys = Object.keys(hist).sort();
+    while (keys.length > 30) {
+      const old = keys.shift();
+      if (old) delete hist[old];
+    }
+    localStorage.setItem('rawatibWeeklyLog', JSON.stringify(hist));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRawatibWeeklyHistory(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem('rawatibWeeklyLog');
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadNightRoutine(dateKey: string): NightRoutineState {
+  try {
+    const raw = localStorage.getItem('nightRoutineState');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<NightRoutineState>;
+      if (p.dateKey === dateKey) {
+        return {
+          dateKey,
+          doneIds: Array.isArray(p.doneIds) ? p.doneIds : [],
+          qulCounts: p.qulCounts && typeof p.qulCounts === 'object' ? p.qulCounts : {},
+          tasbihFatimah: Number(p.tasbihFatimah || 0),
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { dateKey, doneIds: [], qulCounts: {}, tasbihFatimah: 0 };
+}
+
+export function saveNightRoutine(state: NightRoutineState): void {
+  try {
+    localStorage.setItem('nightRoutineState', JSON.stringify(state));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFavoriteMosques(): FavoriteMosqueEntry[] {
+  try {
+    const raw = localStorage.getItem('favoriteMosquesList');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as FavoriteMosqueEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavoriteMosques(list: FavoriteMosqueEntry[]): void {
+  try {
+    localStorage.setItem('favoriteMosquesList', JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadTahfidzList(): TahfidzItem[] {
+  try {
+    const raw = localStorage.getItem('quranTahfidzTracker');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as TahfidzItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTahfidzList(list: TahfidzItem[]): void {
+  try {
+    localStorage.setItem('quranTahfidzTracker', JSON.stringify(list.slice(0, 120)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadVocabMastered(): string[] {
+  try {
+    const raw = localStorage.getItem('quranVocabMastered');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveVocabMastered(ids: string[]): void {
+  try {
+    localStorage.setItem('quranVocabMastered', JSON.stringify(ids));
   } catch {
     // ignore
   }

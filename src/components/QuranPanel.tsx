@@ -30,8 +30,10 @@ import {
 import type { FavoriteAyatItem, LastReadItem, SurahDetail, SurahSummary } from '../types/app';
 import { toArabicNum } from '../utils/hijriCalendar';
 import {
+  cacheNativeMurottalAudioBlob,
   controlNativeMurottal,
   copyTextSafe,
+  hasNativeMurottalOffline,
   isNativeAndroidApk,
   type NativeMurottalStatePayload,
   type NativeMurottalTrackItem,
@@ -40,6 +42,7 @@ import {
   stopSpeechSafe,
   updateNativeMurottalOptions,
 } from '../utils/notifications';
+import { QuranVocabAndTahfidz } from './QuranVocabAndTahfidz';
 import {
   getAllCachedSurahs,
   getCachedSurahIds,
@@ -166,7 +169,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       return [];
     }
   });
-  const [subMode, setSubMode] = useState<'surat' | 'juz' | 'cari'>('surat');
+  const [subMode, setSubMode] = useState<'surat' | 'juz' | 'cari' | 'hafalan'>('surat');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [globalAyahResults, setGlobalAyahResults] = useState<
@@ -758,10 +761,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
 
     // Prefer native Android Foreground Service in APK so Murottal keeps playing with screen off
-    // Use WebView <audio> when Muraja'ah custom range loop, Baca Arti TTS, or offline mode is active
+    // Use WebView <audio> when Muraja'ah custom range loop, Baca Arti TTS, or uncached offline mode is active
     const isRangeLoopActive = loopRangeEnabled && currentSurahRef.current?.nomor === surah.nomor;
     const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isNativeAndroidApk() && !isRangeLoopActive && !shouldReadTranslation && !isDeviceOffline) {
+    const hasOfflineNativeTrack = !isDeviceOffline || hasNativeMurottalOffline(qariCode, surah.nomor, ayat.nomorAyat);
+    if (isNativeAndroidApk() && !isRangeLoopActive && !shouldReadTranslation && hasOfflineNativeTrack) {
       const queueItems: NativeMurottalTrackItem[] = surah.ayat
         .map((item) => ({
           url: item.audio?.[qariCode] || item.audio?.['05'] || '',
@@ -1175,8 +1179,26 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
               const existing = await cache.match(url);
               if (!existing) {
                 const resp = await fetch(url);
-                if (resp.ok) await cache.put(url, resp);
-                else failed++;
+                if (resp.ok) {
+                  await cache.put(url, resp.clone());
+                  if (isNativeAndroidApk()) {
+                    await cacheNativeMurottalAudioBlob(
+                      settings.qari,
+                      currentSurah.nomor,
+                      ayat.nomorAyat,
+                      await resp.blob()
+                    );
+                  }
+                } else {
+                  failed++;
+                }
+              } else if (isNativeAndroidApk()) {
+                await cacheNativeMurottalAudioBlob(
+                  settings.qari,
+                  currentSurah.nomor,
+                  ayat.nomorAyat,
+                  await existing.blob()
+                );
               }
             } catch {
               failed++;
@@ -1237,12 +1259,28 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 if (!hit) {
                   const r = await fetch(url);
                   if (r.ok) {
-                    await cache.put(url, r);
+                    await cache.put(url, r.clone());
+                    if (isNativeAndroidApk()) {
+                      await cacheNativeMurottalAudioBlob(
+                        settings.qari,
+                        s,
+                        ayat.nomorAyat,
+                        await r.blob()
+                      );
+                    }
                     savedAudio++;
                   } else {
                     failedAudio++;
                   }
                 } else {
+                  if (isNativeAndroidApk()) {
+                    await cacheNativeMurottalAudioBlob(
+                      settings.qari,
+                      s,
+                      ayat.nomorAyat,
+                      await hit.blob()
+                    );
+                  }
                   savedAudio++;
                 }
               } catch {
@@ -2694,6 +2732,17 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 <Search className="w-3 h-3" />
                 <span>Cari Ayat</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setSubMode('hafalan')}
+                className={`min-h-[36px] px-3 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  subMode === 'hafalan'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Tahfidz &amp; Kosa Kata
+              </button>
             </div>
 
             {subMode === 'juz' && (
@@ -2704,7 +2753,13 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
             )}
           </div>
 
-          {subMode === 'cari' ? (
+          {subMode === 'hafalan' ? (
+            <QuranVocabAndTahfidz
+              surahList={surahList}
+              onOpenSurah={(nomor, ayat) => openSurah(nomor, ayat ?? 1)}
+              onToast={onToast}
+            />
+          ) : subMode === 'cari' ? (
             <div className="space-y-3">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-3 text-xs text-slate-600 dark:text-slate-300">
                 Pencarian lintas surat memindai {cachedIds.size} surat yang tersimpan offline di perangkat Anda. Unduh 114 surat untuk pencarian menyeluruh.

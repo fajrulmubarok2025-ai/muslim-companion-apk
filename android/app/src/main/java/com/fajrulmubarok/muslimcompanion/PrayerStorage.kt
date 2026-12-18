@@ -37,6 +37,9 @@ data class StoredPrayerSchedule(
     val dzikirPagiPetang: Boolean = false,
     val fastingH1Reminder: Boolean = false,
     val mustajabReminder: Boolean = false,
+    val quranDailyReminder: Boolean = false,
+    val autoSilentPrayer: Boolean = false,
+    val autoSilentMinutes: Int = 15,
     val prayerSoundOverrides: Map<String, String> = emptyMap(),
     val streakDays: Int = 0,
     val weeklyDaysDone: List<Triple<String, Int, Boolean>> = emptyList(),
@@ -103,6 +106,8 @@ object PrayerStorage {
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
     private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
+    private const val KEY_PREV_RINGER_MODE = "auto_silent_prev_ringer_mode"
+    private const val DIR_MUROTTAL_OFFLINE = "murottal_offline"
 
     private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
     private val MONTHS_ID = arrayOf(
@@ -118,6 +123,55 @@ object PrayerStorage {
 
     fun getCustomAdzanFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_ADZAN)
     fun getSubuhAdzanFile(context: Context): File = File(context.filesDir, FILE_SUBUH_ADZAN)
+
+    fun getOfflineMurottalDir(context: Context): File = File(context.filesDir, DIR_MUROTTAL_OFFLINE)
+
+    fun getOfflineMurottalFile(context: Context, qariCode: String, surahNum: Int, ayatNum: Int): File {
+        val safeQari = qariCode.replace(Regex("[^a-zA-Z0-9_-]"), "").ifBlank { "05" }
+        val dir = getOfflineMurottalDir(context)
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, "${safeQari}_${surahNum}_${ayatNum}.mp3")
+    }
+
+    fun hasOfflineMurottalAudio(context: Context, qariCode: String, surahNum: Int, ayatNum: Int): Boolean {
+        val f = getOfflineMurottalFile(context, qariCode, surahNum, ayatNum)
+        return f.exists() && f.length() > 0L
+    }
+
+    fun saveOfflineMurottalAudio(
+        context: Context,
+        qariCode: String,
+        surahNum: Int,
+        ayatNum: Int,
+        base64Data: String
+    ): Boolean {
+        return try {
+            val clean = base64Data.substringAfter("base64,", base64Data)
+            val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+            if (bytes.isEmpty()) return false
+            val target = getOfflineMurottalFile(context, qariCode, surahNum, ayatNum)
+            target.writeBytes(bytes)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun savePreviousRingerModeIfUnset(context: Context, mode: Int) {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (prefs.getInt(KEY_PREV_RINGER_MODE, -1) < 0) {
+            prefs.edit().putInt(KEY_PREV_RINGER_MODE, mode).apply()
+        }
+    }
+
+    fun consumePreviousRingerMode(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val mode = prefs.getInt(KEY_PREV_RINGER_MODE, -1)
+        if (mode >= 0) {
+            prefs.edit().remove(KEY_PREV_RINGER_MODE).apply()
+        }
+        return mode
+    }
 
     fun getCustomAdzanName(context: Context): String {
         val f = getCustomAdzanFile(context)
@@ -441,6 +495,9 @@ object PrayerStorage {
                 dzikirPagiPetang = extraObj?.optBoolean("dzikirPagiPetang", false) ?: false,
                 fastingH1Reminder = extraObj?.optBoolean("fastingH1Reminder", false) ?: false,
                 mustajabReminder = extraObj?.optBoolean("mustajabReminder", false) ?: false,
+                quranDailyReminder = extraObj?.optBoolean("quranDailyReminder", false) ?: false,
+                autoSilentPrayer = extraObj?.optBoolean("autoSilentPrayer", false) ?: false,
+                autoSilentMinutes = (extraObj?.optInt("autoSilentMinutes", 15) ?: 15).let { if (it >= 20) 20 else 15 },
                 prayerSoundOverrides = overridesMap,
                 streakDays = obj.optInt("streakDays", 0),
                 weeklyDaysDone = weeklyList,

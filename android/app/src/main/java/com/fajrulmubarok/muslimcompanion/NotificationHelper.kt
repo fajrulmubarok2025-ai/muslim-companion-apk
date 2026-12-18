@@ -29,6 +29,8 @@ object NotificationHelper {
     private const val REQ_WISDOM_NEXT = 141
     private const val REQ_WISDOM_COPY = 142
     private const val REQ_WISDOM_SURAH = 143
+    const val REQ_SILENT_APPLY = 161
+    const val REQ_SILENT_RESTORE = 162
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -593,6 +595,29 @@ object NotificationHelper {
             }
         }
 
+        // Daily Mengaji Al-Qur'an reminder every night at 20:30
+        if (schedule.quranDailyReminder) {
+            val quranCal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 20)
+                set(Calendar.MINUTE, 30)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= now + 5_000L) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+            scheduleSingleAlarm(
+                context = context,
+                am = am,
+                requestCode = 145,
+                triggerAt = quranCal.timeInMillis,
+                title = "Waktunya Mengaji Al-Qur'an Malam Ini",
+                body = "Luangkan 10 menit sebelum tidur untuk membaca Al-Qur'an dan menyambung target harian Anda.",
+                category = "quran_daily",
+                isSubuh = false
+            )
+        }
+
         // Midnight rollover refresh (00:05 next day) so widget dates & cached month timings update cleanly
         val cal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)
@@ -669,6 +694,42 @@ object NotificationHelper {
             )
         } catch (_: Exception) {
             // ignore
+        }
+    }
+
+    fun scheduleSilentModeAction(
+        context: Context,
+        action: String,
+        triggerAt: Long,
+        requestCode: Int,
+        durationMinutes: Int
+    ) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, SilentModeRestoreReceiver::class.java).apply {
+            this.action = action
+            putExtra(SilentModeRestoreReceiver.EXTRA_DURATION_MINUTES, durationMinutes)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val canExact = canScheduleExactAlarms(context)
+        try {
+            if (canExact) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: Exception) {
+            // ignore scheduling restriction
         }
     }
 

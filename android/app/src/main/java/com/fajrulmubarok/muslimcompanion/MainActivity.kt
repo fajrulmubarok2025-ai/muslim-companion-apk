@@ -2,6 +2,7 @@ package com.fajrulmubarok.muslimcompanion
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1261,6 +1262,44 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun syncAutoGpsPreference(enabled: Boolean) {
             PrayerStorage.setAutoGpsEnabled(this@MainActivity, enabled)
             NotificationHelper.schedulePeriodicLocationSync(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun saveNativeMurottalAudio(qari: String, surahNum: Int, ayatNum: Int, base64Data: String): Boolean {
+            return PrayerStorage.saveOfflineMurottalAudio(
+                this@MainActivity,
+                qari,
+                surahNum,
+                ayatNum,
+                base64Data
+            )
+        }
+
+        @JavascriptInterface
+        fun hasNativeMurottalAudio(qari: String, surahNum: Int, ayatNum: Int): Boolean {
+            return PrayerStorage.hasOfflineMurottalAudio(this@MainActivity, qari, surahNum, ayatNum)
+        }
+
+        @JavascriptInterface
+        fun hasNotificationPolicyAccess(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            return nm?.isNotificationPolicyAccessGranted == true
+        }
+
+        @JavascriptInterface
+        fun openNotificationPolicySettings() {
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    } else {
+                        openAppNotificationSettings()
+                    }
+                } catch (_: Exception) {
+                    openAppNotificationSettings()
+                }
+            }
         }
     }
 }

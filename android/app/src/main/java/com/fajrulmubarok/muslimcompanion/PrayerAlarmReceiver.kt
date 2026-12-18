@@ -1,8 +1,10 @@
 package com.fajrulmubarok.muslimcompanion
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 
 class PrayerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -23,6 +25,32 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     "silent" -> NotificationHelper.showNotification(context, title, body, category, notifId, silent = true)
                     else -> NotificationHelper.showNotification(context, title, body, category, notifId, silent = false)
                 }
+                if (schedule?.autoSilentPrayer == true) {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    val hasDndPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        nm?.isNotificationPolicyAccessGranted == true
+                    } else {
+                        true
+                    }
+                    if (hasDndPolicy) {
+                        NotificationHelper.scheduleSilentModeAction(
+                            context = context,
+                            action = SilentModeRestoreReceiver.ACTION_APPLY_SILENT,
+                            triggerAt = System.currentTimeMillis() + 90_000L,
+                            requestCode = NotificationHelper.REQ_SILENT_APPLY,
+                            durationMinutes = schedule.autoSilentMinutes
+                        )
+                    }
+                }
+            }
+            category == "quran_daily" -> {
+                NotificationHelper.showNotification(
+                    context,
+                    title.ifBlank { "Waktunya Mengaji Al-Qur'an Malam Ini" },
+                    body.ifBlank { "Luangkan 10 menit sebelum tidur untuk membaca Al-Qur'an & menyambung target harian Anda." },
+                    "quran_daily",
+                    notifId
+                )
             }
             category == "fasting_h1" -> {
                 val fastingLabel = PrayerStorage.buildTomorrowFastingLabel(schedule?.hijriOffset ?: 0)

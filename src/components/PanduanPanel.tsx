@@ -6,11 +6,14 @@ import {
   Check,
   Coins,
   Copy,
+  Play,
   Plus,
   RotateCcw,
   Scale,
   Search,
+  SkipForward,
   Smartphone,
+  Square,
   Sun,
   Sunset,
   Trash2,
@@ -40,13 +43,30 @@ import {
   HIJAIYAH_LETTERS,
   JUZ_AMMA_SHORTLIST,
 } from '../data/hajjUmrahGuides';
+import {
+  JENAZAH_TAKBIR_STEPS,
+  KELUARGA_SAKINAH_GUIDES,
+  QURBAN_GUIDE_DATA,
+  ZIARAH_AQIQAH_GUIDES,
+} from '../data/extendedIslamicGuides';
 import type {
   AmanahDebtEntry,
+  NightRoutineState,
+  QadhaPuasaTracker,
+  QadhaSholatCounts,
+  RawatibDailyState,
   SedekahAmanahStore,
   SedekahLogEntry,
   TasbihSoundStyle,
+  WajibPrayerKey,
 } from '../types/app';
-import { speakArabicOrIndo } from '../utils/notifications';
+import {
+  speakArabicOrIndo,
+  speakTranslationAsync,
+  stopSpeechSafe,
+} from '../utils/notifications';
+import { IbadahRoutineHub } from './IbadahRoutineHub';
+import { IslamicCardGenerator } from './IslamicCardGenerator';
 
 export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
 export type DzikirSensitivity = 'high' | 'medium' | 'low';
@@ -78,6 +98,16 @@ interface PanduanPanelProps {
   onOpenSurah?: (surahNum: number, ayatNum?: number) => void;
   sedekahAmanah?: SedekahAmanahStore;
   onUpdateSedekahAmanah?: (next: SedekahAmanahStore) => void;
+  qadhaSholat?: QadhaSholatCounts;
+  onChangeQadhaSholat?: (prayer: WajibPrayerKey, delta: number) => void;
+  qadhaPuasa?: QadhaPuasaTracker;
+  onChangeQadhaPuasa?: (delta: number, isCompleted?: boolean) => void;
+  rawatib?: RawatibDailyState;
+  onToggleRawatibSlot?: (slotId: string) => void;
+  nightRoutine?: NightRoutineState;
+  onUpdateNightRoutine?: (next: NightRoutineState) => void;
+  tahajudReminderEnabled?: boolean;
+  onEnableTahajudReminder?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -180,6 +210,16 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   onOpenSurah,
   sedekahAmanah,
   onUpdateSedekahAmanah,
+  qadhaSholat,
+  onChangeQadhaSholat,
+  qadhaPuasa,
+  onChangeQadhaPuasa,
+  rawatib,
+  onToggleRawatibSlot,
+  nightRoutine,
+  onUpdateNightRoutine,
+  tahajudReminderEnabled = false,
+  onEnableTahajudReminder,
   onToast,
 }) => {
   const [mode, setMode] = useState<
@@ -187,16 +227,20 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     | 'sholat'
     | 'sunnah'
     | 'haji_umroh'
+    | 'jenazah'
     | 'dzikir'
     | 'pagipetang'
     | 'doa'
     | 'doaharian'
+    | 'keluarga'
     | 'tajwid'
     | 'hijaiyah'
     | 'asmaul'
     | 'tasbih'
     | 'zakat'
     | 'amanah'
+    | 'kartu'
+    | 'rutin'
   >('wudhu');
   const [guideSearch, setGuideSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -205,7 +249,15 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   );
   const [ppCounts, setPpCounts] = useState<Record<string, number>>({});
   const [copiedTitle, setCopiedTitle] = useState<string | null>(null);
-  const [zakatType, setZakatType] = useState<'fitrah' | 'penghasilan' | 'maal' | 'fidyah' | 'waris'>('fitrah');
+  const [zakatType, setZakatType] = useState<'fitrah' | 'penghasilan' | 'maal' | 'fidyah' | 'waris' | 'kurban'>('fitrah');
+  const [qurbanAnimal, setQurbanAnimal] = useState<'kambing' | 'sapi'>('kambing');
+  const [qurbanPrice, setQurbanPrice] = useState(3200000);
+  const [qurbanSharers, setQurbanSharers] = useState(7);
+  const [jenazahGender, setJenazahGender] = useState<'male' | 'female' | 'child'>('male');
+  const [playlistActive, setPlaylistActive] = useState<'pagi' | 'petang' | 'safar' | 'sholat' | null>(null);
+  const [playlistIndex, setPlaylistIndex] = useState(0);
+  const playlistCancelRef = useRef({ cancelled: true });
+  const playlistSkipRef = useRef(false);
   const [fitrahJiwa, setFitrahJiwa] = useState(1);
   const [fitrahHargaBeras, setFitrahHargaBeras] = useState(15000);
   const [fidyahHari, setFidyahHari] = useState(7);
@@ -294,22 +346,96 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
       .catch(() => onToast('Tidak dapat menyalin teks'));
   };
 
+  const stopDzikirPlaylist = () => {
+    playlistCancelRef.current.cancelled = true;
+    playlistCancelRef.current = { cancelled: true };
+    stopSpeechSafe();
+    setPlaylistActive(null);
+    setPlaylistIndex(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      playlistCancelRef.current.cancelled = true;
+      stopSpeechSafe();
+    };
+  }, []);
+
+  const getPlaylistQueue = (kind: 'pagi' | 'petang' | 'safar' | 'sholat') => {
+    if (kind === 'pagi') return DZIKIR_PAGI_STEPS;
+    if (kind === 'petang') return DZIKIR_PETANG_STEPS;
+    if (kind === 'sholat') return DZIKIR_STEPS;
+    return DOA_HARIAN_STEPS.filter((d) => d.category === 'Rumah & Perjalanan');
+  };
+
+  const startDzikirPlaylist = async (kind: 'pagi' | 'petang' | 'safar' | 'sholat', startAt = 0) => {
+    stopDzikirPlaylist();
+    const queue = getPlaylistQueue(kind);
+    if (queue.length === 0) return;
+
+    const token = { cancelled: false };
+    playlistCancelRef.current = token;
+    playlistSkipRef.current = false;
+    setPlaylistActive(kind);
+
+    for (let i = startAt; i < queue.length; i++) {
+      if (token.cancelled) break;
+      setPlaylistIndex(i);
+      const step = queue[i];
+      const spokenIntro = `${step.title}.`;
+      await speakTranslationAsync(spokenIntro, 'id-ID', () => token.cancelled || playlistSkipRef.current, 0.92, true);
+      if (token.cancelled) break;
+      if (playlistSkipRef.current) {
+        playlistSkipRef.current = false;
+        continue;
+      }
+      if (step.arab) {
+        await speakTranslationAsync(step.arab, 'ar-SA', () => token.cancelled || playlistSkipRef.current, 0.85, true);
+      }
+      if (token.cancelled) break;
+      if (playlistSkipRef.current) {
+        playlistSkipRef.current = false;
+        continue;
+      }
+      if (step.arti) {
+        await speakTranslationAsync(
+          `Artinya: ${step.arti.replace(/^"|"$/g, '')}`,
+          'id-ID',
+          () => token.cancelled || playlistSkipRef.current,
+          0.88,
+          true
+        );
+      }
+      playlistSkipRef.current = false;
+    }
+
+    if (!token.cancelled) {
+      setPlaylistActive(null);
+      setPlaylistIndex(0);
+      onToast('Auto-Playlist dzikir selesai diputar');
+    }
+  };
+
   const intros: Record<typeof mode, string> = {
     wudhu: "Panduan Tata Cara Wudhu sesuai Al-Qur'an (QS. Al-Ma'idah: 6) dan Hadits Shahih.",
     sholat: "Panduan Tata Cara Sholat sesuai Al-Qur'an dan Sifat Sholat Nabi SAW (HR. Bukhari & Muslim).",
-    sunnah: 'Panduan Sholat Sunnah (Dhuha, Tahajud, Istikharah, Hajat, Jenazah) serta Niat Puasa Wajib & Sunnah.',
+    sunnah: 'Panduan Sholat Sunnah (Dhuha, Tahajud, Istikharah, Hajat) serta Niat Puasa Wajib & Sunnah.',
     haji_umroh: "Panduan Manasik Umroh & Haji lengkap dari Ihram, Thawaf, Sa'i, Wuquf Arafah, hingga Tahallul sesuai Al-Qur'an & Hadits Shahih.",
-    dzikir: 'Urutan Dzikir Setelah Sholat Fardhu sesuai Sunnah & Hadits Shahih Rasulullah SAW.',
+    jenazah: 'Panduan 4 Takbir Sholat Jenazah (sesuai jenis kelamin jenazah), Doa Takziah, Ziarah Kubur & Ketentuan Aqiqah.',
+    dzikir: 'Urutan Dzikir Setelah Sholat Fardhu lengkap dengan Auto-Playlist Audio sesuai Sunnah Shahih.',
     pagipetang:
-      'Dzikir Pagi (Ba’da Subuh hingga terbit/Dhuha) & Petang (Ba’da Ashar hingga Maghrib) lengkap dengan penghitung target bacaan.',
+      'Dzikir Pagi & Petang lengkap dengan Auto-Playlist Audio dan penghitung target bacaan.',
     doa: "Kumpulan Doa Penting Setelah Sholat sesuai Al-Qur'an dan Hadits Shahih.",
-    doaharian: 'Kumpulan Doa Harian Tematik untuk aktivitas sehari-hari sesuai Al-Qur’an dan Sunnah Shahih.',
+    doaharian: 'Kumpulan Doa Harian Tematik serta Auto-Playlist Doa Berkendara & Safar.',
+    keluarga: 'Tuntunan Keluarga Sakinah, Pendidikan Anak Sholat, dan Doa Rumah Tangga Penuh Berkah.',
     tajwid: 'Ringkasan Hukum Bacaan Tajwid Dasar (Nun Mati, Mim Mati, Qalqalah, Mad) dan Tanda Waqaf Al-Qur’an.',
     hijaiyah: "Pojok Belajar Keluarga: 29 Huruf Hijaiyah interaktif (makhraj & audio) serta daftar surat pendek Juz 'Amma.",
     asmaul: '99 Asmaul Husna lengkap dengan tulisan Arab, transliterasi Latin, dan artinya yang dapat dicari.',
     tasbih: 'Tasbih Digital tanpa jeda sentuhan, mendukung goyangan perangkat & tombol volume agar bisa berdzikir tanpa melihat layar.',
-    zakat: 'Kalkulator Zakat Fitrah, Penghasilan, Maal (85g emas), Fidyah Puasa, serta Pembagian Waris (Faraid) QS. An-Nisa.',
+    zakat: 'Kalkulator Zakat Fitrah, Penghasilan, Maal, Fidyah, Pembagian Waris (Faraid) & Kurban.',
     amanah: 'Catatan rutin Sedekah Subuh & pengingat Amanah / Hutang-Piutang agar tidak terlupakan.',
+    kartu: 'Buat kartu kutipan Hadits, Doa, Jumat Mubarak, Ramadhan & Idul Fitri siap bagikan ke WhatsApp/Story.',
+    rutin: 'Pelacak 12 Rakaat Sholat Sunnah Rawatib, Qadha Sholat/Puasa & Amalan Sebelum Tidur (Tasbih Fatimah).',
   };
 
   const formatRp = (val: number) => `Rp ${Math.max(0, Math.round(val)).toLocaleString('id-ID')}`;
@@ -526,17 +652,21 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             { id: 'wudhu', label: 'Wudhu' },
             { id: 'sholat', label: 'Sholat' },
             { id: 'sunnah', label: 'Sunnah & Puasa' },
+            { id: 'rutin', label: 'Rawatib & Qadha' },
             { id: 'haji_umroh', label: 'Haji & Umroh' },
+            { id: 'jenazah', label: 'Jenazah & Aqiqah' },
             { id: 'dzikir', label: 'Dzikir' },
             { id: 'pagipetang', label: 'Pagi/Petang' },
             { id: 'doa', label: 'Doa Sholat' },
             { id: 'doaharian', label: 'Doa Harian' },
+            { id: 'keluarga', label: 'Keluarga Sakinah' },
             { id: 'tajwid', label: 'Tajwid' },
             { id: 'hijaiyah', label: "Hijaiyah & Juz 'Amma" },
             { id: 'asmaul', label: '99 Asma' },
             { id: 'tasbih', label: 'Tasbih' },
-            { id: 'zakat', label: 'Zakat & Waris' },
+            { id: 'zakat', label: 'Zakat, Waris & Kurban' },
             { id: 'amanah', label: 'Sedekah & Amanah' },
+            { id: 'kartu', label: 'Kartu Islami' },
           ] as const
         ).map((tab) => (
           <button
@@ -547,7 +677,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
               setSelectedCategory('Semua');
               setGuideSearch('');
             }}
-            className={`flex-[1_0_29%] sm:flex-[1_0_18%] min-h-[38px] px-1.5 rounded-lg text-[11px] font-bold transition-colors leading-tight ${
+            className={`flex-[1_0_29%] sm:flex-[1_0_15.5%] min-h-[38px] px-1.5 rounded-lg text-[11px] font-bold transition-colors leading-tight ${
               mode === tab.id
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -559,6 +689,76 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
       </div>
 
       <p className="text-xs text-slate-500 dark:text-slate-400">{intros[mode]}</p>
+
+      {(mode === 'dzikir' || mode === 'pagipetang' || mode === 'doaharian') && (
+        <div className="p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                <Volume2 className="w-4 h-4" />
+                <span>Pemutar Auto-Playlist Dzikir &amp; Doa Berkendara</span>
+              </div>
+              <div className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                {playlistActive
+                  ? `Sedang memutar (${playlistIndex + 1}/${getPlaylistQueue(playlistActive).length}): ${
+                      getPlaylistQueue(playlistActive)[playlistIndex]?.title || ''
+                    }`
+                  : 'Putar bacaan Arab + arti secara berurutan tanpa perlu menggulir layar.'}
+              </div>
+            </div>
+            {playlistActive && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playlistSkipRef.current = true;
+                    stopSpeechSafe();
+                  }}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-1"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>Berikutnya</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={stopDzikirPlaylist}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold flex items-center gap-1"
+                >
+                  <Square className="w-3 h-3" />
+                  <span>Hentikan</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'pagi', label: 'Putar Dzikir Pagi' },
+                { id: 'petang', label: 'Putar Dzikir Petang' },
+                { id: 'sholat', label: "Putar Ba'da Sholat" },
+                { id: 'safar', label: 'Doa Berkendara & Safar' },
+              ] as const
+            ).map((pl) => {
+              const isCurrent = playlistActive === pl.id;
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => (isCurrent ? stopDzikirPlaylist() : void startDzikirPlaylist(pl.id))}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border flex items-center gap-1.5 ${
+                    isCurrent
+                      ? 'bg-emerald-700 border-emerald-700 text-white'
+                      : 'bg-white dark:bg-slate-900 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  }`}
+                >
+                  <Play className="w-3 h-3" />
+                  <span>{pl.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {mode === 'pagipetang' && (
         <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
@@ -886,7 +1086,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
         </div>
       ) : mode === 'zakat' ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             {(
               [
                 { id: 'fitrah', label: 'Zakat Fitrah' },
@@ -894,6 +1094,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                 { id: 'maal', label: 'Zakat Maal' },
                 { id: 'fidyah', label: 'Fidyah Puasa' },
                 { id: 'waris', label: 'Waris (Faraid)' },
+                { id: 'kurban', label: 'Kurban' },
               ] as const
             ).map((z) => (
               <button
@@ -1229,6 +1430,104 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1 border-t border-emerald-200/70 dark:border-emerald-800/60">
                   Urutan sebelum waris: (1) Biaya pengurusan jenazah, (2) Pelunasan seluruh hutang mayit, (3) Wasiat maksimal 1/3 harta. Untuk ahli waris cabang (kakek, saudara kandung, cucu/mahjub) konsultasikan ke ulama/KUA setempat.
                 </p>
+              </div>
+            </div>
+          )}
+
+          {zakatType === 'kurban' && (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Jenis Hewan Kurban</span>
+                  <select
+                    value={qurbanAnimal}
+                    onChange={(e) => {
+                      const next = e.target.value as 'kambing' | 'sapi';
+                      setQurbanAnimal(next);
+                      setQurbanPrice(next === 'kambing' ? 3200000 : 21000000);
+                      setQurbanSharers(next === 'kambing' ? 1 : 7);
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="kambing">Kambing / Domba (1 Orang)</option>
+                    <option value="sapi">Sapi / Kerbau (Patungan 1–7 Orang)</option>
+                  </select>
+                </label>
+                <NumericField
+                  label="Estimasi Harga Hewan (Rp)"
+                  value={qurbanPrice}
+                  onChange={setQurbanPrice}
+                />
+                {qurbanAnimal === 'sapi' && (
+                  <NumericField
+                    label="Jumlah Peserta Patungan (1–7)"
+                    value={qurbanSharers}
+                    min={1}
+                    max={7}
+                    isCurrency={false}
+                    onChange={(v) => setQurbanSharers(Math.max(1, Math.min(7, v || 1)))}
+                  />
+                )}
+              </div>
+
+              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Calculator className="w-4 h-4" />
+                  <span>
+                    {qurbanAnimal === 'kambing'
+                      ? 'Biaya Kurban 1 Ekor Kambing / Domba'
+                      : `Biaya Patungan Sapi per Orang (${Math.max(1, Math.min(7, qurbanSharers))} Peserta)`}
+                  </span>
+                </div>
+                <div className="font-mono text-2xl font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200">
+                  {formatRp(
+                    qurbanAnimal === 'kambing'
+                      ? qurbanPrice
+                      : Math.ceil(qurbanPrice / Math.max(1, Math.min(7, qurbanSharers)))
+                  )}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  Waktu penyembelihan: {QURBAN_GUIDE_DATA.waktu}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Syarat Sah Hewan &amp; Adab Pembagian Daging
+                </div>
+                <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                  {QURBAN_GUIDE_DATA.syaratHewan.map((rule) => (
+                    <li key={rule}>{rule}</li>
+                  ))}
+                </ul>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                  {QURBAN_GUIDE_DATA.pembagian}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    Doa Menyembelih Hewan Kurban ({QURBAN_GUIDE_DATA.dalil})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => speakArabicOrIndo(QURBAN_GUIDE_DATA.doaArabic, 'ar-SA')}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Dengar</span>
+                  </button>
+                </div>
+                <div className="arab-font text-xl text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                  {QURBAN_GUIDE_DATA.doaArabic}
+                </div>
+                <div className="text-xs italic text-emerald-700 dark:text-emerald-400">
+                  {QURBAN_GUIDE_DATA.doaLatin}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  {QURBAN_GUIDE_DATA.doaIndo}
+                </div>
               </div>
             </div>
           )}
@@ -1753,6 +2052,225 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             )}
           </div>
         </div>
+      ) : mode === 'jenazah' ? (
+        <div className="space-y-4">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Pilih Jenis Kelamin / Usia Jenazah
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                Bacaan dhamir doa takbir ke-3 dan ke-4 menyesuaikan jenazah secara otomatis.
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'male', label: 'Laki-laki (-hu)' },
+                  { id: 'female', label: 'Perempuan (-hā)' },
+                  { id: 'child', label: 'Anak-anak' },
+                ] as const
+              ).map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setJenazahGender(g.id)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
+                    jenazahGender === g.id
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {JENAZAH_TAKBIR_STEPS.map((item) => {
+              const arab =
+                jenazahGender === 'female' && item.femaleArabic
+                  ? item.femaleArabic
+                  : jenazahGender === 'child' && item.childArabic
+                    ? item.childArabic
+                    : item.maleArabic;
+              const latin =
+                jenazahGender === 'female' && item.femaleLatin
+                  ? item.femaleLatin
+                  : jenazahGender === 'child' && item.childLatin
+                    ? item.childLatin
+                    : item.maleLatin;
+              const indo =
+                jenazahGender === 'female' && item.femaleIndo
+                  ? item.femaleIndo
+                  : jenazahGender === 'child' && item.childIndo
+                    ? item.childIndo
+                    : item.maleIndo;
+              return (
+                <div
+                  key={item.id}
+                  className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/45 border border-slate-200 dark:border-slate-800 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                        {item.takbirNum}
+                      </span>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{item.title}</h3>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => speakArabicOrIndo(arab, 'ar-SA')}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                      >
+                        <Volume2 className="w-3 h-3 text-emerald-600" />
+                        <span>Dengar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyGuideCard(item.title, arab, latin, indo)}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Salin</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{item.summary}</p>
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                    <div className="arab-font text-xl leading-[2.0] text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                      {arab}
+                    </div>
+                    <div className="text-xs italic text-emerald-700 dark:text-emerald-400">{latin}</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">{indo}</div>
+                  </div>
+                  <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 rounded-lg">
+                    {item.dalil}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-2 space-y-2.5">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Adab Takziah, Ziarah Kubur &amp; Ketentuan Aqiqah
+            </h3>
+            {ZIARAH_AQIQAH_GUIDES.map((g) => (
+              <div
+                key={g.id}
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/45 border border-slate-200 dark:border-slate-800 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{g.title}</div>
+                  <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                    {g.category}
+                  </span>
+                </div>
+                {g.arabic && (
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => speakArabicOrIndo(g.arabic!, 'ar-SA')}
+                        className="min-h-[30px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                      >
+                        <Volume2 className="w-3 h-3 text-emerald-600" />
+                        <span>Dengar</span>
+                      </button>
+                    </div>
+                    <div className="arab-font text-xl leading-[2.0] text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                      {g.arabic}
+                    </div>
+                    {g.latin && <div className="text-xs italic text-emerald-700 dark:text-emerald-400">{g.latin}</div>}
+                  </div>
+                )}
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{g.indo}</p>
+                <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 rounded-lg">
+                  {g.dalil}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : mode === 'keluarga' ? (
+        <div className="space-y-3">
+          {KELUARGA_SAKINAH_GUIDES.map((item) => (
+            <div
+              key={item.id}
+              className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/45 border border-slate-200 dark:border-slate-800 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                    {item.topic}
+                  </span>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{item.title}</h3>
+                </div>
+                {item.arabic && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => speakArabicOrIndo(item.arabic!, 'ar-SA')}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                    >
+                      <Volume2 className="w-3 h-3 text-emerald-600" />
+                      <span>Dengar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyGuideCard(item.title, item.arabic || '', item.latin || '', item.indo || '')
+                      }
+                      className="min-h-[32px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Salin</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{item.guidance}</p>
+              {item.arabic && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div className="arab-font text-xl leading-[2.0] text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                    {item.arabic}
+                  </div>
+                  {item.latin && <div className="text-xs italic text-emerald-700 dark:text-emerald-400">{item.latin}</div>}
+                  {item.indo && <div className="text-xs text-slate-600 dark:text-slate-300">{item.indo}</div>}
+                </div>
+              )}
+              <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 rounded-lg">
+                {item.dalil}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : mode === 'kartu' ? (
+        <IslamicCardGenerator onToast={onToast} />
+      ) : mode === 'rutin' ? (
+        <IbadahRoutineHub
+          qadhaSholat={
+            qadhaSholat || { Fajr: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 }
+          }
+          onChangeQadhaSholat={onChangeQadhaSholat || (() => {})}
+          qadhaPuasa={
+            qadhaPuasa || { remaining: 0, completed: 0, updatedAt: Date.now() }
+          }
+          onChangeQadhaPuasa={onChangeQadhaPuasa || (() => {})}
+          rawatib={rawatib || { dateKey: '', slotsDone: {} }}
+          onToggleRawatibSlot={onToggleRawatibSlot || (() => {})}
+          nightRoutine={
+            nightRoutine || { dateKey: '', doneIds: [], qulCounts: {}, tasbihFatimah: 0 }
+          }
+          onUpdateNightRoutine={onUpdateNightRoutine || (() => {})}
+          tahajudReminderEnabled={tahajudReminderEnabled}
+          onEnableTahajudReminder={onEnableTahajudReminder || (() => {})}
+          onOpenSurah={onOpenSurah}
+          onToast={onToast}
+        />
       ) : (
         <div className="space-y-4">
           {mode === 'haji_umroh' && (

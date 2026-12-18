@@ -27,6 +27,7 @@ import type {
 import {
   getAndroidAlarmDiagnostics,
   openAndroidBatterySettings,
+  openAndroidDndPolicySettings,
   openAndroidExactAlarmSettings,
   openAndroidNotificationSettings,
 } from '../utils/notifications';
@@ -266,6 +267,28 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     </button>
                   ) : (
                     <span className="font-semibold text-emerald-700 dark:text-emerald-400">Optimal</span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    {diag.dndPolicyGranted ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                    Izin Mode Hening Otomatis (DND)
+                  </span>
+                  {!diag.dndPolicyGranted ? (
+                    <button
+                      type="button"
+                      onClick={openAndroidDndPolicySettings}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold"
+                    >
+                      Izinkan DND
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">Siap</span>
                   )}
                 </div>
               </div>
@@ -587,6 +610,11 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     label: "Waktu Mustajab Doa (Ba'da Ashar Jumat)",
                     desc: 'Pengingat 1 jam sebelum Maghrib setiap hari Jumat',
                   },
+                  {
+                    key: 'quranDailyReminder',
+                    label: 'Pengingat Target Mengaji Harian (20:30)',
+                    desc: 'Notifikasi menjaga tilawah Al-Qur’an setiap malam pukul 20:30',
+                  },
                 ] as const
               ).map((item) => (
                 <label
@@ -603,12 +631,55 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                   </div>
                   <input
                     type="checkbox"
-                    checked={extraReminders[item.key]}
+                    checked={Boolean(extraReminders[item.key])}
                     onChange={(e) => onChangeExtraReminders({ [item.key]: e.target.checked })}
                     className="w-4 h-4 accent-emerald-600 shrink-0"
                   />
                 </label>
               ))}
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Mode Hening Otomatis Saat Jam Sholat (APK Android)
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Setelah adzan selesai, ubah HP ke mode getar agar khusyuk berjamaah lalu pulihkan otomatis.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(extraReminders.autoSilentPrayer)}
+                  onChange={(e) => onChangeExtraReminders({ autoSilentPrayer: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
+
+              {extraReminders.autoSilentPrayer && (
+                <div className="flex items-center justify-between gap-2 pl-1">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    Durasi Mode Getar:
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {([15, 20] as const).map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => onChangeExtraReminders({ autoSilentMinutes: mins })}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border ${
+                          (extraReminders.autoSilentMinutes || 15) === mins
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {mins} Menit
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

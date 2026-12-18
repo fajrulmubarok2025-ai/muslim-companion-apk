@@ -75,6 +75,10 @@ interface AndroidBridgeApi {
   ) => boolean;
   stopSpeech?: () => void;
   syncAutoGpsPreference?: (enabled: boolean) => void;
+  saveNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number, base64Data: string) => boolean;
+  hasNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number) => boolean;
+  hasNotificationPolicyAccess?: () => boolean;
+  openNotificationPolicySettings?: () => void;
 }
 
 declare global {
@@ -221,16 +225,57 @@ export function getAndroidAlarmDiagnostics(): {
   notifications: boolean;
   exactAlarm: boolean;
   batteryUnrestricted: boolean;
+  dndPolicyGranted: boolean;
 } {
   if (!isNativeAndroidApk() || typeof window === 'undefined') {
-    return { supported: false, notifications: true, exactAlarm: true, batteryUnrestricted: true };
+    return {
+      supported: false,
+      notifications: true,
+      exactAlarm: true,
+      batteryUnrestricted: true,
+      dndPolicyGranted: true,
+    };
   }
   return {
     supported: true,
     notifications: Boolean(window.AndroidBridge?.hasNotificationPermission?.() ?? true),
     exactAlarm: Boolean(window.AndroidBridge?.canScheduleExactAlarms?.() ?? true),
     batteryUnrestricted: Boolean(window.AndroidBridge?.isIgnoringBatteryOptimizations?.() ?? true),
+    dndPolicyGranted: Boolean(window.AndroidBridge?.hasNotificationPolicyAccess?.() ?? false),
   };
+}
+
+export function openAndroidDndPolicySettings(): void {
+  window.AndroidBridge?.openNotificationPolicySettings?.();
+}
+
+export async function cacheNativeMurottalAudioBlob(
+  qari: string,
+  surahNum: number,
+  ayatNum: number,
+  blob: Blob
+): Promise<void> {
+  if (!isNativeAndroidApk() || typeof window === 'undefined') return;
+  const saveFn = window.AndroidBridge?.saveNativeMurottalAudio;
+  if (!saveFn) return;
+  try {
+    const base64 = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(blob);
+    });
+    if (base64) {
+      saveFn(qari, surahNum, ayatNum, base64);
+    }
+  } catch {
+    // ignore native cache write errors
+  }
+}
+
+export function hasNativeMurottalOffline(qari: string, surahNum: number, ayatNum: number): boolean {
+  if (!isNativeAndroidApk() || typeof window === 'undefined') return false;
+  return Boolean(window.AndroidBridge?.hasNativeMurottalAudio?.(qari, surahNum, ayatNum) ?? false);
 }
 
 export function openAndroidExactAlarmSettings(): void {

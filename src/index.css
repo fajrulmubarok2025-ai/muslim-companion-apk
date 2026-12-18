@@ -19,6 +19,20 @@ html[data-font-scale="xlarge"] {
   font-size: 125%;
 }
 
+html[data-senior-mode="true"] {
+  font-size: 128%;
+}
+
+html[data-senior-mode="true"] .arab-font {
+  line-height: 2.35;
+}
+
+html[data-senior-mode="true"] button,
+html[data-senior-mode="true"] select,
+html[data-senior-mode="true"] input {
+  min-height: 46px;
+}
+
 html[data-accent="gold"] {
   --accent-hero-from: #92400e;
   --accent-hero-via: #78350f;
