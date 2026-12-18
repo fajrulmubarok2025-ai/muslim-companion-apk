@@ -13,11 +13,14 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.KeyEvent
 import android.view.Surface
@@ -25,6 +28,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -39,6 +43,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.util.Locale
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
@@ -68,6 +73,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var pendingOpenSurahNum = 0
     private var pendingOpenAyatNum = 1
     private var webPageLoaded = false
+    private var pendingCameraPermissionRequest: PermissionRequest? = null
+    private var tts: TextToSpeech? = null
+    @Volatile
+    private var ttsReady = false
 
     private val adzanStoppedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -208,9 +217,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
             val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-            pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
+            pendingGeoCallback?.invoke(pendingGeoOrigin, granted, granted)
             pendingGeoOrigin = null
             pendingGeoCallback = null
+            if (granted && ::webView.isInitialized) {
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new Event('androidLocationGranted'));",
+                        null
+                    )
+                }
+            }
         }
 
     private val requestNotificationPermissionLauncher =
@@ -225,6 +242,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (granted) {
                 NotificationHelper.scheduleAllPrayerAlarms(this)
                 NotificationHelper.syncLockscreenWisdom(this)
+            }
+        }
+
+    private val requestCameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val req = pendingCameraPermissionRequest
+            pendingCameraPermissionRequest = null
+            if (req != null) {
+                try {
+                    if (granted) {
+                        req.grant(req.resources)
+                    } else {
+                        req.deny()
+                    }
+                } catch (_: Exception) {
+                    // ignore stale PermissionRequest
+                }
             }
         }
 
@@ -258,6 +292,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         NotificationHelper.ensureChannels(this)
         captureSurahIntent(intent)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        tts = TextToSpeech(this) { status ->
+            ttsReady = (status == TextToSpeech.SUCCESS)
+        }
 
         val root = FrameLayout(this)
         webView = WebView(this)
@@ -342,7 +379,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     Manifest.permission.ACCESS_COARSE_LOCATION
                 ) == PackageManager.PERMISSION_GRANTED
                 if (fine || coarse) {
-                    callback.invoke(origin, true, false)
+                    callback.invoke(origin, true, true)
                 } else {
                     pendingGeoOrigin = origin
                     pendingGeoCallback = callback
@@ -352,6 +389,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                             Manifest.permission.ACCESS_COARSE_LOCATION
                         )
                     )
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val resources = request.resources ?: emptyArray()
+                if (resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                    val hasCam = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasCam) {
+                        request.grant(resources)
+                    } else {
+                        pendingCameraPermissionRequest?.deny()
+                        pendingCameraPermissionRequest = request
+                        requestCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                } else {
+                    request.deny()
                 }
             }
 
@@ -529,6 +586,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onDestroy() {
         stopCompassInternal()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
+        } catch (_: Exception) {
+            // ignore
+        }
         try {
             unregisterReceiver(adzanStoppedReceiver)
         } catch (_: Exception) {
@@ -918,6 +982,55 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
+        fun getLastKnownAndroidLocation(): String {
+            val fine = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val coarse = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!fine && !coarse) return ""
+
+            return try {
+                val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return ""
+                val providers = mutableListOf<String>()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    providers.add(LocationManager.FUSED_PROVIDER)
+                }
+                if (fine) providers.add(LocationManager.GPS_PROVIDER)
+                providers.add(LocationManager.NETWORK_PROVIDER)
+                providers.add(LocationManager.PASSIVE_PROVIDER)
+
+                var best: Location? = null
+                for (p in providers) {
+                    try {
+                        if (!lm.isProviderEnabled(p)) continue
+                        @Suppress("MissingPermission")
+                        val loc = lm.getLastKnownLocation(p) ?: continue
+                        if (best == null || loc.time > best.time + 120_000L ||
+                            (kotlin.math.abs(loc.time - best.time) <= 120_000L && loc.accuracy < best.accuracy)
+                        ) {
+                            best = loc
+                        }
+                    } catch (_: Exception) {
+                        // ignore single provider failure
+                    }
+                }
+                if (best == null) return ""
+                JSONObject().apply {
+                    put("lat", best.latitude)
+                    put("lon", best.longitude)
+                    put("accuracy", best.accuracy.toDouble())
+                    put("time", best.time)
+                }.toString()
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
         fun getAppVersionName(): String {
             return try {
                 val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -990,6 +1103,41 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        @JavascriptInterface
+        fun speakText(text: String, langTag: String): Boolean {
+            val engine = tts
+            if (!ttsReady || engine == null || text.isBlank()) return false
+            val targetLocale = try {
+                if (langTag.isNotBlank()) Locale.forLanguageTag(langTag) else Locale("id", "ID")
+            } catch (_: Exception) {
+                Locale("id", "ID")
+            }
+            return try {
+                val res = engine.setLanguage(targetLocale)
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale("id", "ID"))
+                }
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mc_tts") == TextToSpeech.SUCCESS
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun stopSpeech() {
+            try {
+                tts?.stop()
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+
+        @JavascriptInterface
+        fun syncAutoGpsPreference(enabled: Boolean) {
+            PrayerStorage.setAutoGpsEnabled(this@MainActivity, enabled)
+            NotificationHelper.schedulePeriodicLocationSync(this@MainActivity)
         }
     }
 }

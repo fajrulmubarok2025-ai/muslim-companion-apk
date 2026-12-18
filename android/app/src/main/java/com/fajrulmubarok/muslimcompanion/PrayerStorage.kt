@@ -36,6 +36,7 @@ data class StoredPrayerSchedule(
     val tahajudReminder: Boolean = false,
     val dzikirPagiPetang: Boolean = false,
     val fastingH1Reminder: Boolean = false,
+    val mustajabReminder: Boolean = false,
     val prayerSoundOverrides: Map<String, String> = emptyMap(),
     val streakDays: Int = 0,
     val weeklyDaysDone: List<Triple<String, Int, Boolean>> = emptyList(),
@@ -101,6 +102,7 @@ object PrayerStorage {
     private const val KEY_WALLPAPER_CONFIG = "lockscreen_wallpaper_config_json"
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
+    private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
 
     private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
     private val MONTHS_ID = arrayOf(
@@ -178,6 +180,46 @@ object PrayerStorage {
             .putInt(KEY_WIDGET_TASBIH_DELTA, 0)
             .remove(KEY_WEATHER_OVERRIDE)
             .apply()
+    }
+
+    fun isAutoGpsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_GPS_ENABLED, true)
+
+    fun setAutoGpsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_GPS_ENABLED, enabled)
+            .apply()
+    }
+
+    fun updateSyncedLocationTimings(
+        context: Context,
+        locationName: String,
+        lat: Double,
+        lon: Double,
+        timingsObj: JSONObject
+    ): Boolean {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_JSON, null) ?: return false
+        return try {
+            val obj = JSONObject(raw)
+            obj.put("locationName", locationName)
+            obj.put("lat", lat)
+            obj.put("lon", lon)
+            obj.put("timings", timingsObj)
+            val dateKey = todayDateKey()
+            val monthly = JSONObject()
+            monthly.put(dateKey, timingsObj)
+            obj.put("monthlyDays", monthly)
+            prefs.edit()
+                .putString(KEY_JSON, obj.toString())
+                .remove(KEY_WEATHER_OVERRIDE)
+                .apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun getCustomWallpaperFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_WALLPAPER)
@@ -398,6 +440,7 @@ object PrayerStorage {
                 tahajudReminder = extraObj?.optBoolean("tahajudReminder", false) ?: false,
                 dzikirPagiPetang = extraObj?.optBoolean("dzikirPagiPetang", false) ?: false,
                 fastingH1Reminder = extraObj?.optBoolean("fastingH1Reminder", false) ?: false,
+                mustajabReminder = extraObj?.optBoolean("mustajabReminder", false) ?: false,
                 prayerSoundOverrides = overridesMap,
                 streakDays = obj.optInt("streakDays", 0),
                 weeklyDaysDone = weeklyList,

@@ -62,6 +62,10 @@ interface AndroidBridgeApi {
   applyLockscreenWallpaperNow?: () => boolean;
   clearCustomLockscreenWallpaperPhoto?: () => void;
   consumeWidgetTasbihDelta?: () => number;
+  getLastKnownAndroidLocation?: () => string;
+  speakText?: (text: string, lang: string) => void;
+  stopSpeech?: () => void;
+  syncAutoGpsPreference?: (enabled: boolean) => void;
 }
 
 declare global {
@@ -681,3 +685,93 @@ export function openExternalUrlSafe(url: string): boolean {
     return false;
   }
 }
+
+export interface NativeAndroidLocation {
+  lat: number;
+  lon: number;
+  accuracy: number;
+  timestamp: number;
+}
+
+export function getNativeLastKnownLocation(): NativeAndroidLocation | null {
+  try {
+    if (typeof window === 'undefined' || !window.AndroidBridge?.getLastKnownAndroidLocation) {
+      return null;
+    }
+    const raw = window.AndroidBridge.getLastKnownAndroidLocation();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<NativeAndroidLocation> & { time?: number };
+    const ts =
+      typeof parsed.timestamp === 'number'
+        ? parsed.timestamp
+        : typeof parsed.time === 'number'
+          ? parsed.time
+          : Date.now();
+    if (
+      typeof parsed.lat === 'number' &&
+      Number.isFinite(parsed.lat) &&
+      typeof parsed.lon === 'number' &&
+      Number.isFinite(parsed.lon)
+    ) {
+      return {
+        lat: parsed.lat,
+        lon: parsed.lon,
+        accuracy: typeof parsed.accuracy === 'number' ? parsed.accuracy : 100,
+        timestamp: ts,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function speakArabicOrIndo(text: string, lang: 'ar-SA' | 'id-ID' = 'id-ID'): boolean {
+  const clean = text.trim();
+  if (!clean || typeof window === 'undefined') return false;
+  try {
+    if (window.AndroidBridge?.speakText) {
+      window.AndroidBridge.speakText(clean, lang);
+      return true;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = lang;
+      utter.rate = lang === 'ar-SA' ? 0.88 : 0.96;
+      const voices = window.speechSynthesis.getVoices();
+      const langPrefix = lang.slice(0, 2).toLowerCase();
+      const matched = voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      if (matched) utter.voice = matched;
+      window.speechSynthesis.speak(utter);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function stopSpeechSafe(): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.AndroidBridge?.stopSpeech?.();
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function syncNativeAutoGpsPreference(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.AndroidBridge?.syncAutoGpsPreference?.(enabled);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+

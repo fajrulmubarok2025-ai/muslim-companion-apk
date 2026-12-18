@@ -144,6 +144,44 @@ export interface ExtraReminderSettings {
   tahajudReminder: boolean;
   dzikirPagiPetang: boolean;
   fastingH1Reminder: boolean;
+  mustajabReminder: boolean;
+}
+
+export interface HomeDomicileLocation {
+  lat: number;
+  lon: number;
+  name: string;
+  updatedAt: number;
+}
+
+export interface SedekahLogEntry {
+  id: string;
+  dateKey: string;
+  type: 'subuh' | 'jumat' | 'infaq' | 'wakaf';
+  amount: number;
+  note: string;
+}
+
+export interface AmanahDebtEntry {
+  id: string;
+  direction: 'hutang' | 'piutang' | 'amanah';
+  person: string;
+  amount: number;
+  note: string;
+  dueDate?: string;
+  settled: boolean;
+  createdAt: number;
+}
+
+export interface SedekahAmanahStore {
+  monthlyTarget: number;
+  sedekahLogs: SedekahLogEntry[];
+  amanahList: AmanahDebtEntry[];
+}
+
+export interface FridayChecklistState {
+  dateKey: string;
+  doneIds: string[];
 }
 
 export interface TvChannel {
@@ -197,3 +235,4 @@ export interface IbadahHistoryEntry {
   dzikir: number;
   quranRead: number;
 }
+

@@ -295,8 +295,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const [noteDraft, setNoteDraft] = useState('');
   const [khatamDays, setKhatamDays] = useState<number>(() => {
     const saved = Number(localStorage.getItem('quranKhatamPlan') || '30');
-    return saved === 60 || saved === 90 ? saved : 30;
+    return saved === 15 || saved === 60 || saved === 90 ? saved : 30;
   });
+  const [loopRangeEnabled, setLoopRangeEnabled] = useState(false);
+  const [loopRangeStart, setLoopRangeStart] = useState(1);
+  const [loopRangeEnd, setLoopRangeEnd] = useState(10);
 
   // Independent audio playback state (survives switching between Reader and List views)
   const [playingSurah, setPlayingSurah] = useState<SurahDetail | null>(null);
@@ -663,6 +666,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       const targetIdx =
         ayatTarget > 1 ? Math.max(0, data.ayat.findIndex((x) => x.nomorAyat >= ayatTarget)) : 0;
       setVisibleLimit(Math.max(45, targetIdx + 25));
+      if (currentSurahRef.current?.nomor !== data.nomor) {
+        setLoopRangeEnabled(false);
+        setLoopRangeStart(1);
+        setLoopRangeEnd(Math.min(10, data.jumlahAyat));
+      }
       setCurrentSurah(data);
       setLoadingSurah(false);
       if (ayatTarget > 1) {
@@ -729,7 +737,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
 
     // Prefer native Android Foreground Service in APK so Murottal keeps playing with screen off
-    if (isNativeAndroidApk()) {
+    // Skip native queue when Muraja'ah custom range loop is active so web handles tight range looping cleanly
+    const isRangeLoopActive = loopRangeEnabled && currentSurahRef.current?.nomor === surah.nomor;
+    if (isNativeAndroidApk() && !isRangeLoopActive) {
       const queueItems: NativeMurottalTrackItem[] = surah.ayat
         .map((item) => ({
           url: item.audio?.[qariCode] || item.audio?.['05'] || '',
@@ -829,6 +839,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     });
   }, [
     activeJuzNum,
+    loopRangeEnabled,
     markJuzCompleted,
     onBeforePlayAudio,
     onToast,
@@ -875,6 +886,22 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
 
     const nextIdx = playingIdx + 1;
+    if (loopRangeEnabled && currentSurahRef.current?.nomor === playingSurah.nomor) {
+      const rMin = Math.max(1, Math.min(loopRangeStart, loopRangeEnd));
+      const rMax = Math.min(playingSurah.jumlahAyat, Math.max(loopRangeStart, loopRangeEnd));
+      const nextAyatNum = playingSurah.ayat[nextIdx]?.nomorAyat;
+      if (!nextAyatNum || nextAyatNum > rMax) {
+        const loopStartIdx = Math.max(
+          0,
+          playingSurah.ayat.findIndex((a) => a.nomorAyat >= rMin)
+        );
+        void playFromSurah(playingSurah, loopStartIdx, { cont: true, juzNum: null });
+        return;
+      }
+      void playFromSurah(playingSurah, nextIdx, { cont: true, juzNum: null });
+      return;
+    }
+
     if (nextIdx < playingSurah.ayat.length) {
       const nextAyat = playingSurah.ayat[nextIdx];
       if (activeJuzNum !== null && isPastJuzEnd(activeJuzNum, playingSurah.nomor, nextAyat.nomorAyat)) {
@@ -937,6 +964,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   }, [
     activeJuzNum,
     autoNext,
+    loopRangeEnabled,
+    loopRangeEnd,
+    loopRangeStart,
     markJuzCompleted,
     onToast,
     playFromSurah,
@@ -1031,6 +1061,22 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     if (!playingSurah) return;
     if (nativeMurottalActiveRef.current) {
       controlNativeMurottal('next');
+      return;
+    }
+    if (loopRangeEnabled && currentSurahRef.current?.nomor === playingSurah.nomor) {
+      const rMin = Math.max(1, Math.min(loopRangeStart, loopRangeEnd));
+      const rMax = Math.min(playingSurah.jumlahAyat, Math.max(loopRangeStart, loopRangeEnd));
+      const nextIdx = playingIdx + 1;
+      const nextAyatNum = playingSurah.ayat[nextIdx]?.nomorAyat;
+      if (!nextAyatNum || nextAyatNum > rMax) {
+        const loopStartIdx = Math.max(
+          0,
+          playingSurah.ayat.findIndex((a) => a.nomorAyat >= rMin)
+        );
+        void playFromSurah(playingSurah, loopStartIdx, { cont: true, juzNum: null });
+        return;
+      }
+      void playFromSurah(playingSurah, nextIdx, { cont: true, juzNum: null });
       return;
     }
     if (playingIdx + 1 < playingSurah.ayat.length) {
@@ -1888,35 +1934,111 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 </div>
 
                 {currentSurah && (
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="relative flex-1">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={ayahSearchQuery}
-                        onChange={(e) => setAyahSearchQuery(e.target.value)}
-                        placeholder="Cari nomor ayat atau kata terjemahan dalam surat ini..."
-                        className="w-full min-h-[38px] pl-8 pr-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
-                      />
+                  <div className="space-y-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={ayahSearchQuery}
+                          onChange={(e) => setAyahSearchQuery(e.target.value)}
+                          placeholder="Cari nomor ayat atau kata terjemahan dalam surat ini..."
+                          className="w-full min-h-[38px] pl-8 pr-3 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <form onSubmit={handleJumpToAyat} className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="number"
+                          min={1}
+                          max={currentSurah.jumlahAyat}
+                          value={jumpAyatInput}
+                          onChange={(e) => setJumpAyatInput(e.target.value)}
+                          placeholder={`Ayat 1-${currentSurah.jumlahAyat}`}
+                          aria-label="Lompat ke nomor ayat"
+                          className="w-28 min-h-[38px] px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs tabular-nums text-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[38px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                        >
+                          Lompat
+                        </button>
+                      </form>
                     </div>
-                    <form onSubmit={handleJumpToAyat} className="flex items-center gap-1.5 shrink-0">
-                      <input
-                        type="number"
-                        min={1}
-                        max={currentSurah.jumlahAyat}
-                        value={jumpAyatInput}
-                        onChange={(e) => setJumpAyatInput(e.target.value)}
-                        placeholder={`Ayat 1-${currentSurah.jumlahAyat}`}
-                        aria-label="Lompat ke nomor ayat"
-                        className="w-28 min-h-[38px] px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs tabular-nums text-slate-900 dark:text-slate-100"
-                      />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                          <Repeat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>Muraja&apos;ah Blok Ayat:</span>
+                        </span>
+                        <label className="flex items-center gap-1">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">Dari</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={currentSurah.jumlahAyat}
+                            value={loopRangeStart}
+                            onChange={(e) =>
+                              setLoopRangeStart(
+                                Math.max(1, Math.min(currentSurah.jumlahAyat, Number(e.target.value) || 1))
+                              )
+                            }
+                            aria-label="Ayat awal murajaah"
+                            className="w-16 min-h-[32px] px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs tabular-nums"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">Sampai</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={currentSurah.jumlahAyat}
+                            value={loopRangeEnd}
+                            onChange={(e) =>
+                              setLoopRangeEnd(
+                                Math.max(1, Math.min(currentSurah.jumlahAyat, Number(e.target.value) || 1))
+                              )
+                            }
+                            aria-label="Ayat akhir murajaah"
+                            className="w-16 min-h-[32px] px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs tabular-nums"
+                          />
+                        </label>
+                      </div>
                       <button
-                        type="submit"
-                        className="min-h-[38px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                        type="button"
+                        onClick={() => {
+                          if (loopRangeEnabled) {
+                            setLoopRangeEnabled(false);
+                            onToast('Loop rentang ayat Muraja’ah dimatikan');
+                            return;
+                          }
+                          const rMin = Math.max(1, Math.min(loopRangeStart, loopRangeEnd));
+                          const rMax = Math.min(
+                            currentSurah.jumlahAyat,
+                            Math.max(loopRangeStart, loopRangeEnd)
+                          );
+                          setLoopRangeStart(rMin);
+                          setLoopRangeEnd(rMax);
+                          setLoopRangeEnabled(true);
+                          setActiveJuzNum(null);
+                          const idx = Math.max(
+                            0,
+                            currentSurah.ayat.findIndex((a) => a.nomorAyat >= rMin)
+                          );
+                          void playFromSurah(currentSurah, idx, { cont: true, juzNum: null });
+                          onToast(`Memutar ulang QS. ${currentSurah.namaLatin} ayat ${rMin}–${rMax}`);
+                        }}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                          loopRangeEnabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                        }`}
                       >
-                        Lompat
+                        <Repeat className="w-3.5 h-3.5" />
+                        <span>{loopRangeEnabled ? `Aktif (${Math.min(loopRangeStart, loopRangeEnd)}–${Math.max(loopRangeStart, loopRangeEnd)}) · Matikan` : 'Putar & Ulang Blok'}</span>
                       </button>
-                    </form>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2478,7 +2600,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                       Progres Khatam: {completedJuz.length}/30 Juz ({khatamPct}%)
                     </div>
                     <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80 tabular-nums">
-                      Target {khatamDays} hari · ~{Math.ceil(604 / khatamDays)} halaman/hari (~{(30 / khatamDays).toFixed(1)} juz/hari) · Sisa {Math.max(0, 30 - completedJuz.length)} juz
+                      Target {khatamDays} hari · ~{Math.ceil(604 / khatamDays)} hal/hr (~{Math.max(1, Math.ceil(604 / (khatamDays * 5)))} hal/sholat) · Sisa {Math.max(0, 30 - completedJuz.length)} juz · Est. khatam{' '}
+                      {new Date(Date.now() + Math.max(0, Math.ceil((30 - completedJuz.length) * (khatamDays / 30))) * 86400000).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2492,6 +2618,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                       }}
                       className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
                     >
+                      <option value={15}>Rencana 15 Hari (2 Juz/hr)</option>
                       <option value={30}>Rencana 30 Hari</option>
                       <option value={60}>Rencana 60 Hari</option>
                       <option value={90}>Rencana 90 Hari</option>

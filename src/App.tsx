@@ -37,6 +37,8 @@ import type {
   DailyIbadahState,
   ExtraReminderSettings,
   FavoriteCityPreset,
+  FridayChecklistState,
+  HomeDomicileLocation,
   LockscreenWallpaperConfig,
   LockscreenWisdomConfig,
   PrayerSoundChoice,
@@ -45,6 +47,7 @@ import type {
   PushNotificationEntry,
   QadhaPuasaTracker,
   SavedLocation,
+  SedekahAmanahStore,
   SunnahIbadahKey,
   TabId,
   TasbihSoundStyle,
@@ -85,13 +88,16 @@ import {
   setNativeVolumeDzikir,
   stopNativeAdzanAudio,
   syncNativeAndroidSchedule,
+  syncNativeAutoGpsPreference,
   syncNativeLockscreenWallpaper,
   syncNativeLockscreenWisdom,
 } from './utils/notifications';
 import {
+  computeGeoDistanceKm,
   detectLocationByIp,
   getAccuratePosition,
   getIndonesiaTimezone,
+  getQuickPosition,
   type ResolvedIpLocation,
   resolveGpsLocation,
 } from './utils/indonesiaLocation';
@@ -116,20 +122,26 @@ import {
   loadCustomLockscreenPhoto,
   loadDailyIbadah,
   loadFavoriteCities,
+  loadFridayChecklist,
+  loadHomeDomicile,
   loadLockscreenWallpaperConfig,
   loadPushHistory,
   loadQadhaPuasa,
   loadSavedAdzanFile,
+  loadSedekahAmanah,
   markBackupExported,
   restoreAppBackupJson,
   saveCustomAdzanFile,
   saveCustomLockscreenPhoto,
   saveDailyIbadah,
   saveFavoriteCities,
+  saveFridayChecklist,
+  saveHomeDomicile,
   saveLockscreenWallpaperConfig,
   saveMonthlyScheduleCache,
   savePushHistory,
   saveQadhaPuasa,
+  saveSedekahAmanah,
 } from './utils/storage';
 import {
   type WeatherInfo,
@@ -193,6 +205,7 @@ export default function App() {
   const [locationName, setLocationName] = useState('Memuat lokasi...');
   const [regionTimezoneLabel, setRegionTimezoneLabel] = useState<string>(() => getTimezoneLabel());
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [autoGpsEnabled, setAutoGpsEnabled] = useState(() => localStorage.getItem('autoGpsEnabled') !== 'false');
   const [sourceNote, setSourceNote] = useState(
     'Sumber: Kemenag RI (myQuran API) & AlAdhan API. Cache otomatis 1 bulan penuh untuk mode offline.'
   );
@@ -258,6 +271,12 @@ export default function App() {
   const [simpleHomeMode, setSimpleHomeMode] = useState(() => localStorage.getItem('simpleHomeMode') === 'true');
   const [qadhaTracker, setQadhaTracker] = useState<QadhaPuasaTracker>(() => loadQadhaPuasa());
   const [favoriteCities, setFavoriteCities] = useState<FavoriteCityPreset[]>(() => loadFavoriteCities());
+  const [domicile, setDomicile] = useState<HomeDomicileLocation | null>(() => loadHomeDomicile());
+  const [safarPreview, setSafarPreview] = useState(false);
+  const [sedekahAmanah, setSedekahAmanah] = useState<SedekahAmanahStore>(() => loadSedekahAmanah());
+  const [fridayChecklist, setFridayChecklist] = useState<FridayChecklistState>(() =>
+    loadFridayChecklist(formatDateKey(new Date()))
+  );
 
   // Notifications & Audio
   const [alarmsEnabled, setAlarmsEnabled] = useState(() => localStorage.getItem('alarmsEnabled') === 'true');
@@ -308,6 +327,7 @@ export default function App() {
       tahajudReminder: false,
       dzikirPagiPetang: false,
       fastingH1Reminder: false,
+      mustajabReminder: true,
     };
     try {
       const raw = localStorage.getItem('extraRemindersConfig');
@@ -319,6 +339,7 @@ export default function App() {
         tahajudReminder: Boolean(parsed.tahajudReminder),
         dzikirPagiPetang: Boolean(parsed.dzikirPagiPetang),
         fastingH1Reminder: Boolean(parsed.fastingH1Reminder),
+        mustajabReminder: parsed.mustajabReminder ?? true,
       };
     } catch {
       return defaults;
@@ -388,6 +409,13 @@ export default function App() {
   dzikirAudioCueRef.current = dzikirAudioCue;
   tasbihSoundStyleRef.current = tasbihSoundStyle;
   dzikirSensitivityRef.current = dzikirSensitivity;
+
+  const autoGpsEnabledRef = useRef(autoGpsEnabled);
+  autoGpsEnabledRef.current = autoGpsEnabled;
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+  const lastAutoGpsCheckRef = useRef(0);
+  const autoGpsBusyRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -1020,17 +1048,84 @@ export default function App() {
     [loadByCoords, loadByKemenagCity]
   );
 
+  const resolveAndApplyGpsPosition = useCallback(
+    async (
+      latitude: number,
+      longitude: number,
+      opts?: { toastMessagePrefix?: string }
+    ) => {
+      const resolved = await resolveGpsLocation(latitude, longitude);
+      if (resolved.tzInfo) setRegionTimezoneLabel(resolved.tzInfo.label);
+      if (resolved.kemenagCity) {
+        await loadByKemenagCity(resolved.kemenagCity.id, resolved.displayName, latitude, longitude);
+      } else {
+        await loadByCoords(latitude, longitude, resolved.displayName, true, resolved.tzInfo?.tz);
+      }
+      if (opts?.toastMessagePrefix) {
+        showToast(`${opts.toastMessagePrefix}: ${resolved.displayName}`);
+      }
+      return resolved;
+    },
+    [loadByCoords, loadByKemenagCity, showToast]
+  );
+
+  const checkAndSyncAutoGps = useCallback(
+    async (opts?: { force?: boolean; showChangeToast?: boolean; wasIpOrApprox?: boolean }) => {
+      const force = Boolean(opts?.force);
+      if (!force && !autoGpsEnabledRef.current) return;
+      const nowMs = Date.now();
+      if (!force && (autoGpsBusyRef.current || nowMs - lastAutoGpsCheckRef.current < 35000)) {
+        return;
+      }
+      autoGpsBusyRef.current = true;
+      lastAutoGpsCheckRef.current = nowMs;
+      try {
+        const pos = await getQuickPosition();
+        if (!pos) return;
+        if (!force && !autoGpsEnabledRef.current) return;
+        const { latitude, longitude } = pos.coords;
+        const distKm = computeGeoDistanceKm(
+          coordsRef.current.lat,
+          coordsRef.current.lon,
+          latitude,
+          longitude
+        );
+        if (force || opts?.wasIpOrApprox || coordsRef.current.isApprox || distKm >= 2.5) {
+          await resolveAndApplyGpsPosition(latitude, longitude, {
+            toastMessagePrefix: opts?.showChangeToast ? 'Lokasi otomatis diperbarui' : undefined,
+          });
+        }
+      } catch {
+        // silent background GPS check
+      } finally {
+        autoGpsBusyRef.current = false;
+      }
+    },
+    [resolveAndApplyGpsPosition]
+  );
+
   const initLocation = useCallback(async () => {
     try {
       const raw = localStorage.getItem('savedLocation');
       if (raw) {
         const loc = JSON.parse(raw) as SavedLocation;
+        const wasIpOrApprox = Boolean(loc.isApprox) || /\(IP Otomatis\)/i.test(loc.name || '');
         if (loc.mode === 'kemenag' && loc.cityId) {
+          if (loc.lat != null && loc.lon != null) {
+            coordsRef.current = { lat: loc.lat, lon: loc.lon, isApprox: Boolean(loc.isApprox) };
+          }
           loadByKemenagCity(loc.cityId, loc.name, loc.lat, loc.lon);
+          if (autoGpsEnabledRef.current) {
+            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox });
+          }
           return;
         }
         if (loc.mode === 'coords' && loc.lat != null && loc.lon != null) {
+          coordsRef.current = { lat: loc.lat, lon: loc.lon, isApprox: Boolean(loc.isApprox) };
           loadByCoords(loc.lat, loc.lon, loc.name);
+          if (autoGpsEnabledRef.current) {
+            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox });
+          }
           return;
         }
       }
@@ -1052,7 +1147,7 @@ export default function App() {
       permState = 'unsupported';
     }
 
-    if (permState === 'denied' || !navigator.geolocation) {
+    if (permState === 'denied' || (!navigator.geolocation && !isNativeAndroidApk())) {
       const ipLoc = await ipPromise;
       if (ipLoc) {
         await applyIpLocation(ipLoc);
@@ -1066,14 +1161,7 @@ export default function App() {
     if (permState === 'granted') {
       try {
         const pos = await getAccuratePosition();
-        const { latitude, longitude } = pos.coords;
-        const resolved = await resolveGpsLocation(latitude, longitude);
-        if (resolved.tzInfo) setRegionTimezoneLabel(resolved.tzInfo.label);
-        if (resolved.kemenagCity) {
-          await loadByKemenagCity(resolved.kemenagCity.id, resolved.displayName, latitude, longitude);
-        } else {
-          await loadByCoords(latitude, longitude, resolved.displayName, true, resolved.tzInfo?.tz);
-        }
+        await resolveAndApplyGpsPosition(pos.coords.latitude, pos.coords.longitude);
         return;
       } catch {
         const ipLoc = await ipPromise;
@@ -1092,35 +1180,30 @@ export default function App() {
     let gpsResolved = false;
     let ipApplied = false;
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        gpsResolved = true;
-        const { latitude, longitude } = pos.coords;
-        const resolved = await resolveGpsLocation(latitude, longitude);
-        if (resolved.tzInfo) setRegionTimezoneLabel(resolved.tzInfo.label);
-        if (resolved.kemenagCity) {
-          await loadByKemenagCity(resolved.kemenagCity.id, resolved.displayName, latitude, longitude);
-        } else {
-          await loadByCoords(latitude, longitude, resolved.displayName, true, resolved.tzInfo?.tz);
-        }
-      },
-      async (err) => {
-        const ipLoc = await ipPromise;
-        if (ipLoc) {
-          if (!ipApplied) {
-            ipApplied = true;
-            await applyIpLocation(ipLoc);
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          gpsResolved = true;
+          await resolveAndApplyGpsPosition(pos.coords.latitude, pos.coords.longitude);
+        },
+        async (err) => {
+          const ipLoc = await ipPromise;
+          if (ipLoc) {
+            if (!ipApplied) {
+              ipApplied = true;
+              await applyIpLocation(ipLoc);
+            }
+            if (err.code === err.PERMISSION_DENIED) {
+              showToast(`Akses GPS ditolak. Lokasi otomatis IP: ${ipLoc.displayName}`);
+            }
+          } else if (!ipApplied) {
+            const first = PRESET_CITIES[0];
+            await loadPreset(first.value, first.kemenag, first.label);
           }
-          if (err.code === err.PERMISSION_DENIED) {
-            showToast(`Akses GPS ditolak. Lokasi otomatis IP: ${ipLoc.displayName}`);
-          }
-        } else if (!ipApplied) {
-          const first = PRESET_CITIES[0];
-          await loadPreset(first.value, first.kemenag, first.label);
-        }
-      },
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
-    );
+        },
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+      );
+    }
 
     const ipLoc = await ipPromise;
     if (!gpsResolved && ipLoc) {
@@ -1130,11 +1213,95 @@ export default function App() {
       const first = PRESET_CITIES[0];
       await loadPreset(first.value, first.kemenag, first.label);
     }
-  }, [applyIpLocation, loadByCoords, loadByKemenagCity, loadPreset, showToast]);
+  }, [
+    applyIpLocation,
+    checkAndSyncAutoGps,
+    loadByCoords,
+    loadByKemenagCity,
+    loadPreset,
+    resolveAndApplyGpsPosition,
+    showToast,
+  ]);
 
   useEffect(() => {
     initLocation();
   }, [initLocation]);
+
+  // Continuous background & travel GPS tracking (auto-updates when moving >= 2.5 km across kecamatan/kota)
+  useEffect(() => {
+    if (!autoGpsEnabled) return;
+
+    let watchId: number | null = null;
+    let cancelled = false;
+
+    const startWatcherIfPermitted = async () => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+      let shouldWatch = isNativeAndroidApk();
+      if (!shouldWatch && navigator.permissions?.query) {
+        try {
+          const status = await navigator.permissions.query({ name: 'geolocation' });
+          if (status.state === 'granted') shouldWatch = true;
+        } catch {
+          // ignore
+        }
+      }
+      if (!shouldWatch || cancelled || !autoGpsEnabledRef.current) return;
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (!autoGpsEnabledRef.current || autoGpsBusyRef.current) return;
+          const nowMs = Date.now();
+          if (nowMs - lastAutoGpsCheckRef.current < 35000) return;
+          const { latitude, longitude } = pos.coords;
+          const distKm = computeGeoDistanceKm(
+            coordsRef.current.lat,
+            coordsRef.current.lon,
+            latitude,
+            longitude
+          );
+          if (coordsRef.current.isApprox || distKm >= 2.5) {
+            lastAutoGpsCheckRef.current = nowMs;
+            autoGpsBusyRef.current = true;
+            resolveAndApplyGpsPosition(latitude, longitude, {
+              toastMessagePrefix: 'Lokasi otomatis diperbarui',
+            }).finally(() => {
+              autoGpsBusyRef.current = false;
+            });
+          }
+        },
+        () => {
+          // ignore passive watch failures
+        },
+        { enableHighAccuracy: false, maximumAge: 60000, timeout: 15000 }
+      );
+    };
+
+    startWatcherIfPermitted();
+
+    const onTravelResumeCheck = () => {
+      if (document.visibilityState === 'hidden') return;
+      void checkAndSyncAutoGps({ showChangeToast: true });
+    };
+    const onAndroidLocationGranted = () => {
+      void checkAndSyncAutoGps({ force: true, showChangeToast: true });
+    };
+
+    document.addEventListener('visibilitychange', onTravelResumeCheck);
+    window.addEventListener('focus', onTravelResumeCheck);
+    window.addEventListener('androidAppResumed', onTravelResumeCheck);
+    window.addEventListener('androidLocationGranted', onAndroidLocationGranted);
+
+    return () => {
+      cancelled = true;
+      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+      document.removeEventListener('visibilitychange', onTravelResumeCheck);
+      window.removeEventListener('focus', onTravelResumeCheck);
+      window.removeEventListener('androidAppResumed', onTravelResumeCheck);
+      window.removeEventListener('androidLocationGranted', onAndroidLocationGranted);
+    };
+  }, [autoGpsEnabled, checkAndSyncAutoGps, resolveAndApplyGpsPosition]);
 
   // Live weather sync when coordinates change
   useEffect(() => {
@@ -1189,7 +1356,8 @@ export default function App() {
         extraReminders.dhuhaReminder ||
         extraReminders.tahajudReminder ||
         extraReminders.dzikirPagiPetang ||
-        extraReminders.fastingH1Reminder;
+        extraReminders.fastingH1Reminder ||
+        extraReminders.mustajabReminder;
       if (!alarmsEnabled && !anyExtraEnabled) return;
 
       const todayKey = formatDateKey(currentNow);
@@ -1356,6 +1524,25 @@ export default function App() {
           }
         }
       }
+
+      if (extraReminders.mustajabReminder && currentNow.getDay() === 5 && isValidHHMM(timings.Maghrib)) {
+        const mustajabSec = Math.max(0, toSec(timings.Maghrib) - 3600);
+        const mustajabId = `${todayKey}:extra:mustajabJumat`;
+        if (
+          nowSec >= mustajabSec &&
+          nowSec <= mustajabSec + 120 &&
+          !firedNotificationsRef.current.has(mustajabId)
+        ) {
+          markFired(todayKey, mustajabId);
+          pushAndRecord(
+            "Waktu Mustajab Doa (Ba'da Ashar Jumat)",
+            `1 jam menuju Maghrib (${timings.Maghrib}). Perbanyak doa terbaik karena termasuk waktu mustajab hari Jumat.`,
+            'system',
+            mustajabId
+          );
+          if (webSoundMode !== 'silent') playGentleChime(adzanVolume);
+        }
+      }
     };
 
     const evaluateTick = () => {
@@ -1367,6 +1554,7 @@ export default function App() {
         currentScheduleDateRef.current = key;
         firedNotificationsRef.current.clear();
         setDailyIbadah(loadDailyIbadah());
+        setFridayChecklist(loadFridayChecklist(key));
         initLocation();
       }
       checkAlarms(currentNow);
@@ -1483,6 +1671,10 @@ export default function App() {
   useEffect(() => {
     syncNativeLockscreenWisdom(wisdomConfig);
   }, [wisdomConfig]);
+
+  useEffect(() => {
+    syncNativeAutoGpsPreference(autoGpsEnabled);
+  }, [autoGpsEnabled]);
 
   useEffect(() => {
     syncNativeLockscreenWallpaper(lockscreenWallpaper, customLockscreenPhoto);
@@ -1895,8 +2087,18 @@ export default function App() {
     };
   }, [dzikirMotionEnabled, dzikirVolumeEnabled]);
 
+  const disableAutoGpsForManualSelection = useCallback(() => {
+    setAutoGpsEnabled(false);
+    autoGpsEnabledRef.current = false;
+    localStorage.setItem('autoGpsEnabled', 'false');
+  }, []);
+
   const handleUseGps = useCallback(async () => {
     getAudioCtx();
+    setAutoGpsEnabled(true);
+    autoGpsEnabledRef.current = true;
+    localStorage.setItem('autoGpsEnabled', 'true');
+    syncNativeAutoGpsPreference(true);
     setGpsLoading(true);
     try {
       const pos = await getAccuratePosition((statusMsg) => {
@@ -1904,16 +2106,8 @@ export default function App() {
       });
       const { latitude, longitude } = pos.coords;
       setLocationName('Mengidentifikasi wilayah Indonesia...');
-      const resolved = await resolveGpsLocation(latitude, longitude);
-      if (resolved.tzInfo) {
-        setRegionTimezoneLabel(resolved.tzInfo.label);
-      }
-
-      if (resolved.kemenagCity) {
-        await loadByKemenagCity(resolved.kemenagCity.id, resolved.displayName, latitude, longitude);
-      } else {
-        await loadByCoords(latitude, longitude, resolved.displayName, true, resolved.tzInfo?.tz);
-      }
+      lastAutoGpsCheckRef.current = Date.now();
+      const resolved = await resolveAndApplyGpsPosition(latitude, longitude);
       showToast(`Lokasi GPS diperbarui: ${resolved.displayName}`);
     } catch (err) {
       const gpsCode = (err as { gpsCode?: string })?.gpsCode;
@@ -1934,7 +2128,23 @@ export default function App() {
     } finally {
       setGpsLoading(false);
     }
-  }, [applyIpLocation, initLocation, loadByCoords, loadByKemenagCity, showToast]);
+  }, [applyIpLocation, initLocation, resolveAndApplyGpsPosition, showToast]);
+
+  const handleToggleAutoGps = useCallback(
+    (val: boolean) => {
+      setAutoGpsEnabled(val);
+      autoGpsEnabledRef.current = val;
+      localStorage.setItem('autoGpsEnabled', String(val));
+      syncNativeAutoGpsPreference(val);
+      if (val) {
+        showToast('GPS Otomatis diaktifkan. Mendeteksi lokasi terkini...');
+        void handleUseGps();
+      } else {
+        showToast('GPS Otomatis dimatikan (mengikuti kota pilihan manual).');
+      }
+    },
+    [handleUseGps, showToast]
+  );
 
   const handleToggleAlarms = useCallback(async (val: boolean) => {
     if (val) {
@@ -2233,15 +2443,16 @@ export default function App() {
 
   const handleSelectFavoriteCity = useCallback(
     (city: FavoriteCityPreset) => {
+      disableAutoGpsForManualSelection();
       const loc = city.location;
       if (loc.mode === 'kemenag' && loc.cityId) {
         loadByKemenagCity(loc.cityId, loc.name || city.label, loc.lat, loc.lon);
       } else if (loc.lat != null && loc.lon != null) {
         loadByCoords(loc.lat, loc.lon, loc.name || city.label, true);
       }
-      showToast(`Lokasi beralih ke ${city.label}`);
+      showToast(`Lokasi beralih ke ${city.label} (Mode Manual)`);
     },
-    [loadByCoords, loadByKemenagCity, showToast]
+    [disableAutoGpsForManualSelection, loadByCoords, loadByKemenagCity, showToast]
   );
 
   const handleRemoveFavoriteCity = useCallback(
@@ -2261,6 +2472,45 @@ export default function App() {
     saveQadhaPuasa(next);
   }, []);
 
+  const handleSetDomicileCurrent = useCallback(() => {
+    const cleanName = locationName.replace(/\s*\((Offline|Cache)\)$/i, '').trim() || 'Kota Domisili';
+    const next: HomeDomicileLocation = {
+      name: cleanName,
+      lat: coords.lat,
+      lon: coords.lon,
+      updatedAt: Date.now(),
+    };
+    setDomicile(next);
+    saveHomeDomicile(next);
+    showToast(`Kota domisili disimpan: ${cleanName}`);
+  }, [coords.lat, coords.lon, locationName, showToast]);
+
+  const handleClearDomicile = useCallback(() => {
+    setDomicile(null);
+    setSafarPreview(false);
+    saveHomeDomicile(null);
+    showToast('Kota domisili dihapus');
+  }, [showToast]);
+
+  const handleToggleFridayItem = useCallback((id: string) => {
+    const todayKey = formatDateKey(new Date());
+    setFridayChecklist((prev) => {
+      const baseIds = prev.dateKey === todayKey ? prev.doneIds : [];
+      const exists = baseIds.includes(id);
+      const next: FridayChecklistState = {
+        dateKey: todayKey,
+        doneIds: exists ? baseIds.filter((x) => x !== id) : [...baseIds, id],
+      };
+      saveFridayChecklist(next);
+      return next;
+    });
+  }, []);
+
+  const handleUpdateSedekahAmanah = useCallback((next: SedekahAmanahStore) => {
+    setSedekahAmanah(next);
+    saveSedekahAmanah(next);
+  }, []);
+
   const handleChangeAdzanVolume = useCallback((vol: number) => {
     const clamped = Math.min(1, Math.max(0.1, Number(vol.toFixed(2))));
     setAdzanVolume(clamped);
@@ -2269,13 +2519,26 @@ export default function App() {
       adzanAudioRef.current.volume = clamped;
     }
   }, []);
+  const handleSelectPreset = useCallback(
+    (value: string, kemenagQuery: string, label: string) => {
+      disableAutoGpsForManualSelection();
+      void loadPreset(value, kemenagQuery, label);
+    },
+    [disableAutoGpsForManualSelection, loadPreset]
+  );
   const handleSelectKemenagCity = useCallback(
-    (id: string, name: string) => loadByKemenagCity(id, name, null, null),
-    [loadByKemenagCity]
+    (id: string, name: string) => {
+      disableAutoGpsForManualSelection();
+      loadByKemenagCity(id, name, null, null);
+    },
+    [disableAutoGpsForManualSelection, loadByKemenagCity]
   );
   const handleSelectCoords = useCallback(
-    (lat: number, lon: number, name: string) => loadByCoords(lat, lon, name, true),
-    [loadByCoords]
+    (lat: number, lon: number, name: string) => {
+      disableAutoGpsForManualSelection();
+      loadByCoords(lat, lon, name, true);
+    },
+    [disableAutoGpsForManualSelection, loadByCoords]
   );
 
   const handlePickAdzanFile = useCallback(
@@ -2781,6 +3044,8 @@ export default function App() {
                   lon={coords.lon}
                   regionTimezoneLabel={regionTimezoneLabel}
                   gpsLoading={gpsLoading}
+                  autoGpsEnabled={autoGpsEnabled}
+                  onToggleAutoGps={handleToggleAutoGps}
                   sourceNote={sourceNote}
                   timings={timings}
                   monthlyScheduleDays={monthlyScheduleDays}
@@ -2810,7 +3075,7 @@ export default function App() {
                     localStorage.setItem('simpleHomeMode', String(val));
                     showToast(val ? 'Mode Sederhana diaktifkan' : 'Tampilan lengkap dikembalikan');
                   }}
-                  onSelectPreset={loadPreset}
+                  onSelectPreset={handleSelectPreset}
                   onUseGps={handleUseGps}
                   onSelectKemenagCity={handleSelectKemenagCity}
                   onSelectCoords={handleSelectCoords}
@@ -2826,6 +3091,16 @@ export default function App() {
                   daysSinceBackup={daysSinceBackup}
                   onCopySyncCode={handleCopySyncCode}
                   onRestoreSyncText={handleRestoreSyncText}
+                  domicile={domicile}
+                  onSetDomicileCurrent={handleSetDomicileCurrent}
+                  onClearDomicile={handleClearDomicile}
+                  safarPreview={safarPreview}
+                  onToggleSafarPreview={setSafarPreview}
+                  weather={weather}
+                  isFastingDay={derived.todayFast.length > 0 && !derived.afterMaghrib}
+                  fridayChecklist={fridayChecklist}
+                  onToggleFridayItem={handleToggleFridayItem}
+                  onOpenSurahFromSholat={handleOpenWisdomSurah}
                   onToast={showToast}
                 />
               </div>
@@ -2866,6 +3141,7 @@ export default function App() {
                 setHijriOffset(v);
                 localStorage.setItem('hijriOffset', String(v));
               }}
+              dailyIbadah={dailyIbadah}
             />
           )}
 
@@ -2930,6 +3206,9 @@ export default function App() {
                 setDzikirSensitivity(val);
                 localStorage.setItem('dzikirSensitivity', val);
               }}
+              onOpenSurah={handleOpenWisdomSurah}
+              sedekahAmanah={sedekahAmanah}
+              onUpdateSedekahAmanah={handleUpdateSedekahAmanah}
               onToast={showToast}
             />
           )}

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import type { DailyIbadahState } from '../types/app';
+import { getMonthlyIbadahStats } from '../utils/storage';
 import {
   DAYS_ID,
   HIJRI_MONTHS,
@@ -16,11 +18,13 @@ import {
 interface KalenderPanelProps {
   hijriOffset: number;
   onChangeHijriOffset: (nextOffset: number) => void;
+  dailyIbadah?: DailyIbadahState;
 }
 
 export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
   hijriOffset,
   onChangeHijriOffset,
+  dailyIbadah,
 }) => {
   const [today, setToday] = useState(() => new Date());
   const todayKey = useMemo(() => formatDateKey(today), [today]);
@@ -174,6 +178,16 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
 
   const selHol = selectedObj ? selectedObj.hol : null;
   const selStatus = selectedObj ? selectedObj.st : null;
+
+  const heatmapYear = selectedObj ? selectedObj.date.getFullYear() : viewGregYear;
+  const heatmapMonth = selectedObj ? selectedObj.date.getMonth() : viewGregMonth;
+  const monthlyHeatmap = useMemo(
+    () =>
+      dailyIbadah
+        ? getMonthlyIbadahStats(dailyIbadah, heatmapYear, heatmapMonth)
+        : null,
+    [dailyIbadah, heatmapYear, heatmapMonth]
+  );
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs">
@@ -658,6 +672,77 @@ export const KalenderPanel: React.FC<KalenderPanelProps> = React.memo(({
               );
             })()}
           </div>
+
+          {/* Monthly Worship Heatmap */}
+          {monthlyHeatmap && (
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    Heatmap Ibadah ({MASEHI_MONTHS[heatmapMonth]} {heatmapYear})
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {monthlyHeatmap.perfectDays} hr penuh 5/5
+                </span>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1">
+                {Array.from({
+                  length: new Date(heatmapYear, heatmapMonth, 1).getDay(),
+                }).map((_, idx) => (
+                  <div key={`hm-emp-${idx}`} className="h-7" />
+                ))}
+                {monthlyHeatmap.days.map((d) => {
+                  const tone =
+                    d.wajibCount === 0
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                      : d.wajibCount === 1
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                        : d.wajibCount === 2
+                          ? 'bg-emerald-200 dark:bg-emerald-900/70 text-emerald-900 dark:text-emerald-200'
+                          : d.wajibCount <= 4
+                            ? 'bg-emerald-400 dark:bg-emerald-700 text-white'
+                            : 'bg-emerald-600 dark:bg-emerald-500 text-white';
+                  return (
+                    <button
+                      key={d.dateKey}
+                      type="button"
+                      onClick={() => setSelectedDateKey(d.dateKey)}
+                      title={`${d.dayNum} ${MASEHI_MONTHS[heatmapMonth]}: ${d.wajibCount}/5 Wajib${d.sunnahCount > 0 ? `, ${d.sunnahCount} Sunnah` : ''}`}
+                      className={`h-7 rounded-md text-[10px] font-bold tabular-nums flex items-center justify-center ${tone} ${
+                        selectedObj?.key === d.dateKey ? 'ring-2 ring-amber-500' : ''
+                      }`}
+                    >
+                      {d.dayNum}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                  <div className="text-slate-500 dark:text-slate-400">Sholat Wajib</div>
+                  <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    {monthlyHeatmap.totalWajibDone}/{monthlyHeatmap.totalWajibPossible}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                  <div className="text-slate-500 dark:text-slate-400">Sunnah &amp; Dzikir</div>
+                  <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    {monthlyHeatmap.totalSunnah} · {monthlyHeatmap.totalDzikir}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                  <div className="text-slate-500 dark:text-slate-400">Tilawah</div>
+                  <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    {monthlyHeatmap.totalQuranRead} sesi
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

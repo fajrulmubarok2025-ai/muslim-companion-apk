@@ -566,6 +566,33 @@ object NotificationHelper {
             )
         }
 
+        // Friday Ba'da Ashar Mustajab Doa reminder (~1 hour before Maghrib)
+        if (schedule.mustajabReminder) {
+            PrayerStorage.addMinutesToHHMM(schedule.maghrib, -60)?.let { mh ->
+                val calFri = Calendar.getInstance().apply {
+                    set(Calendar.DAY_OF_WEEK, Calendar.FRIDAY)
+                    val parts = mh.split(":")
+                    set(Calendar.HOUR_OF_DAY, parts[0].toIntOrNull() ?: 16)
+                    set(Calendar.MINUTE, parts[1].toIntOrNull() ?: 45)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (timeInMillis <= now + 5_000L) {
+                        add(Calendar.WEEK_OF_YEAR, 1)
+                    }
+                }
+                scheduleSingleAlarm(
+                    context = context,
+                    am = am,
+                    requestCode = 144,
+                    triggerAt = calFri.timeInMillis,
+                    title = "Waktu Mustajab Doa (Ba'da Ashar Jumat)",
+                    body = "1 jam menuju Maghrib (${schedule.maghrib}). Perbanyak doa terbaik di penghujung hari Jumat.",
+                    category = "reminder",
+                    isSubuh = false
+                )
+            }
+        }
+
         // Midnight rollover refresh (00:05 next day) so widget dates & cached month timings update cleanly
         val cal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)
@@ -586,6 +613,42 @@ object NotificationHelper {
         )
 
         schedulePeriodicWidgetSync(context, am)
+        schedulePeriodicLocationSync(context, am)
+    }
+
+    fun schedulePeriodicLocationSync(context: Context, alarmMgr: AlarmManager? = null) {
+        val am = alarmMgr ?: (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+        val locIntent = Intent(context, LocationSyncReceiver::class.java)
+        val enabled = PrayerStorage.isAutoGpsEnabled(context)
+        if (!enabled) {
+            val existingPi = PendingIntent.getBroadcast(
+                context,
+                133,
+                locIntent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (existingPi != null) {
+                am.cancel(existingPi)
+                existingPi.cancel()
+            }
+            return
+        }
+        val locPi = PendingIntent.getBroadcast(
+            context,
+            133,
+            locIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            am.setInexactRepeating(
+                AlarmManager.RTC,
+                System.currentTimeMillis() + AlarmManager.INTERVAL_HOUR * 2,
+                AlarmManager.INTERVAL_HOUR * 2,
+                locPi
+            )
+        } catch (_: Exception) {
+            // ignore
+        }
     }
 
     fun schedulePeriodicWidgetSync(context: Context, alarmMgr: AlarmManager? = null) {

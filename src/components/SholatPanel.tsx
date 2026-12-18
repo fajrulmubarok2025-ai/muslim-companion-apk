@@ -1,19 +1,24 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
+  BookOpen,
   CalendarDays,
+  Check,
   ChevronDown,
+  Compass,
   Copy,
   Download,
   ExternalLink,
   FolderOpen,
   Loader2,
   LocateFixed,
+  Luggage,
   MapPin,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Upload,
   Volume2,
@@ -25,21 +30,26 @@ import type {
   AppAccentTheme,
   AppFontScale,
   FavoriteCityPreset,
+  FridayChecklistState,
+  HomeDomicileLocation,
   PrayerKey,
   PrayerSoundChoice,
   PrayerSoundOverrides,
   PrayerTimings,
   WajibPrayerKey,
 } from '../types/app';
-import { fetchAllKemenagCities } from '../utils/indonesiaLocation';
+import { computeGeoDistanceKm, fetchAllKemenagCities } from '../utils/indonesiaLocation';
 import {
   copyTextSafe,
   getNativeAppVersionInfo,
   isNativeAndroidApk,
   openExternalUrlSafe,
   setNativeAdzanPickTarget,
+  speakArabicOrIndo,
 } from '../utils/notifications';
 import { PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
+import type { WeatherInfo } from '../utils/weather';
+import { CONTEXTUAL_DOAS, FRIDAY_SUNNAH_ITEMS, SAFAR_FIQH_SUMMARY } from '../data/hajjUmrahGuides';
 
 export const PRESET_CITIES = [
   { value: '-2.6833,111.6167', kemenag: 'kotawaringin barat', label: 'Kab. Kotawaringin Barat (Pangkalan Bun)' },
@@ -76,6 +86,8 @@ interface SholatPanelProps {
   lon?: number;
   regionTimezoneLabel?: string;
   gpsLoading?: boolean;
+  autoGpsEnabled?: boolean;
+  onToggleAutoGps?: (val: boolean) => void;
   sourceNote: string;
   timings: PrayerTimings | null;
   monthlyScheduleDays?: Array<{ dateKey: string; timings: PrayerTimings }>;
@@ -117,6 +129,16 @@ interface SholatPanelProps {
   daysSinceBackup?: number | null;
   onCopySyncCode?: () => void;
   onRestoreSyncText?: (rawText: string) => void;
+  domicile?: HomeDomicileLocation | null;
+  onSetDomicileCurrent?: () => void;
+  onClearDomicile?: () => void;
+  safarPreview?: boolean;
+  onToggleSafarPreview?: (val: boolean) => void;
+  weather?: WeatherInfo | null;
+  isFastingDay?: boolean;
+  fridayChecklist?: FridayChecklistState;
+  onToggleFridayItem?: (id: string) => void;
+  onOpenSurahFromSholat?: (surahNum: number, ayatNum?: number) => void;
   onToast: (msg: string) => void;
 }
 
@@ -126,6 +148,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   lon,
   regionTimezoneLabel,
   gpsLoading = false,
+  autoGpsEnabled = true,
+  onToggleAutoGps,
   sourceNote,
   timings,
   monthlyScheduleDays = [],
@@ -167,6 +191,16 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   daysSinceBackup = null,
   onCopySyncCode,
   onRestoreSyncText,
+  domicile = null,
+  onSetDomicileCurrent,
+  onClearDomicile,
+  safarPreview = false,
+  onToggleSafarPreview,
+  weather = null,
+  isFastingDay = false,
+  fridayChecklist,
+  onToggleFridayItem,
+  onOpenSurahFromSholat,
   onToast,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -179,6 +213,9 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [syncPanelOpen, setSyncPanelOpen] = useState(false);
   const [syncCodeDraft, setSyncCodeDraft] = useState('');
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
+  const [safarExpanded, setSafarExpanded] = useState(false);
+  const [fridayManualOpen, setFridayManualOpen] = useState(false);
+  const [doaOffset, setDoaOffset] = useState(0);
   const [githubRepo, setGithubRepo] = useState(() => localStorage.getItem('githubUpdateRepo') || '');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<{
@@ -376,6 +413,57 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
     openExternalUrlSafe(url);
   };
 
+  const safarDistanceKm =
+    domicile && lat != null && lon != null ? computeGeoDistanceKm(domicile.lat, domicile.lon, lat, lon) : null;
+  const isSafarActive = Boolean(safarPreview || (safarDistanceKm !== null && safarDistanceKm >= 81));
+
+  const nowDate = new Date();
+  const nowHour = nowDate.getHours();
+  const dow = nowDate.getDay();
+  const isFridayWindow = (dow === 4 && nowHour >= 18) || (dow === 5 && nowHour < 15);
+  const showFridayCard = isFridayWindow || fridayManualOpen;
+
+  let khutbahCountdownText = '';
+  if (dow === 5 && timings?.Dhuhr) {
+    const [dh, dm] = timings.Dhuhr.split(':').map(Number);
+    if (Number.isFinite(dh) && Number.isFinite(dm)) {
+      const targetMins = dh * 60 + dm;
+      const nowMins = nowHour * 60 + nowDate.getMinutes();
+      const diffMins = targetMins - nowMins;
+      if (diffMins > 0 && diffMins <= 360) {
+        const hrs = Math.floor(diffMins / 60);
+        const mins = diffMins % 60;
+        khutbahCountdownText = hrs > 0 ? `${hrs}j ${mins}m menuju Khutbah (${timings.Dhuhr})` : `${mins}m menuju Khutbah (${timings.Dhuhr})`;
+      } else if (diffMins <= 0 && diffMins >= -45) {
+        khutbahCountdownText = `Sedang masuk waktu Sholat Jumat (${timings.Dhuhr})`;
+      }
+    }
+  }
+
+  const fridayDoneCount = fridayChecklist
+    ? FRIDAY_SUNNAH_ITEMS.filter((item) => fridayChecklist.doneIds?.includes(item.id)).length
+    : 0;
+
+  const isStormCode = weather?.kind === 'storm';
+  const orderedContextualDoas = (() => {
+    const priorityTags: string[] = [];
+    if (isStormCode) priorityTags.push('storm', 'rain');
+    else if (weather?.kind === 'rain') priorityTags.push('rain');
+    if (isSafarActive) priorityTags.push('safar');
+    if (isFastingDay) priorityTags.push('iftar');
+    if (nowHour >= 4 && nowHour < 11) priorityTags.push('morning');
+    else if (nowHour >= 15 && nowHour < 19) priorityTags.push('evening');
+    priorityTags.push('general');
+
+    const ranked = Object.values(CONTEXTUAL_DOAS).sort((a, b) => {
+      const ia = priorityTags.indexOf(a.id);
+      const ib = priorityTags.indexOf(b.id);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    return ranked;
+  })();
+  const activeContextualDoa = orderedContextualDoas[doaOffset % orderedContextualDoas.length];
+
   return (
     <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
       {/* Location Header */}
@@ -414,6 +502,11 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
             <button
               type="button"
               disabled={gpsLoading}
+              title={
+                autoGpsEnabled
+                  ? 'GPS Otomatis aktif: lokasi & jadwal sholat mengikuti posisi perjalanan Anda'
+                  : 'Aktifkan kembali GPS Otomatis'
+              }
               onClick={() => {
                 setDrawerOpen(false);
                 onUseGps();
@@ -425,7 +518,10 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
               ) : (
                 <LocateFixed className="w-3.5 h-3.5" />
               )}
-              <span>{gpsLoading ? 'Mencari...' : 'GPS'}</span>
+              <span>{gpsLoading ? 'Mencari...' : autoGpsEnabled ? 'GPS Auto' : 'GPS'}</span>
+              {!gpsLoading && autoGpsEnabled && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-200 shrink-0" aria-hidden="true" />
+              )}
             </button>
           </div>
         </div>
@@ -470,6 +566,28 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
       {/* Location Picker Drawer */}
       {drawerOpen && (
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+          {onToggleAutoGps && (
+            <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoGpsEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  onToggleAutoGps(next);
+                  if (next) setDrawerOpen(false);
+                }}
+                className="mt-0.5 w-4 h-4 accent-emerald-600 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  GPS Otomatis Saat Bepergian
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                  Perbarui kecamatan/kota & jadwal sholat otomatis saat berpindah daerah tanpa mencari manual.
+                </div>
+              </div>
+            </label>
+          )}
           <select
             value={selectedPresetValue}
             onChange={(e) => {
@@ -538,6 +656,58 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
               )}
             </div>
           )}
+
+          {/* Kota Domisili & Mode Safar Settings */}
+          {(onSetDomicileCurrent || onToggleSafarPreview) && (
+            <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Luggage className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Kota Domisili (Deteksi Safar ≥ 81 km)</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {domicile
+                      ? `${domicile.name}${safarDistanceKm !== null ? ` · Jarak saat ini ${Math.round(safarDistanceKm)} km` : ''}`
+                      : 'Belum ditetapkan — tetapkan lokasi rumah agar Mode Safar otomatis aktif saat perjalanan jauh.'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onSetDomicileCurrent && (
+                    <button
+                      type="button"
+                      onClick={onSetDomicileCurrent}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold"
+                    >
+                      {domicile ? 'Perbarui Domisili' : 'Jadikan Domisili'}
+                    </button>
+                  )}
+                  {domicile && onClearDomicile && (
+                    <button
+                      type="button"
+                      onClick={onClearDomicile}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              </div>
+              {onToggleSafarPreview && (
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Tampilkan Panduan Safar (Jamak &amp; Qashar) sekarang
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={safarPreview}
+                    onChange={(e) => onToggleSafarPreview(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                </label>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -588,6 +758,233 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
             Stop Adzan
           </button>
         </div>
+      )}
+
+      {/* Mode Safar Otomatis (Jamak & Qashar >= 81 km) */}
+      {isSafarActive && (
+        <div className="rounded-xl bg-sky-50/90 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/70 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Luggage className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-sky-950 dark:text-sky-100 truncate">
+                  Mode Safar Aktif{safarDistanceKm !== null && safarDistanceKm >= 81 ? ` · ${Math.round(safarDistanceKm)} km dari ${domicile?.name}` : ' · Simulasi Perjalanan'}
+                </div>
+                <div className="text-[11px] text-sky-700 dark:text-sky-300">
+                  Rukhsah Qashar (4 → 2 rakaat) &amp; Jamak Taqdim / Ta&apos;khir
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleFindNearestMosque}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-[11px] font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1"
+              >
+                <Compass className="w-3 h-3" />
+                <span>Masjid Terdekat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSafarExpanded((v) => !v)}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-semibold"
+              >
+                {safarExpanded ? 'Tutup Niat' : 'Panduan & Niat'}
+              </button>
+            </div>
+          </div>
+
+          {safarExpanded && (
+            <div className="space-y-2.5 pt-2 border-t border-sky-200/80 dark:border-sky-800/70">
+              <div className="space-y-1 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <p><strong>Qashar ({SAFAR_FIQH_SUMMARY.minDistanceKm} km+):</strong> {SAFAR_FIQH_SUMMARY.qasharRules}</p>
+                <p><strong>Jamak Taqdim:</strong> {SAFAR_FIQH_SUMMARY.jamakTaqdim}</p>
+                <p><strong>Jamak Ta&apos;khir:</strong> {SAFAR_FIQH_SUMMARY.jamakTakhir}</p>
+                <p className="text-[11px] text-amber-700 dark:text-amber-400 font-semibold">{SAFAR_FIQH_SUMMARY.dalil}</p>
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                {[
+                  {
+                    title: 'Niat Sholat Qashar Dzuhur (2 Rakaat)',
+                    arab: 'أُصَلِّيْ فَرْضَ الظُّهْرِ رَكْعَتَيْنِ قَصْرًا لِلّٰهِ تَعَالٰى',
+                    latin: 'Uṣallī farḍaẓ-ẓuhri rak‘ataini qaṣran lillāhi ta‘ālā.',
+                    arti: '“Aku berniat sholat fardhu Dzuhur dua rakaat secara qashar karena Allah Ta’ala.”',
+                  },
+                  {
+                    title: 'Niat Jamak Taqdim Dzuhur & Ashar (Di Waktu Dzuhur)',
+                    arab: 'أُصَلِّيْ فَرْضَ الظُّهْرِ مَجْمُوْعًا بِالْعَصْرِ جَمْعَ تَقْدِيْمٍ لِلّٰهِ تَعَالٰى',
+                    latin: 'Uṣallī farḍaẓ-ẓuhri majmū‘an bil-‘aṣri jam‘a taqdīmin lillāhi ta‘ālā.',
+                    arti: '“Aku berniat sholat fardhu Dzuhur digabung dengan Ashar jamak taqdim karena Allah Ta’ala.”',
+                  },
+                  {
+                    title: 'Niat Jamak Ta’khir Maghrib & Isya (Di Waktu Isya)',
+                    arab: 'أُصَلِّيْ فَرْضَ الْمَغْرِبِ مَجْمُوْعًا بِالْعِشَاءِ جَمْعَ تَأْخِيْرٍ لِلّٰهِ تَعَالٰى',
+                    latin: 'Uṣallī farḍal-maghribi majmū‘an bil-‘isyā’i jam‘a ta’khīrin lillāhi ta‘ālā.',
+                    arti: '“Aku berniat sholat fardhu Maghrib digabung dengan Isya jamak ta’khir karena Allah Ta’ala.”',
+                  },
+                ].map((n) => (
+                  <div
+                    key={n.title}
+                    className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-sky-200/70 dark:border-sky-800/60 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-sky-800 dark:text-sky-300">{n.title}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => speakArabicOrIndo(n.arab, 'ar-SA')}
+                          aria-label={`Dengar ${n.title}`}
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await copyTextSafe(`${n.title}\n${n.arab}\n${n.latin}\n${n.arti}`);
+                            onToast(ok ? 'Niat safar disalin' : 'Gagal menyalin');
+                          }}
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="arab-font text-lg leading-loose text-right text-slate-900 dark:text-slate-100" dir="rtl">
+                      {n.arab}
+                    </div>
+                    <div className="text-[11px] italic text-emerald-700 dark:text-emerald-400">{n.latin}</div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400">{n.arti}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Contextual Doa Card */}
+      {!simpleHomeMode && activeContextualDoa && (
+        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                Doa Kontekstual · {activeContextualDoa.triggerLabel}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => speakArabicOrIndo(activeContextualDoa.arab, 'ar-SA')}
+                aria-label="Dengar bacaan doa"
+                className="min-h-[32px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              >
+                <Volume2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                <span>Dengar</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyTextSafe(
+                    `${activeContextualDoa.title}\n\n${activeContextualDoa.arab}\n${activeContextualDoa.latin}\n"${activeContextualDoa.arti}"\n(${activeContextualDoa.dalil})`
+                  );
+                  onToast(ok ? 'Doa disalin ke clipboard' : 'Gagal menyalin doa');
+                }}
+                className="min-h-[32px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              >
+                <Copy className="w-3 h-3" />
+                <span>Salin</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDoaOffset((v) => v + 1)}
+                aria-label="Ganti doa kontekstual"
+                className="min-h-[32px] px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Lainnya
+              </button>
+            </div>
+          </div>
+          <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{activeContextualDoa.title}</div>
+          <div className="arab-font text-lg leading-[2.0] text-right text-slate-900 dark:text-slate-100" dir="rtl">
+            {activeContextualDoa.arab}
+          </div>
+          <div className="text-[11px] italic text-emerald-700 dark:text-emerald-400">{activeContextualDoa.latin}</div>
+          <div className="text-xs text-slate-600 dark:text-slate-300">
+            &ldquo;{activeContextualDoa.arti}&rdquo; · <span className="text-amber-700 dark:text-amber-400 font-semibold">{activeContextualDoa.dalil}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Checklist Sunnah Hari Jumat & Countdown Khutbah */}
+      {!simpleHomeMode && onToggleFridayItem && (
+        showFridayCard ? (
+          <div className="rounded-xl bg-emerald-50/75 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                  Checklist Sunnah Jumat ({fridayDoneCount}/{FRIDAY_SUNNAH_ITEMS.length})
+                  {khutbahCountdownText ? ` · ${khutbahCountdownText}` : ''}
+                </div>
+                <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                  Amalan utama malam &amp; hari Jumat sesuai Sunnah Shahih
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {onOpenSurahFromSholat && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSurahFromSholat(18, 1)}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1"
+                  >
+                    <BookOpen className="w-3 h-3" />
+                    <span>Buka Al-Kahfi</span>
+                  </button>
+                )}
+                {!isFridayWindow && (
+                  <button
+                    type="button"
+                    onClick={() => setFridayManualOpen(false)}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                  >
+                    Tutup
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {FRIDAY_SUNNAH_ITEMS.map((item) => {
+                const checked = Boolean(fridayChecklist?.doneIds?.includes(item.id));
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onToggleFridayItem(item.id)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors ${
+                      checked
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'bg-white dark:bg-slate-900 border-emerald-200/80 dark:border-emerald-800/60 text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold truncate">{item.label}</span>
+                    {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setFridayManualOpen(true)}
+              className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1"
+            >
+              <span>Buka Checklist Sunnah Jumat ({fridayDoneCount}/{FRIDAY_SUNNAH_ITEMS.length})</span>
+            </button>
+          </div>
+        )
       )}
 
       {/* Daily Prayer Quick Actions + Collapsible Advanced Audio & Data Settings */}

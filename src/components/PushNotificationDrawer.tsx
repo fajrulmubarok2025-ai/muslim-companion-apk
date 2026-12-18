@@ -582,6 +582,11 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     label: 'Puasa Sunnah Besok (H-1 jam 20:00)',
                     desc: 'Pengingat malam sebelum Senin/Kamis, Ayyamul Bidh, dll.',
                   },
+                  {
+                    key: 'mustajabReminder',
+                    label: "Waktu Mustajab Doa (Ba'da Ashar Jumat)",
+                    desc: 'Pengingat 1 jam sebelum Maghrib setiap hari Jumat',
+                  },
                 ] as const
               ).map((item) => (
                 <label

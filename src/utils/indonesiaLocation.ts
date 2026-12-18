@@ -1,3 +1,5 @@
+import { getNativeLastKnownLocation } from './notifications';
+
 export interface KemenagCity {
   id: string;
   lokasi: string;
@@ -27,7 +29,20 @@ export interface ResolvedIpLocation {
 
 const KEMENAG_CITIES_CACHE_KEY = 'kemenagCitiesCacheV1';
 const KEMENAG_CITIES_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const REVERSE_GEO_CACHE_KEY = 'gpsReverseGeoCacheV1';
+const REVERSE_GEO_TTL_MS = 2 * 60 * 60 * 1000;
 let memoryKemenagCities: KemenagCity[] | null = null;
+
+export function computeGeoDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export function isInIndonesia(lat: number, lon: number): boolean {
   return lat >= -11.5 && lat <= 6.5 && lon >= 94.5 && lon <= 141.5;
@@ -145,13 +160,42 @@ export async function fetchAllKemenagCities(): Promise<KemenagCity[]> {
   return [];
 }
 
+const CITY_NAME_ALIASES: Record<string, string> = {
+  SOLO: 'SURAKARTA',
+  JOGJA: 'YOGYAKARTA',
+  YOGYA: 'YOGYAKARTA',
+  JOGJAKARTA: 'YOGYAKARTA',
+  MAKASAR: 'MAKASSAR',
+  TANGSEL: 'TANGERANG SELATAN',
+  PURWOKERTO: 'BANYUMAS',
+  PURWODADI: 'GROBOGAN',
+  UNGARAN: 'SEMARANG',
+  SLAWI: 'TEGAL',
+  KAJEN: 'PEKALONGAN',
+  MUNGKID: 'MAGELANG',
+  CARUBAN: 'MADIUN',
+  MEJAYAN: 'MADIUN',
+  KANIGORO: 'BLITAR',
+  KEPANJEN: 'MALANG',
+  SUMBER: 'CIREBON',
+  CIBINONG: 'BOGOR',
+  CIKARANG: 'BEKASI',
+  TIGARAKSA: 'TANGERANG',
+  SORONG: 'SORONG',
+};
+
+function applyCityAlias(norm: string): string {
+  return CITY_NAME_ALIASES[norm] || norm;
+}
+
 function normalizeAdminName(input: string): string {
-  return input
+  const cleaned = input
     .toUpperCase()
-    .replace(/\b(KABUPATEN|KAB\.?|KOTA ADMINISTRASI|KOTA ADM\.?|KOTA|REGENCY|CITY|MUNICIPALITY)\b/g, ' ')
+    .replace(/\b(KABUPATEN|KAB\.?|KOTA ADMINISTRASI|KOTA ADM\.?|KOTA|KECAMATAN|KEC\.?|REGENCY|CITY|MUNICIPALITY|SUBDISTRICT|DISTRICT)\b/g, ' ')
     .replace(/[^A-Z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  return applyCityAlias(cleaned);
 }
 
 function compactName(input: string): string {
@@ -207,7 +251,7 @@ export function matchKemenagCity(
     });
   }
   if (candidates.municipality) {
-    orderedHints.push({ raw: candidates.municipality, preferPrefix: 'KOTA' });
+    orderedHints.push({ raw: candidates.municipality, preferPrefix: null });
   }
   if (candidates.town) {
     orderedHints.push({ raw: candidates.town, preferPrefix: null });
@@ -268,12 +312,19 @@ interface ReverseGeoResult {
   state?: string;
 }
 
+function cleanDistrictLabel(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/^(Kecamatan|Kec\.?|Distrik)\s+/i, '')
+    .trim();
+}
+
 async function reverseGeocodeNominatim(lat: number, lon: number): Promise<ReverseGeoResult | null> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 5000);
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&zoom=12`,
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&zoom=14`,
       { signal: controller.signal }
     );
     window.clearTimeout(timer);
@@ -291,6 +342,44 @@ async function reverseGeocodeNominatim(lat: number, lon: number): Promise<Revers
       suburb: addr.suburb,
       village: addr.village,
       state: addr.state,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function reverseGeocodeBigDataCloud(lat: number, lon: number): Promise<ReverseGeoResult | null> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=id`,
+      { signal: controller.signal }
+    );
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      countryCode?: string;
+      city?: string;
+      locality?: string;
+      principalSubdivision?: string;
+      localityInfo?: {
+        administrative?: Array<{ name?: string; adminLevel?: number; order?: number }>;
+      };
+    };
+    const admins = data?.localityInfo?.administrative || [];
+    const level7 = admins.find((a) => a.adminLevel === 7)?.name; // Kecamatan / Distrik
+    const level6 = admins.find((a) => a.adminLevel === 6)?.name; // Kabupaten / Kota
+    const level4 = admins.find((a) => a.adminLevel === 4)?.name; // Provinsi
+    const regencyOrCity = level6 || data.city || '';
+    const isKota = /\bKOTA\b/i.test(regencyOrCity);
+    return {
+      countryCode: String(data.countryCode || '').toLowerCase(),
+      city: isKota ? regencyOrCity : data.city || undefined,
+      county: !isKota && regencyOrCity ? regencyOrCity : level6 || undefined,
+      cityDistrict: level7 || undefined,
+      suburb: data.locality && data.locality !== regencyOrCity ? data.locality : undefined,
+      state: level4 || data.principalSubdivision || undefined,
     };
   } catch {
     return null;
@@ -322,21 +411,80 @@ async function reverseGeocodePhoton(lat: number, lon: number): Promise<ReverseGe
   }
 }
 
+function mergeReverseGeoResults(
+  primary: ReverseGeoResult | null,
+  secondary: ReverseGeoResult | null
+): ReverseGeoResult | null {
+  if (!primary && !secondary) return null;
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+  return {
+    countryCode: primary.countryCode || secondary.countryCode,
+    city: primary.city || secondary.city,
+    county: primary.county || secondary.county,
+    town: primary.town || secondary.town,
+    municipality: primary.municipality || secondary.municipality,
+    cityDistrict: primary.cityDistrict || secondary.cityDistrict,
+    suburb: primary.suburb || secondary.suburb,
+    village: primary.village || secondary.village,
+    state: primary.state || secondary.state,
+  };
+}
+
+function readReverseGeoGridCache(lat: number, lon: number): ResolvedGpsLocation | null {
+  try {
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const raw = localStorage.getItem(REVERSE_GEO_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, { ts: number; data: ResolvedGpsLocation }>;
+    const hit = map[key];
+    if (hit && Date.now() - hit.ts < REVERSE_GEO_TTL_MS && hit.data?.displayName) {
+      return hit.data;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeReverseGeoGridCache(lat: number, lon: number, data: ResolvedGpsLocation): void {
+  try {
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const raw = localStorage.getItem(REVERSE_GEO_CACHE_KEY);
+    const map: Record<string, { ts: number; data: ResolvedGpsLocation }> = raw ? JSON.parse(raw) : {};
+    map[key] = { ts: Date.now(), data };
+    const entries = Object.entries(map)
+      .sort((a, b) => b[1].ts - a[1].ts)
+      .slice(0, 30);
+    localStorage.setItem(REVERSE_GEO_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export async function resolveGpsLocation(lat: number, lon: number): Promise<ResolvedGpsLocation> {
+  const cached = readReverseGeoGridCache(lat, lon);
+  if (cached) return cached;
+
   const inIdCoord = isInIndonesia(lat, lon);
-  const [geoPrimary, kemenagCities] = await Promise.all([
+  const [geoNominatim, geoBdc, kemenagCities] = await Promise.all([
     reverseGeocodeNominatim(lat, lon),
+    reverseGeocodeBigDataCloud(lat, lon),
     inIdCoord ? fetchAllKemenagCities() : Promise.resolve([]),
   ]);
 
-  const geo = geoPrimary || (await reverseGeocodePhoton(lat, lon));
+  let geo = mergeReverseGeoResults(geoNominatim, geoBdc);
+  if (!geo) {
+    geo = await reverseGeocodePhoton(lat, lon);
+  }
   const inIndonesia = geo?.countryCode ? geo.countryCode === 'id' : inIdCoord;
   const tzInfo = inIndonesia ? getIndonesiaTimezone(lat, lon, geo?.state) : null;
 
   const kemenagCity = inIndonesia && geo ? matchKemenagCity(geo, kemenagCities) : null;
 
-  const localArea =
-    geo?.cityDistrict || geo?.suburb || geo?.village || geo?.town || '';
+  const kecamatanCandidate = cleanDistrictLabel(
+    geo?.cityDistrict || geo?.municipality || geo?.suburb || geo?.town || geo?.village
+  );
   const regencyOrCity =
     kemenagCity?.lokasi ||
     geo?.city ||
@@ -345,8 +493,23 @@ export async function resolveGpsLocation(lat: number, lon: number): Promise<Reso
     geo?.state ||
     '';
 
+  let localArea = kecamatanCandidate;
+  if (
+    localArea &&
+    inIndonesia &&
+    (geo?.cityDistrict || geo?.municipality) &&
+    !/^(Kec\.|Kecamatan)\b/i.test(localArea) &&
+    !regencyOrCity.toUpperCase().includes(localArea.toUpperCase())
+  ) {
+    localArea = `Kec. ${localArea}`;
+  }
+
   let displayName = '';
-  if (localArea && regencyOrCity && !regencyOrCity.toUpperCase().includes(localArea.toUpperCase())) {
+  if (
+    localArea &&
+    regencyOrCity &&
+    !regencyOrCity.toUpperCase().includes(cleanDistrictLabel(localArea).toUpperCase())
+  ) {
     displayName = `${localArea}, ${regencyOrCity} (GPS)`;
   } else if (regencyOrCity) {
     displayName = `${regencyOrCity} (GPS)`;
@@ -356,11 +519,36 @@ export async function resolveGpsLocation(lat: number, lon: number): Promise<Reso
     displayName = `Lokasi GPS (${lat.toFixed(3)}, ${lon.toFixed(3)})`;
   }
 
-  return {
+  const resolved: ResolvedGpsLocation = {
     displayName,
     inIndonesia,
     kemenagCity,
     tzInfo,
+  };
+  writeReverseGeoGridCache(lat, lon, resolved);
+  return resolved;
+}
+
+function nativeLocationToGeoPosition(
+  nativeLoc: NonNullable<ReturnType<typeof getNativeLastKnownLocation>>
+): GeolocationPosition {
+  return {
+    coords: {
+      latitude: nativeLoc.lat,
+      longitude: nativeLoc.lon,
+      accuracy: nativeLoc.accuracy,
+      altitude: null,
+      altitudeAccuracy: null,
+      heading: null,
+      speed: null,
+      toJSON: () => ({
+        latitude: nativeLoc.lat,
+        longitude: nativeLoc.lon,
+        accuracy: nativeLoc.accuracy,
+      }),
+    },
+    timestamp: nativeLoc.timestamp,
+    toJSON: () => ({}),
   };
 }
 
@@ -369,8 +557,17 @@ export function getAccuratePosition(onStatus?: (msg: string) => void): Promise<G
     const makeErr = (msg: string, code: 'denied' | 'timeout' | 'unavailable' | 'unsupported') =>
       Object.assign(new Error(msg), { gpsCode: code });
 
+    const tryNativeFallback = (errMsg: string, errCode: 'denied' | 'timeout' | 'unavailable' | 'unsupported') => {
+      const nativeLoc = getNativeLastKnownLocation();
+      if (nativeLoc) {
+        resolve(nativeLocationToGeoPosition(nativeLoc));
+        return;
+      }
+      reject(makeErr(errMsg, errCode));
+    };
+
     if (!navigator.geolocation) {
-      reject(makeErr('Perangkat atau browser tidak mendukung fitur GPS.', 'unsupported'));
+      tryNativeFallback('Perangkat atau browser tidak mendukung fitur GPS.', 'unsupported');
       return;
     }
 
@@ -390,9 +587,9 @@ export function getAccuratePosition(onStatus?: (msg: string) => void): Promise<G
             if (err2.code === err2.PERMISSION_DENIED) {
               reject(makeErr('Izin lokasi ditolak.', 'denied'));
             } else if (err2.code === err2.TIMEOUT) {
-              reject(makeErr('Waktu deteksi GPS habis.', 'timeout'));
+              tryNativeFallback('Waktu deteksi GPS habis.', 'timeout');
             } else {
-              reject(makeErr('Lokasi GPS tidak tersedia.', 'unavailable'));
+              tryNativeFallback('Lokasi GPS tidak tersedia.', 'unavailable');
             }
           },
           { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }
@@ -401,6 +598,28 @@ export function getAccuratePosition(onStatus?: (msg: string) => void): Promise<G
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
     );
   });
+}
+
+export async function getQuickPosition(): Promise<GeolocationPosition | null> {
+  if (typeof navigator !== 'undefined' && navigator.geolocation) {
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: false,
+          timeout: 7000,
+          maximumAge: 90000,
+        });
+      });
+      return pos;
+    } catch {
+      // fall through to native fallback below
+    }
+  }
+  const nativeLoc = getNativeLastKnownLocation();
+  if (nativeLoc && Date.now() - nativeLoc.timestamp <= 2 * 60 * 60 * 1000) {
+    return nativeLocationToGeoPosition(nativeLoc);
+  }
+  return null;
 }
 
 interface RawIpGeo {

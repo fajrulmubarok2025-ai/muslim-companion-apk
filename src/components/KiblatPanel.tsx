@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, ExternalLink, Loader2, LocateFixed, MapPin, ShieldAlert, ShieldCheck, Sun } from 'lucide-react';
+import { Camera, Compass, ExternalLink, Loader2, LocateFixed, MapPin, ShieldAlert, ShieldCheck, Sun, VideoOff } from 'lucide-react';
 import {
   isNativeAndroidApk,
   openExternalUrlSafe,
@@ -42,14 +42,70 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
   const [usingNativeSensor, setUsingNativeSensor] = useState(false);
   const [statusText, setStatusText] = useState('Sensor belum aktif (mode statis)');
   const [minuteNow, setMinuteNow] = useState(() => Math.floor(Date.now() / 60000));
+  const [arOpen, setArOpen] = useState(false);
+  const [arError, setArError] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const smoothedHeadingRef = useRef<number | null>(null);
   const hasAbsoluteRef = useRef(false);
   const wasAlignedRef = useRef(false);
 
+  const stopArCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setArOpen(false);
+  };
+
   useEffect(() => {
     const id = window.setInterval(() => setMinuteNow(Math.floor(Date.now() / 60000)), 60000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
   }, []);
+
+  useEffect(() => {
+    if (!arOpen) return;
+    let cancelled = false;
+    setArError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setArError('Perangkat ini belum mendukung akses kamera AR di browser.');
+      return;
+    }
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setArError('Izin kamera ditolak atau kamera tidak tersedia.');
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, [arOpen]);
 
   const solar = useMemo(
     () => calculateSolarPosition(new Date(minuteNow * 60000), lat, lon),
@@ -248,11 +304,87 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         {/* Compass Stage */}
         <div className="lg:col-span-6 flex flex-col items-center text-center gap-3.5">
-          <div
-            className={`relative w-64 h-64 sm:w-72 sm:h-72 rounded-full transition-shadow duration-300 ${
-              aligned ? 'ring-4 ring-emerald-500/40 shadow-xl shadow-emerald-500/20' : 'shadow-md'
-            }`}
-          >
+          {arOpen ? (
+            <div className="relative w-full max-w-sm aspect-[3/4] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-lg">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover"
+              />
+              {arError ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center bg-slate-950/90 text-slate-200 gap-3">
+                  <VideoOff className="w-8 h-8 text-rose-400" />
+                  <p className="text-xs leading-relaxed">{arError}</p>
+                  <button
+                    type="button"
+                    onClick={stopArCamera}
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-slate-800 text-xs font-semibold text-white"
+                  >
+                    Kembali ke Kompas Biasa
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* AR Top Bearing Bar */}
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/75 backdrop-blur-xs text-white text-xs">
+                    <span className="font-mono font-bold tabular-nums">
+                      Kiblat {qiblaBearing.toFixed(1)}°
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        aligned ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {compassActive
+                        ? aligned
+                          ? 'Lurus ke Ka’bah'
+                          : `${Math.abs(Math.round(diff))}° ke ${diff > 0 ? 'Kanan ➔' : 'Kiri ⬅'}`
+                        : 'Aktifkan kompas untuk arah gerak'}
+                    </span>
+                  </div>
+
+                  {/* Center Target Crosshair */}
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div
+                      className={`w-36 h-36 rounded-2xl border-2 flex flex-col items-center justify-center transition-colors ${
+                        aligned
+                          ? 'border-emerald-400 bg-emerald-500/20 shadow-lg shadow-emerald-500/20'
+                          : 'border-amber-300/80 bg-slate-950/25'
+                      }`}
+                    >
+                      <div className="w-8 h-8 rounded bg-slate-950/90 border-2 border-amber-400 flex items-center justify-center text-[10px] font-bold text-amber-300">
+                        🕋
+                      </div>
+                      <span className="mt-2 text-[11px] font-bold text-white drop-shadow">
+                        {aligned ? 'TEPAT KIBLAT' : `${qiblaBearing.toFixed(0)}° ${getDirName(qiblaBearing)}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 text-[11px] text-slate-200 font-mono tabular-nums">
+                      HP: {Math.round(heading)}° · {Math.round(qiblaDistanceKm).toLocaleString('id-ID')} km
+                    </span>
+                    <button
+                      type="button"
+                      onClick={stopArCamera}
+                      className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1"
+                    >
+                      <VideoOff className="w-3.5 h-3.5" />
+                      <span>Tutup AR</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <div
+              className={`relative w-64 h-64 sm:w-72 sm:h-72 rounded-full transition-shadow duration-300 ${
+                aligned ? 'ring-4 ring-emerald-500/40 shadow-xl shadow-emerald-500/20' : 'shadow-md'
+              }`}
+            >
             <div
               aria-hidden="true"
               className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[10px] border-l-transparent border-r-[10px] border-r-transparent border-t-[13px] z-10 ${
@@ -337,6 +469,7 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
               <circle cx="100" cy="100" r="6" fill="#f8fafc" />
             </svg>
           </div>
+          )}
 
           {compassActive && (
             <div className="font-mono text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
@@ -427,21 +560,40 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
               <button
                 type="button"
                 onClick={startCompass}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors sm:col-span-2"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
               >
                 <Compass className="w-4 h-4" />
-                <span>Aktifkan Kompas Sensor</span>
+                <span>Aktifkan Kompas</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={stopCompass}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-2 transition-colors sm:col-span-2"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
               >
                 <Compass className="w-4 h-4" />
                 <span>Matikan Sensor</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                if (arOpen) {
+                  stopArCamera();
+                } else {
+                  setArOpen(true);
+                  if (!compassActive) void startCompass();
+                }
+              }}
+              className={`min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
+                arOpen
+                  ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                  : 'bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+              }`}
+            >
+              {arOpen ? <VideoOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+              <span>{arOpen ? 'Tutup Kamera AR' : 'Mode Kamera (AR)'}</span>
+            </button>
             {onUseGps && (
               <button
                 type="button"

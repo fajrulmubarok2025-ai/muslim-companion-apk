@@ -2,11 +2,14 @@ import type {
   AdzanSlotTarget,
   DailyIbadahState,
   FavoriteCityPreset,
+  FridayChecklistState,
+  HomeDomicileLocation,
   IbadahHistoryEntry,
   LockscreenWallpaperConfig,
   PrayerTimings,
   PushNotificationEntry,
   QadhaPuasaTracker,
+  SedekahAmanahStore,
   SunnahIbadahKey,
   SurahDetail,
   WajibPrayerKey,
@@ -548,8 +551,12 @@ const BACKUP_KEYS = [
   'extraRemindersConfig',
   'prayerSoundOverrides',
   'savedLocation',
+  'homeDomicileLocation',
+  'autoGpsEnabled',
   'favoriteCitiesList',
   'qadhaPuasaTracker',
+  'sedekahAmanahData',
+  'fridayChecklistData',
   'quranAyatNotes',
   'quranKhatamPlan',
   'appFontScale',
@@ -790,4 +797,94 @@ export function saveCustomLockscreenPhoto(dataUrl: string): void {
     // ignore quota error
   }
 }
+
+export function loadHomeDomicile(): HomeDomicileLocation | null {
+  try {
+    const raw = localStorage.getItem('homeDomicileLocation');
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<HomeDomicileLocation>;
+    if (typeof p.lat === 'number' && typeof p.lon === 'number' && p.name) {
+      return {
+        lat: p.lat,
+        lon: p.lon,
+        name: p.name,
+        updatedAt: Number(p.updatedAt || Date.now()),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveHomeDomicile(loc: HomeDomicileLocation | null): void {
+  try {
+    if (!loc) localStorage.removeItem('homeDomicileLocation');
+    else localStorage.setItem('homeDomicileLocation', JSON.stringify(loc));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSedekahAmanah(): SedekahAmanahStore {
+  const fallback: SedekahAmanahStore = {
+    monthlyTarget: 300000,
+    sedekahLogs: [],
+    amanahList: [],
+  };
+  try {
+    const raw = localStorage.getItem('sedekahAmanahData');
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SedekahAmanahStore>;
+    return {
+      monthlyTarget:
+        typeof parsed.monthlyTarget === 'number' && parsed.monthlyTarget >= 0
+          ? parsed.monthlyTarget
+          : 300000,
+      sedekahLogs: Array.isArray(parsed.sedekahLogs) ? parsed.sedekahLogs : [],
+      amanahList: Array.isArray(parsed.amanahList) ? parsed.amanahList : [],
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveSedekahAmanah(store: SedekahAmanahStore): void {
+  try {
+    localStorage.setItem(
+      'sedekahAmanahData',
+      JSON.stringify({
+        monthlyTarget: store.monthlyTarget,
+        sedekahLogs: store.sedekahLogs.slice(0, 120),
+        amanahList: store.amanahList.slice(0, 80),
+      })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFridayChecklist(dateKey: string): FridayChecklistState {
+  try {
+    const raw = localStorage.getItem('fridayChecklistData');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<FridayChecklistState>;
+      if (p.dateKey === dateKey && Array.isArray(p.doneIds)) {
+        return { dateKey, doneIds: p.doneIds.filter((x): x is string => typeof x === 'string') };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { dateKey, doneIds: [] };
+}
+
+export function saveFridayChecklist(state: FridayChecklistState): void {
+  try {
+    localStorage.setItem('fridayChecklistData', JSON.stringify(state));
+  } catch {
+    // ignore
+  }
+}
+
 
