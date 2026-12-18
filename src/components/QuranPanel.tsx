@@ -36,6 +36,8 @@ import {
   type NativeMurottalStatePayload,
   type NativeMurottalTrackItem,
   playNativeMurottalQueue,
+  speakTranslationAsync,
+  stopSpeechSafe,
   updateNativeMurottalOptions,
 } from '../utils/notifications';
 import {
@@ -241,6 +243,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     fontSize: number;
     showLatin: boolean;
     showArti: boolean;
+    readTranslation: boolean;
+    translationRate: number;
+    translationMaleVoice: boolean;
     qari: string;
     repeatAyah: boolean;
     repeatCount: 1 | 3 | 5 | 10 | 0;
@@ -264,6 +269,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         fontSize: 1.65,
         showLatin: true,
         showArti: true,
+        readTranslation: false,
+        translationRate: 0.86,
+        translationMaleVoice: true,
         qari: '05',
         repeatAyah: repeatCount !== 1,
         autoAdvanceSurah: true,
@@ -277,6 +285,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         fontSize: 1.65,
         showLatin: true,
         showArti: true,
+        readTranslation: false,
+        translationRate: 0.86,
+        translationMaleVoice: true,
         qari: '05',
         repeatAyah: false,
         repeatCount: 1,
@@ -308,6 +319,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const [autoNext, setAutoNext] = useState(false);
   const [activeJuzNum, setActiveJuzNum] = useState<number | null>(null);
   const [loadingNextAudio, setLoadingNextAudio] = useState(false);
+  const [readingTranslation, setReadingTranslation] = useState(false);
   const [sleepMinutesLeft, setSleepMinutesLeft] = useState<number | null>(null);
 
   const [openTafsirAyat, setOpenTafsirAyat] = useState<Record<number, boolean>>({});
@@ -450,6 +462,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       if (patch.playbackRate !== undefined && audioRef.current) {
         audioRef.current.playbackRate = patch.playbackRate;
       }
+      if (patch.readTranslation === false) {
+        stopSpeechSafe();
+        setReadingTranslation(false);
+      }
       if (nativeMurottalActiveRef.current) {
         updateNativeMurottalOptions(next.playbackRate || 1, next.repeatCount !== 1, next.autoAdvanceSurah);
       }
@@ -515,6 +531,8 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
 
   const stopAudio = useCallback(() => {
     playTokenRef.current++;
+    stopSpeechSafe();
+    setReadingTranslation(false);
     if (nativeMurottalActiveRef.current) {
       nativeMurottalActiveRef.current = false;
       controlNativeMurottal('stop');
@@ -694,11 +712,12 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const playFromSurah = useCallback(async (
     surah: SurahDetail,
     idx: number,
-    opts?: { cont?: boolean; juzNum?: number | null; qariOverride?: string }
+    opts?: { cont?: boolean; juzNum?: number | null; qariOverride?: string; readTranslationOverride?: boolean }
   ) => {
     const continueNext = opts?.cont ?? true;
     const juzNum = opts?.juzNum !== undefined ? opts.juzNum : activeJuzNum;
     const qariCode = opts?.qariOverride || settings.qari;
+    const shouldReadTranslation = opts?.readTranslationOverride ?? settings.readTranslation;
 
     if (!surah?.ayat?.[idx]) {
       stopAudio();
@@ -718,6 +737,8 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
 
     const token = ++playTokenRef.current;
+    stopSpeechSafe();
+    setReadingTranslation(false);
     onBeforePlayAudio();
     if (ayahLoopRef.current.surah !== surah.nomor || ayahLoopRef.current.idx !== idx) {
       ayahLoopRef.current = { surah: surah.nomor, idx, done: 0 };
@@ -737,9 +758,10 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     }
 
     // Prefer native Android Foreground Service in APK so Murottal keeps playing with screen off
-    // Skip native queue when Muraja'ah custom range loop is active so web handles tight range looping cleanly
+    // Use WebView <audio> when Muraja'ah custom range loop, Baca Arti TTS, or offline mode is active
     const isRangeLoopActive = loopRangeEnabled && currentSurahRef.current?.nomor === surah.nomor;
-    if (isNativeAndroidApk() && !isRangeLoopActive) {
+    const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isNativeAndroidApk() && !isRangeLoopActive && !shouldReadTranslation && !isDeviceOffline) {
       const queueItems: NativeMurottalTrackItem[] = surah.ayat
         .map((item) => ({
           url: item.audio?.[qariCode] || item.audio?.['05'] || '',
@@ -847,6 +869,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     settings.autoAdvanceSurah,
     settings.playbackRate,
     settings.qari,
+    settings.readTranslation,
     settings.repeatAyah,
     stopAudio,
   ]);
@@ -858,6 +881,26 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const handleAudioEnded = useCallback(async () => {
     if (nativeMurottalActiveRef.current) return;
     if (!playingSurah || playingIdx === -1) return;
+
+    const endToken = playTokenRef.current;
+    if (settings.readTranslation) {
+      const indoText = playingSurah.ayat[playingIdx]?.teksIndonesia?.trim();
+      if (indoText) {
+        setReadingTranslation(true);
+        await speakTranslationAsync(
+          indoText,
+          'id-ID',
+          () => endToken !== playTokenRef.current,
+          settings.translationRate || 0.86,
+          settings.translationMaleVoice ?? true
+        );
+        if (endToken !== playTokenRef.current) {
+          setReadingTranslation(false);
+          return;
+        }
+        setReadingTranslation(false);
+      }
+    }
 
     const repeatCount = settings.repeatCount;
     if (repeatCount === 0) {
@@ -974,7 +1017,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     playingSurah,
     refreshCachedCount,
     settings.autoAdvanceSurah,
+    settings.playbackRate,
+    settings.readTranslation,
     settings.repeatCount,
+    settings.translationMaleVoice,
+    settings.translationRate,
     stopAudio,
   ]);
 
@@ -1034,9 +1081,21 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       controlNativeMurottal('toggle');
       return;
     }
+    if (readingTranslation) {
+      playTokenRef.current++;
+      stopSpeechSafe();
+      setReadingTranslation(false);
+      setIsPaused(true);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+      return;
+    }
     const el = audioRef.current;
     if (!el) return;
     if (el.paused) {
+      if (el.ended || (el.duration > 0 && el.currentTime >= el.duration - 0.15)) {
+        void playFromSurah(playingSurah, playingIdx, { cont: autoNext, juzNum: activeJuzNum });
+        return;
+      }
       el.play().catch(() => {});
       setIsPaused(false);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
@@ -1589,6 +1648,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
           >
             <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
               {activeJuzNum ? `Memutar Juz ${activeJuzNum}` : 'Sedang Memutar Murottal'}
+              {readingTranslation ? ' · Membacakan arti...' : ''}
               {loadingNextAudio ? ' · Memuat surat...' : ''}
               {sleepMinutesLeft !== null ? ` · Timer ${sleepMinutesLeft}m` : ''}
             </div>
@@ -1655,11 +1715,13 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 {activeJuzNum && playingSurah ? (
                   <span className="block text-[11px] font-semibold text-amber-600 dark:text-amber-400 tabular-nums truncate">
                     Juz {activeJuzNum} · {playingSurah.namaLatin}:{currentPlayingAyatNum || 1}
-                    {loadingNextAudio ? ' (memuat...)' : ''}
+                    {readingTranslation ? ' · Membacakan arti...' : loadingNextAudio ? ' (memuat...)' : ''}
                   </span>
                 ) : (
                   <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                    {QARI_NAMES[settings.qari] || 'Misyari Rasyid'}
+                    {readingTranslation
+                      ? 'Membacakan terjemahan Indonesia...'
+                      : QARI_NAMES[settings.qari] || 'Misyari Rasyid'}
                     {ayahSearchQuery.trim() ? ` · Filter: "${ayahSearchQuery.trim()}"` : ''}
                   </span>
                 )}
@@ -1871,6 +1933,36 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => {
+                      const next = !settings.readTranslation;
+                      updateSettings({ readTranslation: next });
+                      if (next && nativeMurottalActiveRef.current && playingSurah && playingIdx >= 0) {
+                        nativeMurottalActiveRef.current = false;
+                        controlNativeMurottal('stop');
+                        void playFromSurah(playingSurah, playingIdx, {
+                          cont: true,
+                          juzNum: activeJuzNum,
+                          readTranslationOverride: true,
+                        });
+                      }
+                      onToast(
+                        next
+                          ? 'Murottal + Baca Arti aktif — terjemahan dibacakan setelah tiap ayat'
+                          : 'Baca arti setelah murottal dimatikan'
+                      );
+                    }}
+                    title="Bacakan arti Indonesia dengan suara setelah tiap ayat selesai diputar"
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                      settings.readTranslation
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Volume2 className="w-3 h-3" />
+                    <span>Baca Arti</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       const next = !hafalanMode;
                       setHafalanMode(next);
                       setPeekedAyats({});
@@ -1932,6 +2024,66 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                     </button>
                   )}
                 </div>
+
+                {settings.readTranslation && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-emerald-800 dark:text-emerald-300 mr-1">
+                        Setelan Baca Arti:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMale = !(settings.translationMaleVoice ?? true);
+                          updateSettings({ translationMaleVoice: nextMale });
+                          onToast(
+                            nextMale
+                              ? 'Prioritas suara laki-laki aktif untuk Baca Arti'
+                              : 'Menggunakan suara bawaan perangkat'
+                          );
+                        }}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-lg font-semibold ${
+                          (settings.translationMaleVoice ?? true)
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {(settings.translationMaleVoice ?? true) ? 'Suara: Laki-laki' : 'Suara: Bawaan HP'}
+                      </button>
+                      <select
+                        value={String(settings.translationRate || 0.86)}
+                        onChange={(e) => updateSettings({ translationRate: Number(e.target.value) })}
+                        aria-label="Tempo baca arti"
+                        className="min-h-[34px] px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="0.8">Tempo: 0.80x (Sangat Jelas)</option>
+                        <option value="0.86">Tempo: 0.86x (Pelan &amp; Jelas)</option>
+                        <option value="0.94">Tempo: 0.94x (Sedang)</option>
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopSpeechSafe();
+                        const sample =
+                          currentSurah?.ayat?.[0]?.teksIndonesia ||
+                          'Dengan nama Allah Yang Maha Pengasih, Maha Penyayang. Segala puji bagi Allah, Tuhan seluruh alam.';
+                        const token = ++playTokenRef.current;
+                        void speakTranslationAsync(
+                          sample,
+                          'id-ID',
+                          () => token !== playTokenRef.current,
+                          settings.translationRate || 0.86,
+                          settings.translationMaleVoice ?? true
+                        );
+                      }}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Tes Suara</span>
+                    </button>
+                  </div>
+                )}
 
                 {currentSurah && (
                   <div className="space-y-2">

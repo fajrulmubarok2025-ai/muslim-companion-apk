@@ -21,6 +21,8 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Base64
 import android.view.KeyEvent
 import android.view.Surface
@@ -294,6 +296,37 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         tts = TextToSpeech(this) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
+            if (ttsReady) {
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        val idJson = JSONObject.quote(utteranceId ?: "")
+                        if (::webView.isInitialized) {
+                            webView.post {
+                                webView.evaluateJavascript(
+                                    "window.dispatchEvent(new CustomEvent('nativeTtsFinished',{detail:{id:$idJson,status:'done'}}));",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        onError(utteranceId, -1)
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        val idJson = JSONObject.quote(utteranceId ?: "")
+                        if (::webView.isInitialized) {
+                            webView.post {
+                                webView.evaluateJavascript(
+                                    "window.dispatchEvent(new CustomEvent('nativeTtsFinished',{detail:{id:$idJson,status:'error'}}));",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                })
+            }
         }
 
         val root = FrameLayout(this)
@@ -1105,8 +1138,76 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
 
+        private fun selectIndonesianVoice(engine: TextToSpeech, preferMale: Boolean): Pair<Voice?, Boolean> {
+            val voices = try {
+                engine.voices?.toList().orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val idVoices = voices.filter { v ->
+                val lang = v.locale?.language?.lowercase(Locale.ROOT) ?: ""
+                lang == "id" || lang == "in"
+            }
+            if (idVoices.isEmpty()) return Pair(null, false)
+
+            val maleTokens = listOf(
+                "male", "pria", "laki", "ardi", "ardhi", "andika", "budi",
+                "smtm", "m00", "m01", "x-idd", "x-ide", "-idd-", "-ide-"
+            )
+            val femaleTokens = listOf(
+                "female", "wanita", "perempuan", "gadis", "damayanti",
+                "smtf", "f00", "f01", "x-idc", "x-idf", "-idc-", "-idf-"
+            )
+
+            fun isExplicitMale(v: Voice): Boolean {
+                val n = v.name.lowercase(Locale.ROOT)
+                return maleTokens.any { n.contains(it) } && !femaleTokens.any { n.contains(it) }
+            }
+
+            fun isExplicitFemale(v: Voice): Boolean {
+                val n = v.name.lowercase(Locale.ROOT)
+                return femaleTokens.any { n.contains(it) }
+            }
+
+            if (preferMale) {
+                val exactMale = idVoices
+                    .filter { isExplicitMale(it) }
+                    .sortedWith(compareBy<Voice> { it.isNetworkConnectionRequired }.thenByDescending { it.quality })
+                    .firstOrNull()
+                if (exactMale != null) return Pair(exactMale, true)
+
+                val neutral = idVoices
+                    .filter { !isExplicitFemale(it) }
+                    .sortedWith(compareBy<Voice> { it.isNetworkConnectionRequired }.thenByDescending { it.quality })
+                    .firstOrNull()
+                if (neutral != null) return Pair(neutral, false)
+            }
+
+            val fallback = idVoices
+                .sortedWith(compareBy<Voice> { it.isNetworkConnectionRequired }.thenByDescending { it.quality })
+                .firstOrNull()
+            return Pair(fallback, fallback?.let { isExplicitMale(it) } ?: false)
+        }
+
         @JavascriptInterface
         fun speakText(text: String, langTag: String): Boolean {
+            return speakTextStyled(text, langTag, "mc_tts", 0.88f, 1.0f, true)
+        }
+
+        @JavascriptInterface
+        fun speakTextWithId(text: String, langTag: String, utteranceId: String): Boolean {
+            return speakTextStyled(text, langTag, utteranceId, 0.88f, 1.0f, true)
+        }
+
+        @JavascriptInterface
+        fun speakTextStyled(
+            text: String,
+            langTag: String,
+            utteranceId: String,
+            rate: Float,
+            pitch: Float,
+            preferMale: Boolean
+        ): Boolean {
             val engine = tts
             if (!ttsReady || engine == null || text.isBlank()) return false
             val targetLocale = try {
@@ -1119,7 +1220,29 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     engine.setLanguage(Locale("id", "ID"))
                 }
-                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mc_tts") == TextToSpeech.SUCCESS
+                val isIndo = targetLocale.language.lowercase(Locale.ROOT) in listOf("id", "in")
+                var effectivePitch = pitch.coerceIn(0.70f, 1.25f)
+                if (isIndo) {
+                    val (chosenVoice, isExplicitMale) = selectIndonesianVoice(engine, preferMale)
+                    if (chosenVoice != null) {
+                        try {
+                            engine.voice = chosenVoice
+                        } catch (_: Exception) {
+                            // fallback to default language voice
+                        }
+                    }
+                    if (preferMale) {
+                        effectivePitch = if (isExplicitMale) {
+                            (effectivePitch * 0.95f).coerceIn(0.75f, 1.15f)
+                        } else {
+                            (effectivePitch * 0.81f).coerceIn(0.70f, 1.05f)
+                        }
+                    }
+                }
+                engine.setSpeechRate(rate.coerceIn(0.65f, 1.30f))
+                engine.setPitch(effectivePitch)
+                val safeId = if (utteranceId.isNotBlank()) utteranceId else "mc_tts"
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, safeId) == TextToSpeech.SUCCESS
             } catch (_: Exception) {
                 false
             }

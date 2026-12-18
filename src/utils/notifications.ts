@@ -63,7 +63,16 @@ interface AndroidBridgeApi {
   clearCustomLockscreenWallpaperPhoto?: () => void;
   consumeWidgetTasbihDelta?: () => number;
   getLastKnownAndroidLocation?: () => string;
-  speakText?: (text: string, lang: string) => void;
+  speakText?: (text: string, lang: string) => boolean;
+  speakTextWithId?: (text: string, lang: string, utteranceId: string) => boolean;
+  speakTextStyled?: (
+    text: string,
+    lang: string,
+    utteranceId: string,
+    rate: number,
+    pitch: number,
+    preferMale: boolean
+  ) => boolean;
   stopSpeech?: () => void;
   syncAutoGpsPreference?: (enabled: boolean) => void;
 }
@@ -726,10 +735,298 @@ export function getNativeLastKnownLocation(): NativeAndroidLocation | null {
   }
 }
 
+const INDO_MALE_VOICE_TOKENS = [
+  'male',
+  'pria',
+  'laki',
+  'ardi',
+  'ardhi',
+  'andika',
+  'budi',
+  'smtm',
+  'm00',
+  'x-idd',
+  'x-ide',
+];
+
+const INDO_FEMALE_VOICE_TOKENS = [
+  'female',
+  'wanita',
+  'perempuan',
+  'gadis',
+  'damayanti',
+  'smtf',
+  'f00',
+  'x-idc',
+  'x-idf',
+];
+
+function pickBrowserVoice(
+  voices: SpeechSynthesisVoice[],
+  lang: 'id-ID' | 'ar-SA',
+  preferMale: boolean
+): { voice?: SpeechSynthesisVoice; explicitMale: boolean } {
+  const prefix = lang.slice(0, 2).toLowerCase();
+  const candidates = voices.filter((v) => {
+    const l = v.lang.toLowerCase();
+    return prefix === 'id' ? l.startsWith('id') || l.startsWith('in') : l.startsWith(prefix);
+  });
+  if (candidates.length === 0) return { voice: undefined, explicitMale: false };
+
+  const isMale = (v: SpeechSynthesisVoice) => {
+    const n = v.name.toLowerCase();
+    return INDO_MALE_VOICE_TOKENS.some((t) => n.includes(t)) && !INDO_FEMALE_VOICE_TOKENS.some((t) => n.includes(t));
+  };
+  const isFemale = (v: SpeechSynthesisVoice) => {
+    const n = v.name.toLowerCase();
+    return INDO_FEMALE_VOICE_TOKENS.some((t) => n.includes(t));
+  };
+
+  if (preferMale) {
+    const exactMale = candidates.find(isMale);
+    if (exactMale) return { voice: exactMale, explicitMale: true };
+    const neutral = candidates.find((v) => !isFemale(v));
+    if (neutral) return { voice: neutral, explicitMale: false };
+  }
+  const first = candidates[0];
+  return { voice: first, explicitMale: isMale(first) };
+}
+
+function ensureBrowserVoicesReady(): Promise<SpeechSynthesisVoice[]> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return Promise.resolve([]);
+  const existing = window.speechSynthesis.getVoices();
+  if (existing.length > 0) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.speechSynthesis.removeEventListener?.('voiceschanged', onVoices);
+      window.clearTimeout(timer);
+      resolve(window.speechSynthesis.getVoices());
+    };
+    const onVoices = () => finish();
+    const timer = window.setTimeout(finish, 350);
+    window.speechSynthesis.addEventListener?.('voiceschanged', onVoices);
+  });
+}
+
+function normalizeIndonesianSpeechText(raw: string): string {
+  return raw
+    .replace(/\[\s*\d+\s*\]/g, '')
+    .replace(/\bSwt\.?(?=\s|$|[.,;:])/gi, 'Subhanahu wa Taala')
+    .replace(/\bSaw\.?(?=\s|$|[.,;:])/gi, 'shallallahu alaihi wasallam')
+    .replace(/\bQS\.\s*/gi, 'Surat ')
+    .replace(/\ba\.s\./gi, 'alaihissalam')
+    .replace(/\br\.a\./gi, 'radhiyallahu anhu')
+    .replace(/\)\s*-\s*/g, '')
+    .replace(/\(/g, ', ')
+    .replace(/\)/g, ', ')
+    .replace(/[—–]/g, ', ')
+    .replace(/\s+-\s+/g, ', ')
+    .replace(/\.{2,}/g, '.')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/,\s*([.;:!?])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface SpeechClause {
+  text: string;
+  pauseAfterMs: number;
+  pitchOffset: number;
+  rateFactor: number;
+}
+
+function splitIndonesianSpeechClauses(rawText: string): SpeechClause[] {
+  const normalized = normalizeIndonesianSpeechText(rawText);
+  if (!normalized) return [];
+
+  const rawMatches = normalized.match(/[^.!?;:,]+(?:[.,!?;:](?!\d)|$)/g) || [normalized];
+  const clauses: SpeechClause[] = [];
+
+  const pushWithBreathSplit = (segRaw: string) => {
+    const trimmed = segRaw.replace(/^[\s,;:.!?-]+/, '').trim();
+    if (!trimmed) return;
+
+    const punctMatch = trimmed.match(/([.!?;:,])$/);
+    const punct = punctMatch ? punctMatch[1] : '';
+
+    if (trimmed.length > 115) {
+      const conjunctions = [' dan ', ' yang ', ' serta ', ' karena ', ' agar ', ' supaya ', ' melainkan ', ' tetapi '];
+      const mid = Math.floor(trimmed.length / 2);
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (const conj of conjunctions) {
+        let pos = trimmed.indexOf(conj, 24);
+        while (pos !== -1 && pos < trimmed.length - 20) {
+          const dist = Math.abs(pos - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = pos;
+          }
+          pos = trimmed.indexOf(conj, pos + conj.length);
+        }
+      }
+      if (bestIdx > 20) {
+        const part1 = trimmed.slice(0, bestIdx).trim();
+        const part2 = trimmed.slice(bestIdx).trim();
+        if (part1) {
+          clauses.push({ text: `${part1},`, pauseAfterMs: 160, pitchOffset: 0.01, rateFactor: 1.0 });
+        }
+        if (part2) {
+          pushWithBreathSplit(part2);
+        }
+        return;
+      }
+    }
+
+    let pauseAfterMs = 300;
+    let pitchOffset = 0;
+    let rateFactor = 0.98;
+    if (punct === '?') {
+      pauseAfterMs = 470;
+      pitchOffset = 0.05;
+      rateFactor = 0.97;
+    } else if (punct === '!') {
+      pauseAfterMs = 440;
+      pitchOffset = 0.02;
+      rateFactor = 0.98;
+    } else if (punct === '.') {
+      pauseAfterMs = 460;
+      pitchOffset = -0.03;
+      rateFactor = 0.95;
+    } else if (punct === ';' || punct === ':') {
+      pauseAfterMs = 310;
+      pitchOffset = -0.01;
+      rateFactor = 0.97;
+    } else if (punct === ',') {
+      pauseAfterMs = 215;
+      pitchOffset = 0.01;
+      rateFactor = 1.0;
+    }
+
+    clauses.push({ text: trimmed, pauseAfterMs, pitchOffset, rateFactor });
+  };
+
+  for (const part of rawMatches) {
+    pushWithBreathSplit(part);
+  }
+  return clauses;
+}
+
+function waitCancelable(ms: number, isCancelled?: () => boolean): Promise<void> {
+  if (ms <= 0 || isCancelled?.()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const tick = window.setInterval(() => {
+      if (isCancelled?.() || Date.now() - start >= ms) {
+        window.clearInterval(tick);
+        resolve();
+      }
+    }, 45);
+  });
+}
+
+function speakSingleClauseNative(
+  clauseText: string,
+  lang: 'id-ID' | 'ar-SA',
+  rate: number,
+  pitch: number,
+  preferMale: boolean,
+  isCancelled?: () => boolean
+): Promise<void> {
+  const maxWaitMs = Math.min(20000, Math.max(3000, clauseText.length * 140));
+  return new Promise((resolve) => {
+    const uid = `qarti_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('nativeTtsFinished', onTtsDone as EventListener);
+      window.clearTimeout(timer);
+      window.clearInterval(pollCancel);
+      resolve();
+    };
+    const onTtsDone = (e: CustomEvent<{ id?: string }>) => {
+      if (e.detail?.id === uid) done();
+    };
+    const timer = window.setTimeout(done, maxWaitMs);
+    const pollCancel = window.setInterval(() => {
+      if (isCancelled?.()) {
+        window.AndroidBridge?.stopSpeech?.();
+        done();
+      }
+    }, 100);
+    window.addEventListener('nativeTtsFinished', onTtsDone as EventListener);
+    const ok = window.AndroidBridge?.speakTextStyled
+      ? window.AndroidBridge.speakTextStyled(clauseText, lang, uid, rate, pitch, preferMale)
+      : window.AndroidBridge?.speakTextWithId?.(clauseText, lang, uid);
+    if (!ok) done();
+  });
+}
+
+function speakSingleClauseBrowser(
+  clauseText: string,
+  lang: 'id-ID' | 'ar-SA',
+  rate: number,
+  pitch: number,
+  voice: SpeechSynthesisVoice | undefined,
+  isCancelled?: () => boolean
+): Promise<void> {
+  const maxWaitMs = Math.min(20000, Math.max(3000, clauseText.length * 140));
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.clearInterval(pollCancel);
+      resolve();
+    };
+    const timer = window.setTimeout(() => {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+      done();
+    }, maxWaitMs);
+    const pollCancel = window.setInterval(() => {
+      if (isCancelled?.()) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+        done();
+      }
+    }, 100);
+
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clauseText);
+      utter.lang = lang;
+      utter.rate = Math.max(0.7, Math.min(1.25, rate));
+      utter.pitch = Math.max(0.7, Math.min(1.25, pitch));
+      if (voice) utter.voice = voice;
+      utter.onend = done;
+      utter.onerror = done;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      done();
+    }
+  });
+}
+
 export function speakArabicOrIndo(text: string, lang: 'ar-SA' | 'id-ID' = 'id-ID'): boolean {
-  const clean = text.trim();
+  const clean = lang === 'id-ID' ? normalizeIndonesianSpeechText(text) : text.trim();
   if (!clean || typeof window === 'undefined') return false;
   try {
+    if (window.AndroidBridge?.speakTextStyled) {
+      window.AndroidBridge.speakTextStyled(clean, lang, 'mc_tts', lang === 'ar-SA' ? 0.85 : 0.88, 1.0, true);
+      return true;
+    }
     if (window.AndroidBridge?.speakText) {
       window.AndroidBridge.speakText(clean, lang);
       return true;
@@ -738,17 +1035,82 @@ export function speakArabicOrIndo(text: string, lang: 'ar-SA' | 'id-ID' = 'id-ID
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(clean);
       utter.lang = lang;
-      utter.rate = lang === 'ar-SA' ? 0.88 : 0.96;
+      utter.rate = lang === 'ar-SA' ? 0.85 : 0.88;
       const voices = window.speechSynthesis.getVoices();
-      const langPrefix = lang.slice(0, 2).toLowerCase();
-      const matched = voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
-      if (matched) utter.voice = matched;
+      const picked = pickBrowserVoice(voices, lang, true);
+      if (picked.voice) utter.voice = picked.voice;
+      utter.pitch = picked.explicitMale ? 0.95 : 0.81;
       window.speechSynthesis.speak(utter);
       return true;
     }
     return false;
   } catch {
     return false;
+  }
+}
+
+export async function speakTranslationAsync(
+  text: string,
+  lang: 'id-ID' | 'ar-SA' = 'id-ID',
+  isCancelled?: () => boolean,
+  rate = 0.87,
+  preferMale = true
+): Promise<void> {
+  if (!text.trim() || typeof window === 'undefined' || isCancelled?.()) {
+    return;
+  }
+
+  const clauses =
+    lang === 'id-ID'
+      ? splitIndonesianSpeechClauses(text)
+      : [{ text: text.trim(), pauseAfterMs: 320, pitchOffset: 0, rateFactor: 1 }];
+  if (clauses.length === 0) return;
+
+  const baseRate = Math.max(0.75, Math.min(1.15, rate));
+  const useNative = Boolean(window.AndroidBridge?.speakTextStyled || window.AndroidBridge?.speakTextWithId);
+  let browserVoice: SpeechSynthesisVoice | undefined;
+  let browserBasePitch = preferMale ? 0.81 : 1.0;
+
+  if (!useNative && 'speechSynthesis' in window) {
+    const voices = await ensureBrowserVoicesReady();
+    if (isCancelled?.()) return;
+    const picked = pickBrowserVoice(voices, lang, preferMale);
+    browserVoice = picked.voice;
+    browserBasePitch = preferMale ? (picked.explicitMale ? 0.95 : 0.81) : 1.0;
+  } else if (!useNative) {
+    return;
+  }
+
+  for (let i = 0; i < clauses.length; i++) {
+    if (isCancelled?.()) return;
+    const c = clauses[i];
+    const isLast = i === clauses.length - 1;
+    const clauseRate = Math.max(0.72, Math.min(1.2, baseRate * c.rateFactor));
+    const finalPitchShift = isLast && c.pitchOffset === 0 ? -0.02 : c.pitchOffset;
+
+    if (useNative) {
+      await speakSingleClauseNative(
+        c.text,
+        lang,
+        clauseRate,
+        Math.max(0.75, Math.min(1.2, 1.0 + finalPitchShift)),
+        preferMale,
+        isCancelled
+      );
+    } else {
+      await speakSingleClauseBrowser(
+        c.text,
+        lang,
+        clauseRate,
+        Math.max(0.7, Math.min(1.25, browserBasePitch + finalPitchShift)),
+        browserVoice,
+        isCancelled
+      );
+    }
+
+    if (isCancelled?.()) return;
+    const pauseMs = isLast ? Math.min(320, c.pauseAfterMs) : c.pauseAfterMs;
+    await waitCancelable(pauseMs, isCancelled);
   }
 }
 
