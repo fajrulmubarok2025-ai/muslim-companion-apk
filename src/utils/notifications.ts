@@ -79,6 +79,7 @@ interface AndroidBridgeApi {
   hasNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number) => boolean;
   hasNotificationPolicyAccess?: () => boolean;
   openNotificationPolicySettings?: () => void;
+  requestFreshAndroidLocation?: () => boolean;
 }
 
 declare global {
@@ -276,6 +277,11 @@ export async function cacheNativeMurottalAudioBlob(
 export function hasNativeMurottalOffline(qari: string, surahNum: number, ayatNum: number): boolean {
   if (!isNativeAndroidApk() || typeof window === 'undefined') return false;
   return Boolean(window.AndroidBridge?.hasNativeMurottalAudio?.(qari, surahNum, ayatNum) ?? false);
+}
+
+export function triggerNativeFreshLocation(): boolean {
+  if (!isNativeAndroidApk() || typeof window === 'undefined') return false;
+  return Boolean(window.AndroidBridge?.requestFreshAndroidLocation?.() ?? false);
 }
 
 export function openAndroidExactAlarmSettings(): void {

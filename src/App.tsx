@@ -94,6 +94,7 @@ import {
   syncNativeAutoGpsPreference,
   syncNativeLockscreenWallpaper,
   syncNativeLockscreenWisdom,
+  triggerNativeFreshLocation,
 } from './utils/notifications';
 import {
   computeGeoDistanceKm,
@@ -214,7 +215,9 @@ export default function App() {
   const [locationName, setLocationName] = useState('Memuat lokasi...');
   const [regionTimezoneLabel, setRegionTimezoneLabel] = useState<string>(() => getTimezoneLabel());
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [autoGpsEnabled, setAutoGpsEnabled] = useState(() => localStorage.getItem('autoGpsEnabled') !== 'false');
+  const [autoGpsEnabled, setAutoGpsEnabled] = useState(
+    () => localStorage.getItem('autoGpsExplicitOff') !== 'true'
+  );
   const [sourceNote, setSourceNote] = useState(
     'Sumber: Kemenag RI (myQuran API) & AlAdhan API. Cache otomatis 1 bulan penuh untuk mode offline.'
   );
@@ -437,6 +440,7 @@ export default function App() {
   coordsRef.current = coords;
   const lastAutoGpsCheckRef = useRef(0);
   const autoGpsBusyRef = useRef(false);
+  const sessionManualOverrideRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -1102,19 +1106,22 @@ export default function App() {
   );
 
   const checkAndSyncAutoGps = useCallback(
-    async (opts?: { force?: boolean; showChangeToast?: boolean; wasIpOrApprox?: boolean }) => {
+    async (opts?: { force?: boolean; showChangeToast?: boolean; wasIpOrApprox?: boolean; preferFresh?: boolean }) => {
       const force = Boolean(opts?.force);
-      if (!force && !autoGpsEnabledRef.current) return;
+      if (!force && (!autoGpsEnabledRef.current || sessionManualOverrideRef.current)) return;
       const nowMs = Date.now();
-      if (!force && (autoGpsBusyRef.current || nowMs - lastAutoGpsCheckRef.current < 30000)) {
+      if (!force && (autoGpsBusyRef.current || nowMs - lastAutoGpsCheckRef.current < 10000)) {
         return;
       }
       autoGpsBusyRef.current = true;
       lastAutoGpsCheckRef.current = nowMs;
+      if (isNativeAndroidApk()) {
+        triggerNativeFreshLocation();
+      }
       try {
-        const pos = await getQuickPosition();
+        const pos = await getQuickPosition(opts?.preferFresh ?? true);
         if (!pos) return;
-        if (!force && !autoGpsEnabledRef.current) return;
+        if (!force && (!autoGpsEnabledRef.current || sessionManualOverrideRef.current)) return;
         const { latitude, longitude } = pos.coords;
         const distKm = computeGeoDistanceKm(
           coordsRef.current.lat,
@@ -1122,9 +1129,9 @@ export default function App() {
           latitude,
           longitude
         );
-        if (force || opts?.wasIpOrApprox || coordsRef.current.isApprox || distKm >= 1.5) {
+        if (force || opts?.wasIpOrApprox || coordsRef.current.isApprox || distKm >= 1.0) {
           await resolveAndApplyGpsPosition(latitude, longitude, {
-            toastMessagePrefix: opts?.showChangeToast ? 'Lokasi otomatis diperbarui' : undefined,
+            toastMessagePrefix: opts?.showChangeToast && distKm >= 1.0 ? 'Lokasi otomatis diperbarui' : undefined,
           });
         }
       } catch {
@@ -1153,12 +1160,12 @@ export default function App() {
           if (wasCoarseGps && loc.lat != null && loc.lon != null && autoGpsEnabledRef.current) {
             // Immediately upgrade legacy kabupaten-level GPS cache to exact kecamatan coordinates
             void resolveAndApplyGpsPosition(loc.lat, loc.lon);
-            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox: true });
+            void checkAndSyncAutoGps({ force: true, showChangeToast: true, wasIpOrApprox: true, preferFresh: true });
             return;
           }
           loadByKemenagCity(loc.cityId, loc.name, loc.lat, loc.lon);
           if (autoGpsEnabledRef.current) {
-            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox: wasIpOrApprox || wasCoarseGps });
+            void checkAndSyncAutoGps({ force: true, showChangeToast: true, wasIpOrApprox: wasIpOrApprox || wasCoarseGps, preferFresh: true });
           }
           return;
         }
@@ -1166,7 +1173,7 @@ export default function App() {
           coordsRef.current = { lat: loc.lat, lon: loc.lon, isApprox: Boolean(loc.isApprox) };
           loadByCoords(loc.lat, loc.lon, loc.name);
           if (autoGpsEnabledRef.current) {
-            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox: wasIpOrApprox || wasCoarseGps });
+            void checkAndSyncAutoGps({ force: true, showChangeToast: true, wasIpOrApprox: wasIpOrApprox || wasCoarseGps, preferFresh: true });
           }
           return;
         }
@@ -1269,12 +1276,31 @@ export default function App() {
     initLocation();
   }, [initLocation]);
 
-  // Continuous background & travel GPS tracking (auto-updates when moving >= 2.5 km across kecamatan/kota)
+  // Continuous background & travel GPS tracking (auto-updates when moving >= 1 km across kecamatan/kota)
   useEffect(() => {
     if (!autoGpsEnabled) return;
 
     let watchId: number | null = null;
     let cancelled = false;
+
+    const handleIncomingCoords = (latitude: number, longitude: number, forceCheck = false) => {
+      if (!autoGpsEnabledRef.current || sessionManualOverrideRef.current || autoGpsBusyRef.current) return;
+      const distKm = computeGeoDistanceKm(
+        coordsRef.current.lat,
+        coordsRef.current.lon,
+        latitude,
+        longitude
+      );
+      if (forceCheck || coordsRef.current.isApprox || distKm >= 1.0) {
+        lastAutoGpsCheckRef.current = Date.now();
+        autoGpsBusyRef.current = true;
+        resolveAndApplyGpsPosition(latitude, longitude, {
+          toastMessagePrefix: distKm >= 1.0 ? 'Lokasi otomatis diperbarui' : undefined,
+        }).finally(() => {
+          autoGpsBusyRef.current = false;
+        });
+      }
+    };
 
     const startWatcherIfPermitted = async () => {
       if (typeof navigator === 'undefined' || !navigator.geolocation) return;
@@ -1291,30 +1317,14 @@ export default function App() {
 
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
-          if (!autoGpsEnabledRef.current || autoGpsBusyRef.current) return;
           const nowMs = Date.now();
-          if (nowMs - lastAutoGpsCheckRef.current < 35000) return;
-          const { latitude, longitude } = pos.coords;
-          const distKm = computeGeoDistanceKm(
-            coordsRef.current.lat,
-            coordsRef.current.lon,
-            latitude,
-            longitude
-          );
-          if (coordsRef.current.isApprox || distKm >= 1.5) {
-            lastAutoGpsCheckRef.current = nowMs;
-            autoGpsBusyRef.current = true;
-            resolveAndApplyGpsPosition(latitude, longitude, {
-              toastMessagePrefix: 'Lokasi otomatis diperbarui',
-            }).finally(() => {
-              autoGpsBusyRef.current = false;
-            });
-          }
+          if (nowMs - lastAutoGpsCheckRef.current < 12000) return;
+          handleIncomingCoords(pos.coords.latitude, pos.coords.longitude);
         },
         () => {
           // ignore passive watch failures
         },
-        { enableHighAccuracy: false, maximumAge: 60000, timeout: 15000 }
+        { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
       );
     };
 
@@ -1322,26 +1332,45 @@ export default function App() {
 
     const onTravelResumeCheck = () => {
       if (document.visibilityState === 'hidden') return;
-      void checkAndSyncAutoGps({ showChangeToast: true });
+      void checkAndSyncAutoGps({ showChangeToast: true, preferFresh: true });
     };
     const onAndroidLocationGranted = () => {
-      void checkAndSyncAutoGps({ force: true, showChangeToast: true });
+      sessionManualOverrideRef.current = false;
+      void checkAndSyncAutoGps({ force: true, showChangeToast: true, preferFresh: true });
     };
+    const onAndroidFreshLocation = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ lat?: number; lon?: number }>).detail;
+      if (detail && Number.isFinite(detail.lat) && Number.isFinite(detail.lon)) {
+        handleIncomingCoords(Number(detail.lat), Number(detail.lon), false);
+      }
+    };
+
+    // Periodic visible-tab check in case mobile browser drops watchPosition during travel
+    const travelTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkAndSyncAutoGps({ showChangeToast: true, preferFresh: true });
+      }
+    }, 90_000);
 
     document.addEventListener('visibilitychange', onTravelResumeCheck);
     window.addEventListener('focus', onTravelResumeCheck);
+    window.addEventListener('pageshow', onTravelResumeCheck);
     window.addEventListener('androidAppResumed', onTravelResumeCheck);
     window.addEventListener('androidLocationGranted', onAndroidLocationGranted);
+    window.addEventListener('androidFreshLocation', onAndroidFreshLocation);
 
     return () => {
       cancelled = true;
+      window.clearInterval(travelTimer);
       if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId);
       }
       document.removeEventListener('visibilitychange', onTravelResumeCheck);
       window.removeEventListener('focus', onTravelResumeCheck);
+      window.removeEventListener('pageshow', onTravelResumeCheck);
       window.removeEventListener('androidAppResumed', onTravelResumeCheck);
       window.removeEventListener('androidLocationGranted', onAndroidLocationGranted);
+      window.removeEventListener('androidFreshLocation', onAndroidFreshLocation);
     };
   }, [autoGpsEnabled, checkAndSyncAutoGps, resolveAndApplyGpsPosition]);
 
@@ -2147,17 +2176,19 @@ export default function App() {
     };
   }, [dzikirMotionEnabled, dzikirVolumeEnabled]);
 
+  // Manual search/preset only pauses auto-GPS for the current session so the app won't snap back
+  // while checking another city, and automatically resumes real GPS detection on next app open.
   const disableAutoGpsForManualSelection = useCallback(() => {
-    setAutoGpsEnabled(false);
-    autoGpsEnabledRef.current = false;
-    localStorage.setItem('autoGpsEnabled', 'false');
+    sessionManualOverrideRef.current = true;
   }, []);
 
   const handleUseGps = useCallback(async () => {
     getAudioCtx();
+    sessionManualOverrideRef.current = false;
     setAutoGpsEnabled(true);
     autoGpsEnabledRef.current = true;
     localStorage.setItem('autoGpsEnabled', 'true');
+    localStorage.setItem('autoGpsExplicitOff', 'false');
     syncNativeAutoGpsPreference(true);
     setGpsLoading(true);
     try {
@@ -2165,7 +2196,7 @@ export default function App() {
         setLocationName(statusMsg);
       });
       const { latitude, longitude } = pos.coords;
-      setLocationName('Mengidentifikasi wilayah Indonesia...');
+      setLocationName('Mengidentifikasi kecamatan...');
       lastAutoGpsCheckRef.current = Date.now();
       const resolved = await resolveAndApplyGpsPosition(latitude, longitude);
       showToast(`Lokasi GPS diperbarui: ${resolved.displayName}`);
@@ -2192,9 +2223,11 @@ export default function App() {
 
   const handleToggleAutoGps = useCallback(
     (val: boolean) => {
+      sessionManualOverrideRef.current = false;
       setAutoGpsEnabled(val);
       autoGpsEnabledRef.current = val;
       localStorage.setItem('autoGpsEnabled', String(val));
+      localStorage.setItem('autoGpsExplicitOff', val ? 'false' : 'true');
       syncNativeAutoGpsPreference(val);
       if (val) {
         showToast('GPS Otomatis diaktifkan. Mendeteksi lokasi terkini...');
@@ -2669,22 +2702,25 @@ export default function App() {
     (value: string, kemenagQuery: string, label: string) => {
       disableAutoGpsForManualSelection();
       void loadPreset(value, kemenagQuery, label);
+      showToast(`Lokasi sementara: ${label}. GPS Auto aktif lagi saat dibuka ulang.`);
     },
-    [disableAutoGpsForManualSelection, loadPreset]
+    [disableAutoGpsForManualSelection, loadPreset, showToast]
   );
   const handleSelectKemenagCity = useCallback(
     (id: string, name: string) => {
       disableAutoGpsForManualSelection();
       loadByKemenagCity(id, name, null, null);
+      showToast(`Lokasi sementara: ${name}. GPS Auto aktif lagi saat dibuka ulang.`);
     },
-    [disableAutoGpsForManualSelection, loadByKemenagCity]
+    [disableAutoGpsForManualSelection, loadByKemenagCity, showToast]
   );
   const handleSelectCoords = useCallback(
     (lat: number, lon: number, name: string) => {
       disableAutoGpsForManualSelection();
       loadByCoords(lat, lon, name, true);
+      showToast(`Lokasi sementara: ${name}. GPS Auto aktif lagi saat dibuka ulang.`);
     },
-    [disableAutoGpsForManualSelection, loadByCoords]
+    [disableAutoGpsForManualSelection, loadByCoords, showToast]
   );
 
   const handlePickAdzanFile = useCallback(

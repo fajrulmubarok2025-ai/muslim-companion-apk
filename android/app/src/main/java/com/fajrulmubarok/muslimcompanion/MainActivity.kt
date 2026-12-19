@@ -15,10 +15,13 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -80,6 +83,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var tts: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    private var lastFreshLocRequestMs = 0L
+    private var freshLocCancelSignal: CancellationSignal? = null
 
     private val adzanStoppedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -615,6 +620,100 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 webView.evaluateJavascript("window.dispatchEvent(new Event('androidAppResumed'));", null)
             }
             flushPendingSurahOpen()
+            if (PrayerStorage.isAutoGpsEnabled(this)) {
+                requestFreshAndroidLocationInternal(force = false)
+            }
+        }
+    }
+
+    private fun pushFreshLocationToWeb(loc: Location) {
+        if (!::webView.isInitialized) return
+        val lat = loc.latitude
+        val lon = loc.longitude
+        val acc = loc.accuracy.toDouble()
+        val timeMs = loc.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+        webView.post {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('androidFreshLocation',{detail:{lat:$lat,lon:$lon,accuracy:$acc,time:$timeMs}}));",
+                null
+            )
+        }
+    }
+
+    private fun requestFreshAndroidLocationInternal(force: Boolean): Boolean {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastFreshLocRequestMs < 8_000L) return false
+        val fine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return false
+
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        val candidateProviders = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            candidateProviders.add(LocationManager.FUSED_PROVIDER)
+        }
+        if (fine) candidateProviders.add(LocationManager.GPS_PROVIDER)
+        candidateProviders.add(LocationManager.NETWORK_PROVIDER)
+        val enabledProvider = candidateProviders.firstOrNull { p ->
+            try {
+                lm.isProviderEnabled(p)
+            } catch (_: Exception) {
+                false
+            }
+        } ?: return false
+
+        lastFreshLocRequestMs = now
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                freshLocCancelSignal?.cancel()
+                val signal = CancellationSignal()
+                freshLocCancelSignal = signal
+                @Suppress("MissingPermission")
+                lm.getCurrentLocation(enabledProvider, signal, mainExecutor) { loc ->
+                    if (loc != null) {
+                        pushFreshLocationToWeb(loc)
+                    } else if (enabledProvider != LocationManager.NETWORK_PROVIDER) {
+                        try {
+                            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                                @Suppress("MissingPermission")
+                                lm.getCurrentLocation(
+                                    LocationManager.NETWORK_PROVIDER,
+                                    null,
+                                    mainExecutor
+                                ) { netLoc ->
+                                    if (netLoc != null) pushFreshLocationToWeb(netLoc)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // ignore fallback failure
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION", "MissingPermission")
+                lm.requestSingleUpdate(
+                    enabledProvider,
+                    object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            pushFreshLocationToWeb(location)
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                        override fun onProviderEnabled(provider: String) {}
+                        override fun onProviderDisabled(provider: String) {}
+                    },
+                    Looper.getMainLooper()
+                )
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1300,6 +1399,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     openAppNotificationSettings()
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun requestFreshAndroidLocation(): Boolean {
+            runOnUiThread {
+                requestFreshAndroidLocationInternal(force = true)
+            }
+            return true
         }
     }
 }

@@ -1181,23 +1181,43 @@ export function getAccuratePosition(onStatus?: (msg: string) => void): Promise<G
   });
 }
 
-export async function getQuickPosition(): Promise<GeolocationPosition | null> {
+export async function getQuickPosition(preferFresh = true): Promise<GeolocationPosition | null> {
   if (typeof navigator !== 'undefined' && navigator.geolocation) {
+    // Stage 1: Fresh high-accuracy GPS fix (never accept stale city from earlier in the trip)
     try {
       const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: false,
-          timeout: 7000,
-          maximumAge: 90000,
+          enableHighAccuracy: true,
+          timeout: 9000,
+          maximumAge: preferFresh ? 0 : 15000,
         });
       });
       return pos;
+    } catch (err) {
+      const code = (err as GeolocationPositionError | undefined)?.code;
+      if (code === 1 /* PERMISSION_DENIED */) {
+        return null;
+      }
+    }
+
+    // Stage 2: Fresh network / Wi-Fi / cell-tower fix (works indoors)
+    try {
+      const pos2 = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: false,
+          timeout: 9000,
+          maximumAge: preferFresh ? 0 : 30000,
+        });
+      });
+      return pos2;
     } catch {
-      // fall through to native fallback below
+      // fall through to native fresh-only fallback below
     }
   }
   const nativeLoc = getNativeLastKnownLocation();
-  if (nativeLoc && Date.now() - nativeLoc.timestamp <= 2 * 60 * 60 * 1000) {
+  // Only accept Android last-known cache if it is genuinely recent (<= 5 min),
+  // never a 45–120 minute old coordinate from a previous kecamatan.
+  if (nativeLoc && Date.now() - nativeLoc.timestamp <= 5 * 60 * 1000) {
     return nativeLocationToGeoPosition(nativeLoc);
   }
   return null;
