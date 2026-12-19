@@ -842,8 +842,9 @@ export default function App() {
   const loadByCoords = useCallback(
     async (lat: number, lon: number, labelName: string, saveLoc = true, explicitTz?: string) => {
       const token = ++locationTokenRef.current;
-      const locKey = `coords:${lat.toFixed(2)},${lon.toFixed(2)}`;
+      const locKey = `coords:${lat.toFixed(3)},${lon.toFixed(3)}`;
       const tzInfo = getIndonesiaTimezone(lat, lon);
+      const inIndonesia = Boolean(tzInfo);
       const tzString = explicitTz || tzInfo?.tz;
       setRegionTimezoneLabel(tzInfo?.label || getTimezoneLabel());
 
@@ -860,17 +861,20 @@ export default function App() {
       const todayKey = formatDateKey(n);
       const tzParam = tzString ? `&timezonestring=${encodeURIComponent(tzString)}` : '';
 
+      // Apply Kemenag RI standard ihtiyat (+2 min for obligatory prayers & imsak, -2 min for sunrise)
       const mapT = (t: Record<string, string>): PrayerTimings => {
-        const sr = cleanTimeStr(t.Sunrise);
+        const rawSr = cleanTimeStr(t.Sunrise);
+        const sr = inIndonesia ? addMinutesToHHMM(rawSr, -2) : rawSr;
+        const adj = (v: string) => (inIndonesia ? addMinutesToHHMM(cleanTimeStr(v), 2) : cleanTimeStr(v));
         return {
-          Imsak: cleanTimeStr(t.Imsak),
-          Fajr: cleanTimeStr(t.Fajr),
+          Imsak: adj(t.Imsak),
+          Fajr: adj(t.Fajr),
           Sunrise: sr,
           Dhuha: addMinutesToHHMM(sr, 23),
-          Dhuhr: cleanTimeStr(t.Dhuhr),
-          Asr: cleanTimeStr(t.Asr),
-          Maghrib: cleanTimeStr(t.Maghrib),
-          Isha: cleanTimeStr(t.Isha),
+          Dhuhr: adj(t.Dhuhr),
+          Asr: adj(t.Asr),
+          Maghrib: adj(t.Maghrib),
+          Isha: adj(t.Isha),
         };
       };
 
@@ -894,7 +898,7 @@ export default function App() {
             applyTimings(
               monthMap[todayKey],
               labelName,
-              `Sumber: AlAdhan API (Metode Kemenag RI${tzInfo ? ` · ${tzInfo.label}` : ''} · Cache 1 bulan offline).`,
+              `Sumber: Koordinat Akurat Per Kecamatan (Metode Kemenag RI${inIndonesia ? ' + Ihtiyat 2 mnt' : ''}${tzInfo ? ` · ${tzInfo.label}` : ''} · Cache 1 bulan offline).`,
               locKey
             );
             return;
@@ -1086,17 +1090,15 @@ export default function App() {
     ) => {
       const resolved = await resolveGpsLocation(latitude, longitude);
       if (resolved.tzInfo) setRegionTimezoneLabel(resolved.tzInfo.label);
-      if (resolved.kemenagCity) {
-        await loadByKemenagCity(resolved.kemenagCity.id, resolved.displayName, latitude, longitude);
-      } else {
-        await loadByCoords(latitude, longitude, resolved.displayName, true, resolved.tzInfo?.tz);
-      }
+      // Always calculate prayer times from exact GPS coordinates so every kecamatan gets its accurate schedule
+      // (instead of snapping the entire regency/kabupaten to a single center time).
+      await loadByCoords(latitude, longitude, resolved.displayName, true, resolved.tzInfo?.tz);
       if (opts?.toastMessagePrefix) {
         showToast(`${opts.toastMessagePrefix}: ${resolved.displayName}`);
       }
       return resolved;
     },
-    [loadByCoords, loadByKemenagCity, showToast]
+    [loadByCoords, showToast]
   );
 
   const checkAndSyncAutoGps = useCallback(
@@ -1104,7 +1106,7 @@ export default function App() {
       const force = Boolean(opts?.force);
       if (!force && !autoGpsEnabledRef.current) return;
       const nowMs = Date.now();
-      if (!force && (autoGpsBusyRef.current || nowMs - lastAutoGpsCheckRef.current < 35000)) {
+      if (!force && (autoGpsBusyRef.current || nowMs - lastAutoGpsCheckRef.current < 30000)) {
         return;
       }
       autoGpsBusyRef.current = true;
@@ -1120,7 +1122,7 @@ export default function App() {
           latitude,
           longitude
         );
-        if (force || opts?.wasIpOrApprox || coordsRef.current.isApprox || distKm >= 2.5) {
+        if (force || opts?.wasIpOrApprox || coordsRef.current.isApprox || distKm >= 1.5) {
           await resolveAndApplyGpsPosition(latitude, longitude, {
             toastMessagePrefix: opts?.showChangeToast ? 'Lokasi otomatis diperbarui' : undefined,
           });
@@ -1140,13 +1142,23 @@ export default function App() {
       if (raw) {
         const loc = JSON.parse(raw) as SavedLocation;
         const wasIpOrApprox = Boolean(loc.isApprox) || /\(IP Otomatis\)/i.test(loc.name || '');
+        const wasCoarseGps =
+          /\(GPS\)/i.test(loc.name || '') &&
+          !/\bKec\./i.test(loc.name || '') &&
+          (loc.mode === 'kemenag' || /^(KAB\.|KOTA)\s+/i.test(loc.name || ''));
         if (loc.mode === 'kemenag' && loc.cityId) {
           if (loc.lat != null && loc.lon != null) {
             coordsRef.current = { lat: loc.lat, lon: loc.lon, isApprox: Boolean(loc.isApprox) };
           }
+          if (wasCoarseGps && loc.lat != null && loc.lon != null && autoGpsEnabledRef.current) {
+            // Immediately upgrade legacy kabupaten-level GPS cache to exact kecamatan coordinates
+            void resolveAndApplyGpsPosition(loc.lat, loc.lon);
+            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox: true });
+            return;
+          }
           loadByKemenagCity(loc.cityId, loc.name, loc.lat, loc.lon);
           if (autoGpsEnabledRef.current) {
-            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox });
+            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox: wasIpOrApprox || wasCoarseGps });
           }
           return;
         }
@@ -1154,7 +1166,7 @@ export default function App() {
           coordsRef.current = { lat: loc.lat, lon: loc.lon, isApprox: Boolean(loc.isApprox) };
           loadByCoords(loc.lat, loc.lon, loc.name);
           if (autoGpsEnabledRef.current) {
-            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox });
+            void checkAndSyncAutoGps({ showChangeToast: true, wasIpOrApprox: wasIpOrApprox || wasCoarseGps });
           }
           return;
         }
@@ -1289,7 +1301,7 @@ export default function App() {
             latitude,
             longitude
           );
-          if (coordsRef.current.isApprox || distKm >= 2.5) {
+          if (coordsRef.current.isApprox || distKm >= 1.5) {
             lastAutoGpsCheckRef.current = nowMs;
             autoGpsBusyRef.current = true;
             resolveAndApplyGpsPosition(latitude, longitude, {

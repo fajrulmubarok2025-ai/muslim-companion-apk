@@ -42,7 +42,7 @@ import type {
   RawatibDailyState,
   WajibPrayerKey,
 } from '../types/app';
-import { computeGeoDistanceKm, fetchAllKemenagCities } from '../utils/indonesiaLocation';
+import { computeGeoDistanceKm, searchIndonesiaLocations } from '../utils/indonesiaLocation';
 import {
   copyTextSafe,
   getNativeAppVersionInfo,
@@ -360,59 +360,14 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
     }
     setSearching(true);
     setShowResults(true);
-    const cleanK = q.replace(/^(kabupaten|kab\.?|kota|kecamatan|kec\.?)\s+/i, '').trim();
-    const [kr, gr, allCities] = await Promise.allSettled([
-      fetch(`https://api.myquran.com/v2/sholat/kota/cari/${encodeURIComponent(cleanK)}`).then((r) => r.json()),
-      fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=id`).then((r) =>
-        r.json()
-      ),
-      fetchAllKemenagCities(),
-    ]);
-
-    const items: SearchResultItem[] = [];
-    const seenKemenagIds = new Set<string>();
-    if (kr.status === 'fulfilled' && kr.value?.status && Array.isArray(kr.value.data)) {
-      kr.value.data.slice(0, 8).forEach((c: { id: string; lokasi: string }) => {
-        seenKemenagIds.add(c.id);
-        items.push({
-          kind: 'kemenag',
-          id: c.id,
-          name: c.lokasi,
-          subtitle: 'Data Resmi Bimas Islam Kemenag RI',
-        });
-      });
+    try {
+      const items = await searchIndonesiaLocations(q);
+      setSearchResults(items);
+    } catch {
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
     }
-    if (allCities.status === 'fulfilled' && Array.isArray(allCities.value)) {
-      const needle = cleanK.toUpperCase();
-      allCities.value
-        .filter((c) => !seenKemenagIds.has(c.id) && c.lokasi.toUpperCase().includes(needle))
-        .slice(0, 8)
-        .forEach((c) => {
-          seenKemenagIds.add(c.id);
-          items.push({
-            kind: 'kemenag',
-            id: c.id,
-            name: c.lokasi,
-            subtitle: 'Data Resmi Bimas Islam Kemenag RI',
-          });
-        });
-    }
-    if (gr.status === 'fulfilled' && Array.isArray(gr.value?.results)) {
-      gr.value.results.forEach(
-        (p: { name: string; admin1?: string; country?: string; latitude: number; longitude: number }) => {
-          const fn = [p.name, p.admin1, p.country].filter(Boolean).join(', ');
-          items.push({
-            kind: 'coords',
-            name: fn,
-            subtitle: `Koordinat (${p.latitude.toFixed(3)}, ${p.longitude.toFixed(3)})`,
-            lat: p.latitude,
-            lon: p.longitude,
-          });
-        }
-      );
-    }
-    setSearchResults(items);
-    setSearching(false);
   };
 
   const handleCopySchedule = async () => {
@@ -642,7 +597,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-              placeholder="Cari kab/kota/kecamatan (misal: Kumai)"
+              placeholder="Cari kab/kota/kecamatan (misal: Kumai, Pangkalan Lada)"
               className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
             />
             <button

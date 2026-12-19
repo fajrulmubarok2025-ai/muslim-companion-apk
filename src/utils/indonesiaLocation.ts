@@ -16,6 +16,9 @@ export interface ResolvedGpsLocation {
   inIndonesia: boolean;
   kemenagCity: KemenagCity | null;
   tzInfo: IndonesiaTimezoneInfo | null;
+  kecamatanName?: string;
+  regencyName?: string;
+  villageName?: string;
 }
 
 export interface ResolvedIpLocation {
@@ -27,10 +30,22 @@ export interface ResolvedIpLocation {
   tzInfo: IndonesiaTimezoneInfo | null;
 }
 
+export interface LocationSearchResult {
+  kind: 'kemenag' | 'coords';
+  id?: string;
+  name: string;
+  subtitle: string;
+  lat?: number;
+  lon?: number;
+}
+
 const KEMENAG_CITIES_CACHE_KEY = 'kemenagCitiesCacheV1';
 const KEMENAG_CITIES_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const REVERSE_GEO_CACHE_KEY = 'gpsReverseGeoCacheV1';
+const REVERSE_GEO_CACHE_KEY = 'gpsReverseGeoCacheV2';
 const REVERSE_GEO_TTL_MS = 2 * 60 * 60 * 1000;
+const EMSIFA_BASE = 'https://www.emsifa.com/api-wilayah-indonesia/api';
+const EMSIFA_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const VILLAGE_KEC_CACHE_KEY = 'indoVillageToKecCacheV1';
 let memoryKemenagCities: KemenagCity[] | null = null;
 
 export function computeGeoDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -315,75 +330,347 @@ interface ReverseGeoResult {
 function cleanDistrictLabel(raw?: string): string {
   if (!raw) return '';
   return raw
-    .replace(/^(Kecamatan|Kec\.?|Distrik)\s+/i, '')
+    .replace(/^(Kecamatan|Kec\.?|Distrik|Persiapan|Desa|Kelurahan|Kel\.?)\s+/i, '')
     .trim();
 }
 
-async function reverseGeocodeNominatim(lat: number, lon: number): Promise<ReverseGeoResult | null> {
+function toTitleCaseIndo(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (m) => m.toUpperCase())
+    .replace(/\bKab\.\s*/i, 'Kab. ')
+    .replace(/\bKota\s+/i, 'Kota ')
+    .replace(/\bKec\.\s*/i, 'Kec. ')
+    .trim();
+}
+
+function formatRegencyTitle(raw?: string): string {
+  if (!raw) return '';
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  const isKota = /^KOTA\b/i.test(cleaned);
+  const core = cleaned
+    .replace(/^(KABUPATEN|KAB\.?|KOTA ADMINISTRASI|KOTA ADM\.?|KOTA)\s+/i, '')
+    .trim();
+  if (!core) return toTitleCaseIndo(cleaned);
+  return `${isKota ? 'Kota' : 'Kab.'} ${toTitleCaseIndo(core)}`;
+}
+
+interface EmsifaItem {
+  id: string;
+  name: string;
+}
+
+interface VillageToKecCacheEntry {
+  ts: number;
+  regencyLabel: string;
+  districts: string[];
+  villageToDistrict: Record<string, string>;
+}
+
+const memoryEmsifa = new Map<string, EmsifaItem[]>();
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 5000): Promise<T | null> {
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&zoom=14`,
-      { signal: controller.signal }
-    );
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(url, { signal: controller.signal });
     window.clearTimeout(timer);
     if (!res.ok) return null;
-    const data = await res.json();
-    const addr = data?.address;
-    if (!addr) return null;
-    return {
-      countryCode: String(addr.country_code || '').toLowerCase(),
-      city: addr.city,
-      county: addr.county || addr.regency || addr.state_district,
-      town: addr.town,
-      municipality: addr.municipality,
-      cityDistrict: addr.city_district || addr.district,
-      suburb: addr.suburb,
-      village: addr.village,
-      state: addr.state,
-    };
+    return (await res.json()) as T;
   } catch {
     return null;
   }
 }
 
-async function reverseGeocodeBigDataCloud(lat: number, lon: number): Promise<ReverseGeoResult | null> {
+async function fetchEmsifaList(path: string, storageKey: string): Promise<EmsifaItem[]> {
+  const memHit = memoryEmsifa.get(storageKey);
+  if (memHit && memHit.length > 0) return memHit;
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(
-      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=id`,
-      { signal: controller.signal }
-    );
-    window.clearTimeout(timer);
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      countryCode?: string;
-      city?: string;
-      locality?: string;
-      principalSubdivision?: string;
-      localityInfo?: {
-        administrative?: Array<{ name?: string; adminLevel?: number; order?: number }>;
-      };
-    };
-    const admins = data?.localityInfo?.administrative || [];
-    const level7 = admins.find((a) => a.adminLevel === 7)?.name; // Kecamatan / Distrik
-    const level6 = admins.find((a) => a.adminLevel === 6)?.name; // Kabupaten / Kota
-    const level4 = admins.find((a) => a.adminLevel === 4)?.name; // Provinsi
-    const regencyOrCity = level6 || data.city || '';
-    const isKota = /\bKOTA\b/i.test(regencyOrCity);
-    return {
-      countryCode: String(data.countryCode || '').toLowerCase(),
-      city: isKota ? regencyOrCity : data.city || undefined,
-      county: !isKota && regencyOrCity ? regencyOrCity : level6 || undefined,
-      cityDistrict: level7 || undefined,
-      suburb: data.locality && data.locality !== regencyOrCity ? data.locality : undefined,
-      state: level4 || data.principalSubdivision || undefined,
-    };
+    const raw = localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { ts?: number; data?: EmsifaItem[] };
+      if (Array.isArray(parsed.data) && parsed.data.length > 0 && Date.now() - (parsed.ts || 0) < EMSIFA_CACHE_TTL_MS) {
+        memoryEmsifa.set(storageKey, parsed.data);
+        return parsed.data;
+      }
+    }
   } catch {
+    // ignore corrupted cache
+  }
+  const data = await fetchJsonWithTimeout<EmsifaItem[]>(`${EMSIFA_BASE}/${path}`, 6000);
+  if (Array.isArray(data) && data.length > 0) {
+    memoryEmsifa.set(storageKey, data);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ ts: Date.now(), data }));
+    } catch {
+      // ignore quota errors
+    }
+    return data;
+  }
+  return [];
+}
+
+function readVillageKecCache(regencyCacheKey: string): VillageToKecCacheEntry | null {
+  try {
+    const raw = localStorage.getItem(VILLAGE_KEC_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, VillageToKecCacheEntry>;
+    const hit = map[regencyCacheKey];
+    if (hit && Date.now() - hit.ts < EMSIFA_CACHE_TTL_MS && hit.districts?.length) {
+      return hit;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeVillageKecCache(regencyCacheKey: string, entry: VillageToKecCacheEntry): void {
+  try {
+    const raw = localStorage.getItem(VILLAGE_KEC_CACHE_KEY);
+    const map: Record<string, VillageToKecCacheEntry> = raw ? JSON.parse(raw) : {};
+    map[regencyCacheKey] = entry;
+    const entries = Object.entries(map)
+      .sort((a, b) => b[1].ts - a[1].ts)
+      .slice(0, 15);
+    localStorage.setItem(VILLAGE_KEC_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function normalizeIndoPlaceKey(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/\b(PROVINSI|KABUPATEN|KAB\.?|KOTA ADMINISTRASI|KOTA ADM\.?|KOTA|KECAMATAN|KEC\.?|DESA|KELURAHAN|KEL\.?|PERSIAPAN|UPT|DISTRIK)\b/g, ' ')
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchEmsifaEntity(name: string, list: EmsifaItem[]): EmsifaItem | null {
+  const target = normalizeIndoPlaceKey(name);
+  if (!target || target.length < 3) return null;
+  const targetCompact = target.replace(/\s+/g, '');
+  let best: EmsifaItem | null = null;
+  let bestScore = 0;
+  for (const item of list) {
+    const cNorm = normalizeIndoPlaceKey(item.name);
+    const cComp = cNorm.replace(/\s+/g, '');
+    let score = 0;
+    if (cNorm === target || cComp === targetCompact) score = 100;
+    else if (cComp.includes(targetCompact) && targetCompact.length >= 4) score = 80;
+    else if (targetCompact.includes(cComp) && cComp.length >= 4) score = 70;
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+  return bestScore >= 70 ? best : null;
+}
+
+function matchDistrictInIndex(
+  candidate: string,
+  index: VillageToKecCacheEntry
+): { kecamatan: string; matchedDirect: boolean } | null {
+  const norm = normalizeIndoPlaceKey(candidate);
+  const comp = norm.replace(/\s+/g, '');
+  if (!norm || norm.length < 3) return null;
+
+  // 1. Direct match against kecamatan list (e.g. "Kumai", "Persiapan Pangkalan Lada")
+  for (const dist of index.districts) {
+    const dNorm = normalizeIndoPlaceKey(dist);
+    const dComp = dNorm.replace(/\s+/g, '');
+    if (dNorm === norm || dComp === comp) {
+      return { kecamatan: toTitleCaseIndo(dist), matchedDirect: true };
+    }
+  }
+  for (const dist of index.districts) {
+    const dNorm = normalizeIndoPlaceKey(dist);
+    const dComp = dNorm.replace(/\s+/g, '');
+    if (dComp.length >= 5 && (norm.startsWith(dNorm + ' ') || dComp === comp)) {
+      return { kecamatan: toTitleCaseIndo(dist), matchedDirect: true };
+    }
+  }
+
+  // 2. Exact village-to-district match (e.g. "Candi" -> "Kumai", "Pandu Senjaya" -> "Pangkalan Lada")
+  if (index.villageToDistrict[norm]) {
+    return { kecamatan: toTitleCaseIndo(index.villageToDistrict[norm]), matchedDirect: false };
+  }
+  // 3. Compact / substring fuzzy match (handles slight spelling diffs like Sanjaya vs Senjaya)
+  for (const [vKey, distName] of Object.entries(index.villageToDistrict)) {
+    const vComp = vKey.replace(/\s+/g, '');
+    if (vComp === comp) {
+      return { kecamatan: toTitleCaseIndo(distName), matchedDirect: false };
+    }
+  }
+  if (comp.length >= 5) {
+    for (const [vKey, distName] of Object.entries(index.villageToDistrict)) {
+      if (vKey.length >= 5 && (vKey.includes(norm) || norm.includes(vKey))) {
+        return { kecamatan: toTitleCaseIndo(distName), matchedDirect: false };
+      }
+    }
+  }
+  return null;
+}
+
+async function resolveKecamatanFromVillage(
+  stateName: string | undefined,
+  regencyName: string | undefined,
+  candidates: Array<string | undefined>
+): Promise<{ kecamatanName: string; regencyLabel: string; matchedDirect: boolean } | null> {
+  const cleanCandidates = candidates
+    .map((c) => (c || '').trim())
+    .filter((c) => c.length >= 3);
+  if (!stateName || !regencyName || cleanCandidates.length === 0) return null;
+
+  const regKey = `${normalizeIndoPlaceKey(stateName)}::${normalizeIndoPlaceKey(regencyName)}`;
+  const cached = readVillageKecCache(regKey);
+  if (cached) {
+    for (const cand of cleanCandidates) {
+      const hit = matchDistrictInIndex(cand, cached);
+      if (hit) {
+        return {
+          kecamatanName: hit.kecamatan,
+          regencyLabel: cached.regencyLabel,
+          matchedDirect: hit.matchedDirect,
+        };
+      }
+    }
     return null;
   }
+
+  const provinces = await fetchEmsifaList('provinces.json', 'emsifaProvincesV1');
+  const prov = matchEmsifaEntity(stateName, provinces);
+  if (!prov) return null;
+
+  const regencies = await fetchEmsifaList(`regencies/${prov.id}.json`, `emsifaRegencies_${prov.id}`);
+  const regency = matchEmsifaEntity(regencyName, regencies);
+  if (!regency) return null;
+
+  const districts = await fetchEmsifaList(`districts/${regency.id}.json`, `emsifaDistricts_${regency.id}`);
+  if (!districts.length) return null;
+
+  const regencyLabel = formatRegencyTitle(regency.name);
+  const districtNames = districts.map((d) => d.name);
+
+  // Quick check: if a candidate directly matches a district name, no need to fetch all villages yet
+  const quickIndex: VillageToKecCacheEntry = {
+    ts: Date.now(),
+    regencyLabel,
+    districts: districtNames,
+    villageToDistrict: {},
+  };
+  for (const cand of cleanCandidates) {
+    const hit = matchDistrictInIndex(cand, quickIndex);
+    if (hit && hit.matchedDirect) {
+      return {
+        kecamatanName: hit.kecamatan,
+        regencyLabel,
+        matchedDirect: true,
+      };
+    }
+  }
+
+  // Fetch villages in bounded batches (max 8 concurrent) so regencies with many kecamatan stay fast
+  const villageToDistrict: Record<string, string> = {};
+  const batchSize = 8;
+  for (let i = 0; i < districts.length; i += batchSize) {
+    const batch = districts.slice(i, i + batchSize);
+    const results = await Promise.all(
+      batch.map((d) =>
+        fetchEmsifaList(`villages/${d.id}.json`, `emsifaVillages_${d.id}`).then((vs) => ({
+          districtName: d.name,
+          villages: vs,
+        }))
+      )
+    );
+    for (const r of results) {
+      for (const v of r.villages) {
+        const key = normalizeIndoPlaceKey(v.name);
+        if (key && !villageToDistrict[key]) {
+          villageToDistrict[key] = r.districtName;
+        }
+      }
+    }
+  }
+
+  const fullIndex: VillageToKecCacheEntry = {
+    ts: Date.now(),
+    regencyLabel,
+    districts: districtNames,
+    villageToDistrict,
+  };
+  writeVillageKecCache(regKey, fullIndex);
+
+  for (const cand of cleanCandidates) {
+    const hit = matchDistrictInIndex(cand, fullIndex);
+    if (hit) {
+      return {
+        kecamatanName: hit.kecamatan,
+        regencyLabel,
+        matchedDirect: hit.matchedDirect,
+      };
+    }
+  }
+  return null;
+}
+
+async function reverseGeocodeNominatim(lat: number, lon: number): Promise<ReverseGeoResult | null> {
+  const data = await fetchJsonWithTimeout<{
+    address?: Record<string, string | undefined>;
+  }>(
+    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&zoom=14`,
+    5500
+  );
+  const addr = data?.address;
+  if (!addr) return null;
+  return {
+    countryCode: String(addr.country_code || '').toLowerCase(),
+    city: addr.city,
+    county: addr.county || addr.regency || addr.state_district,
+    town: addr.town,
+    municipality: addr.municipality,
+    cityDistrict: addr.city_district || addr.district,
+    suburb: addr.suburb || addr.neighbourhood,
+    village: addr.village || addr.hamlet,
+    state: addr.state,
+  };
+}
+
+async function reverseGeocodeBigDataCloud(lat: number, lon: number): Promise<ReverseGeoResult | null> {
+  const data = await fetchJsonWithTimeout<{
+    countryCode?: string;
+    city?: string;
+    locality?: string;
+    principalSubdivision?: string;
+    localityInfo?: {
+      administrative?: Array<{ name?: string; adminLevel?: number; order?: number }>;
+    };
+  }>(
+    `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=id`,
+    5000
+  );
+  if (!data) return null;
+  const admins = data?.localityInfo?.administrative || [];
+  const level8 = admins.find((a) => a.adminLevel === 8)?.name; // Rural Kecamatan / Kelurahan
+  const level7 = admins.find((a) => a.adminLevel === 7)?.name; // Kecamatan / Distrik
+  const level6 = admins.find((a) => a.adminLevel === 6)?.name; // Kabupaten / Kota
+  const level5 = admins.find((a) => a.adminLevel === 5)?.name; // Fallback Kabupaten
+  const level4 = admins.find((a) => a.adminLevel === 4)?.name; // Provinsi
+  const regencyOrCity = level6 || level5 || data.city || '';
+  const isKota = /\bKOTA\b/i.test(regencyOrCity);
+  const localDifferent = data.locality && data.locality !== regencyOrCity ? data.locality : undefined;
+  return {
+    countryCode: String(data.countryCode || '').toLowerCase(),
+    city: isKota ? regencyOrCity : data.city || undefined,
+    county: !isKota && regencyOrCity ? regencyOrCity : level6 || level5 || undefined,
+    cityDistrict: level7 || undefined,
+    suburb: level8 || localDifferent || undefined,
+    village: localDifferent || undefined,
+    state: level4 || data.principalSubdivision || undefined,
+  };
 }
 
 async function reverseGeocodePhoton(lat: number, lon: number): Promise<ReverseGeoResult | null> {
@@ -433,7 +720,7 @@ function mergeReverseGeoResults(
 
 function readReverseGeoGridCache(lat: number, lon: number): ResolvedGpsLocation | null {
   try {
-    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
     const raw = localStorage.getItem(REVERSE_GEO_CACHE_KEY);
     if (!raw) return null;
     const map = JSON.parse(raw) as Record<string, { ts: number; data: ResolvedGpsLocation }>;
@@ -449,13 +736,13 @@ function readReverseGeoGridCache(lat: number, lon: number): ResolvedGpsLocation 
 
 function writeReverseGeoGridCache(lat: number, lon: number, data: ResolvedGpsLocation): void {
   try {
-    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
     const raw = localStorage.getItem(REVERSE_GEO_CACHE_KEY);
     const map: Record<string, { ts: number; data: ResolvedGpsLocation }> = raw ? JSON.parse(raw) : {};
     map[key] = { ts: Date.now(), data };
     const entries = Object.entries(map)
       .sort((a, b) => b[1].ts - a[1].ts)
-      .slice(0, 30);
+      .slice(0, 40);
     localStorage.setItem(REVERSE_GEO_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore quota errors
@@ -482,26 +769,49 @@ export async function resolveGpsLocation(lat: number, lon: number): Promise<Reso
 
   const kemenagCity = inIndonesia && geo ? matchKemenagCity(geo, kemenagCities) : null;
 
-  const kecamatanCandidate = cleanDistrictLabel(
-    geo?.cityDistrict || geo?.municipality || geo?.suburb || geo?.town || geo?.village
-  );
-  const regencyOrCity =
+  const rawRegency =
     kemenagCity?.lokasi ||
-    geo?.city ||
     geo?.county ||
-    geo?.municipality ||
+    geo?.city ||
     geo?.state ||
     '';
+  const regencyOrCity = inIndonesia && rawRegency ? formatRegencyTitle(rawRegency) : rawRegency;
 
-  let localArea = kecamatanCandidate;
+  const explicitKec = cleanDistrictLabel(geo?.cityDistrict || geo?.municipality);
+  const villageOrTown = cleanDistrictLabel(geo?.village || geo?.town || geo?.suburb);
+
+  let kecamatanName = '';
   if (
-    localArea &&
-    inIndonesia &&
-    (geo?.cityDistrict || geo?.municipality) &&
-    !/^(Kec\.|Kecamatan)\b/i.test(localArea) &&
-    !regencyOrCity.toUpperCase().includes(localArea.toUpperCase())
+    explicitKec &&
+    !regencyOrCity.toUpperCase().includes(explicitKec.toUpperCase())
   ) {
-    localArea = `Kec. ${localArea}`;
+    kecamatanName = toTitleCaseIndo(explicitKec);
+  }
+
+  // Crucial: OSM/Nominatim in Indonesia often omits city_district (e.g., Kumai returns village="Candi", county="Kotawaringin Barat").
+  // Resolve exact Kecamatan from official Indonesian BPS/Kemendagri Emsifa wilayah hierarchy.
+  if (inIndonesia && !kecamatanName && geo?.state && (geo?.county || geo?.city || kemenagCity?.lokasi)) {
+    const regHint = geo.county || geo.city || kemenagCity?.lokasi;
+    const resolvedAdmin = await resolveKecamatanFromVillage(geo.state, regHint, [
+      geo.cityDistrict,
+      geo.municipality,
+      geo.town,
+      geo.suburb,
+      geo.village,
+    ]);
+    if (resolvedAdmin) {
+      kecamatanName = resolvedAdmin.kecamatanName;
+    }
+  }
+
+  let localArea = '';
+  if (kecamatanName) {
+    localArea = inIndonesia ? `Kec. ${kecamatanName}` : kecamatanName;
+  } else if (
+    villageOrTown &&
+    !regencyOrCity.toUpperCase().includes(villageOrTown.toUpperCase())
+  ) {
+    localArea = toTitleCaseIndo(villageOrTown);
   }
 
   let displayName = '';
@@ -524,9 +834,280 @@ export async function resolveGpsLocation(lat: number, lon: number): Promise<Reso
     inIndonesia,
     kemenagCity,
     tzInfo,
+    kecamatanName: kecamatanName || undefined,
+    regencyName: regencyOrCity || undefined,
+    villageName: villageOrTown || undefined,
   };
   writeReverseGeoGridCache(lat, lon, resolved);
   return resolved;
+}
+
+export async function searchIndonesiaLocations(rawQuery: string): Promise<LocationSearchResult[]> {
+  const q = rawQuery.trim();
+  if (q.length < 2) return [];
+  const cleanK = q.replace(/^(kabupaten|kab\.?|kota|kecamatan|kec\.?|desa|kelurahan|kel\.?)\s+/i, '').trim();
+  if (cleanK.length < 2) return [];
+
+  const [kr, allCities, nomRes, photonRes, meteoRes] = await Promise.allSettled([
+    fetchJsonWithTimeout<{ status?: boolean; data?: Array<{ id: string; lokasi: string }> }>(
+      `https://api.myquran.com/v2/sholat/kota/cari/${encodeURIComponent(cleanK)}`,
+      5000
+    ),
+    fetchAllKemenagCities(),
+    fetchJsonWithTimeout<
+      Array<{
+        name?: string;
+        display_name?: string;
+        category?: string;
+        type?: string;
+        lat?: string;
+        lon?: string;
+        address?: Record<string, string | undefined>;
+      }>
+    >(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=id&accept-language=id&limit=10&q=${encodeURIComponent(cleanK)}`,
+      6000
+    ),
+    fetchJsonWithTimeout<{
+      features?: Array<{
+        properties?: {
+          name?: string;
+          osm_key?: string;
+          osm_value?: string;
+          county?: string;
+          city?: string;
+          state?: string;
+          country?: string;
+          countrycode?: string;
+        };
+        geometry?: { coordinates?: [number, number] };
+      }>;
+    }>(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(cleanK)}&limit=10`,
+      5500
+    ),
+    fetchJsonWithTimeout<{
+      results?: Array<{
+        name: string;
+        admin1?: string;
+        admin2?: string;
+        country?: string;
+        country_code?: string;
+        latitude: number;
+        longitude: number;
+      }>;
+    }>(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanK)}&count=6&language=id`,
+      5000
+    ),
+  ]);
+
+  const queryNorm = normalizeIndoPlaceKey(cleanK);
+
+  // Collect coordinate-based candidates with quality score so real kecamatan/villages beat buildings/rivers
+  const coordCandidates: Array<{
+    score: number;
+    lat: number;
+    lon: number;
+    label: string;
+    rawName: string;
+    regency?: string;
+    state?: string;
+    countryCode: string;
+    isIndo: boolean;
+    needsAdminCheck: boolean;
+  }> = [];
+
+  if (meteoRes.status === 'fulfilled' && Array.isArray(meteoRes.value?.results)) {
+    for (const p of meteoRes.value.results) {
+      const cc = String(p.country_code || '').toLowerCase();
+      const isIndo = cc === 'id';
+      const pNorm = normalizeIndoPlaceKey(p.name || '');
+      let score = pNorm === queryNorm ? 110 : pNorm.includes(queryNorm) ? 80 : 50;
+      if (isIndo) score += 30;
+      const regency = p.admin2 ? formatRegencyTitle(p.admin2) : '';
+      const prov = p.admin1 ? p.admin1.replace(/^Provinsi\s+/i, '').trim() : '';
+      const label = [
+        isIndo && regency ? `Kec. ${cleanDistrictLabel(p.name)}` : p.name,
+        regency || prov || p.country,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      coordCandidates.push({
+        score,
+        lat: p.latitude,
+        lon: p.longitude,
+        label,
+        rawName: p.name,
+        regency: p.admin2 || undefined,
+        state: prov || undefined,
+        countryCode: cc,
+        isIndo,
+        needsAdminCheck: isIndo && Boolean(p.admin2 && prov),
+      });
+    }
+  }
+
+  if (nomRes.status === 'fulfilled' && Array.isArray(nomRes.value)) {
+    for (const n of nomRes.value) {
+      const lat = Number(n.lat);
+      const lon = Number(n.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const cat = String(n.category || '').toLowerCase();
+      const type = String(n.type || '').toLowerCase();
+      // Skip non-place POIs unless nothing better exists
+      const isRealPlace = cat === 'place' || cat === 'boundary' || type === 'administrative';
+      const addr = n.address || {};
+      const cleanedName = cleanDistrictLabel(n.name || addr.city_district || addr.town || addr.village || '');
+      const nNorm = normalizeIndoPlaceKey(cleanedName);
+      if (!cleanedName) continue;
+      let score = isRealPlace ? 90 : 15;
+      if (nNorm === queryNorm) score += 35;
+      else if (nNorm.includes(queryNorm)) score += 20;
+      if (type === 'administrative' || type === 'town' || type === 'city' || type === 'village') score += 10;
+      if (cat === 'building' || cat === 'amenity' || cat === 'waterway' || cat === 'highway') score -= 35;
+
+      const regencyRaw = addr.county || addr.city || addr.state_district || '';
+      const regency = regencyRaw ? formatRegencyTitle(regencyRaw) : '';
+      const state = addr.state || '';
+      const label = [
+        cleanedName,
+        regency && !regency.toUpperCase().includes(cleanedName.toUpperCase()) ? regency : state,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      coordCandidates.push({
+        score,
+        lat,
+        lon,
+        label,
+        rawName: cleanedName,
+        regency: regencyRaw || undefined,
+        state: state || undefined,
+        countryCode: String(addr.country_code || 'id').toLowerCase(),
+        isIndo: true,
+        needsAdminCheck: isRealPlace && Boolean(regencyRaw && state),
+      });
+    }
+  }
+
+  if (photonRes.status === 'fulfilled' && Array.isArray(photonRes.value?.features)) {
+    for (const f of photonRes.value.features) {
+      const props = f.properties;
+      const coords = f.geometry?.coordinates;
+      if (!props || !coords || coords.length < 2) continue;
+      const [lon, lat] = coords;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const cc = String(props.countrycode || '').toLowerCase();
+      const isIndo = cc === 'id';
+      if (!isIndo && !isInIndonesia(lat, lon)) continue;
+      const osmKey = String(props.osm_key || '').toLowerCase();
+      const isRealPlace = osmKey === 'place' || osmKey === 'boundary';
+      const cleanedName = cleanDistrictLabel(props.name || '');
+      const nNorm = normalizeIndoPlaceKey(cleanedName);
+      if (!cleanedName) continue;
+      let score = isRealPlace ? 85 : 15;
+      if (nNorm === queryNorm) score += 35;
+      else if (nNorm.includes(queryNorm)) score += 20;
+      const regencyRaw = props.county || props.city || '';
+      const regency = regencyRaw ? formatRegencyTitle(regencyRaw) : '';
+      const label = [cleanedName, regency || props.state || props.country].filter(Boolean).join(', ');
+      coordCandidates.push({
+        score,
+        lat,
+        lon,
+        label,
+        rawName: cleanedName,
+        regency: regencyRaw || undefined,
+        state: props.state || undefined,
+        countryCode: cc,
+        isIndo: true,
+        needsAdminCheck: isRealPlace && Boolean(regencyRaw && props.state),
+      });
+    }
+  }
+
+  // Filter out buildings/rivers when we already have real places
+  const hasGoodPlaces = coordCandidates.some((c) => c.score >= 70);
+  const filteredCoords = (hasGoodPlaces ? coordCandidates.filter((c) => c.score >= 60) : coordCandidates)
+    .sort((a, b) => b.score - a.score);
+
+  // Deduplicate coordinate candidates by rounded location (~1 km)
+  const dedupedCoords: typeof filteredCoords = [];
+  const seenCoordKeys = new Set<string>();
+  for (const c of filteredCoords) {
+    const key = `${c.lat.toFixed(2)},${c.lon.toFixed(2)}`;
+    if (seenCoordKeys.has(key)) continue;
+    seenCoordKeys.add(key);
+    dedupedCoords.push(c);
+    if (dedupedCoords.length >= 8) break;
+  }
+
+  // Enrich top Indonesian coordinate hits with official Emsifa Kecamatan names
+  const enrichedCoords: LocationSearchResult[] = await Promise.all(
+    dedupedCoords.map(async (c) => {
+      let displayLabel = c.label;
+      let subtitle = `Jadwal sholat akurat koordinat (${c.lat.toFixed(3)}, ${c.lon.toFixed(3)})`;
+      if (c.isIndo && c.needsAdminCheck && c.state && c.regency) {
+        const hit = await resolveKecamatanFromVillage(c.state, c.regency, [c.rawName]);
+        if (hit) {
+          displayLabel = `Kec. ${hit.kecamatanName}, ${hit.regencyLabel}`;
+          subtitle = hit.matchedDirect
+            ? `Kecamatan · Jadwal akurat koordinat (${c.lat.toFixed(3)}, ${c.lon.toFixed(3)})`
+            : `${toTitleCaseIndo(c.rawName)} · Jadwal akurat koordinat (${c.lat.toFixed(3)}, ${c.lon.toFixed(3)})`;
+        }
+      }
+      return {
+        kind: 'coords' as const,
+        name: displayLabel,
+        subtitle,
+        lat: c.lat,
+        lon: c.lon,
+      };
+    })
+  );
+
+  // Official Kemenag Kab/Kota results
+  const kemenagItems: LocationSearchResult[] = [];
+  const seenKemenagIds = new Set<string>();
+  if (kr.status === 'fulfilled' && kr.value?.status && Array.isArray(kr.value.data)) {
+    kr.value.data.slice(0, 6).forEach((c) => {
+      seenKemenagIds.add(c.id);
+      kemenagItems.push({
+        kind: 'kemenag',
+        id: c.id,
+        name: c.lokasi,
+        subtitle: 'Data Resmi Bimas Islam Kemenag RI (Pusat Kab/Kota)',
+      });
+    });
+  }
+  if (allCities.status === 'fulfilled' && Array.isArray(allCities.value)) {
+    const needle = cleanK.toUpperCase();
+    allCities.value
+      .filter((c) => !seenKemenagIds.has(c.id) && c.lokasi.toUpperCase().includes(needle))
+      .slice(0, 6)
+      .forEach((c) => {
+        seenKemenagIds.add(c.id);
+        kemenagItems.push({
+          kind: 'kemenag',
+          id: c.id,
+          name: c.lokasi,
+          subtitle: 'Data Resmi Bimas Islam Kemenag RI (Pusat Kab/Kota)',
+        });
+      });
+  }
+
+  // Deduplicate enriched coord items by final display label
+  const finalCoords: LocationSearchResult[] = [];
+  const seenNames = new Set<string>();
+  for (const item of enrichedCoords) {
+    const key = item.name.toUpperCase();
+    if (seenNames.has(key)) continue;
+    seenNames.add(key);
+    finalCoords.push(item);
+  }
+
+  return [...finalCoords, ...kemenagItems];
 }
 
 function nativeLocationToGeoPosition(
