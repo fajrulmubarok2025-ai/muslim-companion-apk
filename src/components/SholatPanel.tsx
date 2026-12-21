@@ -1,4 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+
+const GoogleDriveBackupCard = lazy(() =>
+  import('./GoogleDriveBackupCard').then((m) => ({ default: m.GoogleDriveBackupCard }))
+);
 import {
   Bell,
   BookOpen,
@@ -36,6 +40,7 @@ import type {
   PrayerKey,
   PrayerSoundChoice,
   PrayerSoundOverrides,
+  PrayerTimeOffsets,
   PrayerTimings,
   QadhaPuasaTracker,
   QadhaSholatCounts,
@@ -98,6 +103,7 @@ interface SholatPanelProps {
   timings: PrayerTimings | null;
   monthlyScheduleDays?: Array<{ dateKey: string; timings: PrayerTimings }>;
   nextPrayerKey?: PrayerKey | null;
+  nextPrayerRemainingSec?: number;
   selectedPresetValue: string;
   favoriteCities?: FavoriteCityPreset[];
   onSaveCurrentCity?: () => void;
@@ -117,10 +123,15 @@ interface SholatPanelProps {
   onChangeFontScale: (scale: AppFontScale) => void;
   appAccentTheme: AppAccentTheme;
   onChangeAccentTheme: (theme: AppAccentTheme) => void;
+  prayerTimeOffsets?: PrayerTimeOffsets;
+  onChangePrayerTimeOffset?: (prayer: PrayerKey, delta: number) => void;
+  onResetPrayerTimeOffsets?: () => void;
   simpleHomeMode: boolean;
   onToggleSimpleHomeMode: (val: boolean) => void;
   seniorMode?: boolean;
   onToggleSeniorMode?: (val: boolean) => void;
+  dimOledMode?: boolean;
+  onToggleDimOledMode?: (val: boolean) => void;
   onSelectPreset: (value: string, kemenagQuery: string, label: string) => void;
   onUseGps: () => void;
   onSelectKemenagCity: (cityId: string, name: string) => void;
@@ -172,6 +183,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   timings,
   monthlyScheduleDays = [],
   nextPrayerKey,
+  nextPrayerRemainingSec,
   selectedPresetValue,
   favoriteCities = [],
   onSaveCurrentCity,
@@ -191,10 +203,15 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   onChangeFontScale,
   appAccentTheme,
   onChangeAccentTheme,
+  prayerTimeOffsets,
+  onChangePrayerTimeOffset,
+  onResetPrayerTimeOffsets,
   simpleHomeMode,
   onToggleSimpleHomeMode,
   seniorMode = false,
   onToggleSeniorMode,
+  dimOledMode = false,
+  onToggleDimOledMode,
   onSelectPreset,
   onUseGps,
   onSelectKemenagCity,
@@ -245,6 +262,13 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
   const [safarExpanded, setSafarExpanded] = useState(false);
   const [fridayManualOpen, setFridayManualOpen] = useState(false);
+  const [advancedToolsOpen, setAdvancedToolsOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sholatAdvancedToolsOpen') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [doaOffset, setDoaOffset] = useState(0);
   const [githubRepo, setGithubRepo] = useState(() => localStorage.getItem('githubUpdateRepo') || '');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -257,6 +281,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const regularFileInputRef = useRef<HTMLInputElement | null>(null);
   const subuhFileInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const searchReqIdRef = useRef(0);
 
   const appVerInfo = getNativeAppVersionInfo();
 
@@ -352,23 +377,51 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
     }
   };
 
-  const handleSearch = async () => {
-    const q = searchQuery.trim();
+  const runLocationSearch = async (rawQuery: string, silentIfShort = false) => {
+    const q = rawQuery.trim();
     if (q.length < 2) {
-      onToast('Ketik minimal 2 huruf nama kota/kabupaten/kecamatan.');
+      if (!silentIfShort) onToast('Ketik minimal 2 huruf nama kota/kabupaten/kecamatan.');
       return;
     }
+    const myReq = ++searchReqIdRef.current;
     setSearching(true);
     setShowResults(true);
     try {
       const items = await searchIndonesiaLocations(q);
-      setSearchResults(items);
+      if (searchReqIdRef.current === myReq) {
+        setSearchResults(items);
+      }
     } catch {
-      setSearchResults([]);
+      if (searchReqIdRef.current === myReq) {
+        setSearchResults([]);
+      }
     } finally {
-      setSearching(false);
+      if (searchReqIdRef.current === myReq) {
+        setSearching(false);
+      }
     }
   };
+
+  const handleSearch = async () => {
+    await runLocationSearch(searchQuery, false);
+  };
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const q = searchQuery.trim();
+    if (q.length < 3) {
+      if (q.length === 0) {
+        setSearchResults([]);
+        setShowResults(false);
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runLocationSearch(q, true);
+    }, 360);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, drawerOpen]);
 
   const handleCopySchedule = async () => {
     if (!timings) {
@@ -613,7 +666,10 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
           {showResults && (
             <div className="max-h-56 overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1.5 space-y-1">
               {searching ? (
-                <div className="p-2 text-xs text-slate-500">Mencari "{searchQuery}"...</div>
+                <div className="p-1.5 space-y-1.5" aria-busy="true" aria-label="Mencari lokasi">
+                  <div className="skeleton-shimmer h-11 rounded-lg" />
+                  <div className="skeleton-shimmer h-11 rounded-lg" />
+                </div>
               ) : searchResults.length === 0 ? (
                 <div className="p-2 text-xs text-slate-500">Lokasi tidak ditemukan.</div>
               ) : (
@@ -703,19 +759,26 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {PRAYER_LABELS.filter((p) => timings[p.key]).map((p) => {
             const isActive = nextPrayerKey === p.key;
+            const isNearAdzan =
+              isActive &&
+              typeof nextPrayerRemainingSec === 'number' &&
+              nextPrayerRemainingSec > 0 &&
+              nextPrayerRemainingSec <= 300;
             return (
               <div
                 key={p.key}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border transition-colors ${
+                className={`stagger-item flex items-center justify-between px-3.5 py-2.5 rounded-xl border transition-colors ${
                   isActive
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-500 text-emerald-900 dark:text-emerald-100 ring-1 ring-emerald-500/20'
-                    : 'bg-slate-50/90 dark:bg-slate-800/45 border-slate-200/75 dark:border-slate-800 text-slate-900 dark:text-slate-100'
+                    ? `bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-500 text-emerald-900 dark:text-emerald-100 ring-1 ring-emerald-500/20 ${
+                        isNearAdzan ? 'prayer-soon-breathe' : ''
+                      }`
+                    : 'surface-subtle border-slate-200/50 dark:border-slate-800/70 text-slate-900 dark:text-slate-100'
                 }`}
               >
                 <div className="min-w-0">
                   {isActive && (
                     <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-none mb-0.5">
-                      Berikutnya
+                      {isNearAdzan ? 'Segera Adzan' : 'Berikutnya'}
                     </div>
                   )}
                   <span className={`text-sm ${isActive ? 'font-bold text-emerald-800 dark:text-emerald-300' : 'font-medium'}`}>
@@ -972,27 +1035,61 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
         )
       )}
 
-      {/* Masjid Langganan & Hitung Mundur Iqomah */}
+      {/* Collapsible Alat Ibadah Lanjutan (Masjid Langganan, Iqomah, Rawatib, Qadha & Rutinitas Malam) */}
       {!simpleHomeMode && (
-        <MasjidLanggananSection timings={timings} onToast={onToast} />
-      )}
-
-      {/* Pelacak Rawatib 12 Rakaat, Qadha Sholat/Puasa & Amalan Sebelum Tidur */}
-      {!simpleHomeMode && qadhaSholat && onChangeQadhaSholat && qadhaPuasa && onChangeQadhaPuasa && rawatib && onToggleRawatibSlot && nightRoutine && onUpdateNightRoutine && (
-        <IbadahRoutineHub
-          qadhaSholat={qadhaSholat}
-          onChangeQadhaSholat={onChangeQadhaSholat}
-          qadhaPuasa={qadhaPuasa}
-          onChangeQadhaPuasa={onChangeQadhaPuasa}
-          rawatib={rawatib}
-          onToggleRawatibSlot={onToggleRawatibSlot}
-          nightRoutine={nightRoutine}
-          onUpdateNightRoutine={onUpdateNightRoutine}
-          tahajudReminderEnabled={tahajudReminderEnabled}
-          onEnableTahajudReminder={onEnableTahajudReminder || (() => {})}
-          onOpenSurah={onOpenSurahFromSholat}
-          onToast={onToast}
-        />
+        <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden surface-subtle">
+          <button
+            type="button"
+            aria-expanded={advancedToolsOpen}
+            onClick={() => {
+              setAdvancedToolsOpen((prev) => {
+                const next = !prev;
+                try {
+                  localStorage.setItem('sholatAdvancedToolsOpen', next ? 'true' : 'false');
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }}
+            className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Alat Ibadah Lanjutan
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Masjid langganan, Iqomah, Rawatib 12 rakaat, Qadha &amp; Rutinitas Malam
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 transition-transform duration-200 ${
+                advancedToolsOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {advancedToolsOpen && (
+            <div className="px-3 pb-3 pt-1 space-y-3 border-t border-slate-200/70 dark:border-slate-800">
+              <MasjidLanggananSection timings={timings} onToast={onToast} />
+              {qadhaSholat && onChangeQadhaSholat && qadhaPuasa && onChangeQadhaPuasa && rawatib && onToggleRawatibSlot && nightRoutine && onUpdateNightRoutine && (
+                <IbadahRoutineHub
+                  qadhaSholat={qadhaSholat}
+                  onChangeQadhaSholat={onChangeQadhaSholat}
+                  qadhaPuasa={qadhaPuasa}
+                  onChangeQadhaPuasa={onChangeQadhaPuasa}
+                  rawatib={rawatib}
+                  onToggleRawatibSlot={onToggleRawatibSlot}
+                  nightRoutine={nightRoutine}
+                  onUpdateNightRoutine={onUpdateNightRoutine}
+                  tahajudReminderEnabled={tahajudReminderEnabled}
+                  onEnableTahajudReminder={onEnableTahajudReminder || (() => {})}
+                  onOpenSurah={onOpenSurahFromSholat}
+                  onToast={onToast}
+                />
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Daily Prayer Quick Actions + Collapsible Advanced Audio & Data Settings */}
@@ -1288,7 +1385,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                           onClick={() => onChangeAccentTheme(th.id)}
                           className={`min-h-[34px] rounded-lg text-[11px] font-bold border ${
                             appAccentTheme === th.id
-                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              ? 'accent-btn'
                               : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                           }`}
                         >
@@ -1298,6 +1395,68 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                     </div>
                   </div>
                 </div>
+                {onChangePrayerTimeOffset && (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                          Koreksi Manual Waktu Sholat (±5 mnt)
+                        </span>
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                          Selaraskan jika adzan masjid sekitar berbeda 1–2 menit.
+                        </span>
+                      </div>
+                      {onResetPrayerTimeOffsets && (
+                        <button
+                          type="button"
+                          onClick={onResetPrayerTimeOffsets}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0"
+                        >
+                          Reset 0
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {(['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'] as const).map((pk) => {
+                        const label = PRAYER_LABELS.find((p) => p.key === pk)?.label || pk;
+                        const val = Number(prayerTimeOffsets?.[pk] || 0);
+                        return (
+                          <div
+                            key={pk}
+                            className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-col items-center gap-1"
+                          >
+                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                              {label}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onChangePrayerTimeOffset(pk, -1)}
+                                disabled={val <= -5}
+                                aria-label={`Kurangi 1 menit ${label}`}
+                                className="min-h-[30px] min-w-[30px] rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-40"
+                              >
+                                −
+                              </button>
+                              <span className="text-xs font-bold tabular-nums min-w-[28px] text-center text-slate-900 dark:text-slate-100">
+                                {val > 0 ? `+${val}` : val}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onChangePrayerTimeOffset(pk, 1)}
+                                disabled={val >= 5}
+                                aria-label={`Tambah 1 menit ${label}`}
+                                className="min-h-[30px] min-w-[30px] rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-40"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <label className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/60 cursor-pointer min-h-[36px]">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Mode Sederhana / Orang Tua (ringkas dasbor Sholat)
@@ -1323,6 +1482,24 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                       type="checkbox"
                       checked={seniorMode}
                       onChange={(e) => onToggleSeniorMode(e.target.checked)}
+                      className="mt-0.5 w-5 h-5 accent-emerald-600 shrink-0"
+                    />
+                  </label>
+                )}
+                {onToggleDimOledMode && (
+                  <label className="flex items-start justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 cursor-pointer min-h-[42px]">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Mode Dim OLED (Hitam Pekat Malam / Tahajud)
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Latar hitam murni agar tidak menyilaukan mata dan lebih hemat baterai.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={dimOledMode}
+                      onChange={(e) => onToggleDimOledMode(e.target.checked)}
                       className="mt-0.5 w-5 h-5 accent-emerald-600 shrink-0"
                     />
                   </label>
@@ -1403,6 +1580,15 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                     )}
                   </div>
                 </div>
+
+                {onRestoreSyncText && !isNativeAndroidApk() && (
+                  <Suspense fallback={<div className="skeleton-shimmer h-16 rounded-xl" />}>
+                    <GoogleDriveBackupCard
+                      onRestoreBackupText={onRestoreSyncText}
+                      onToast={onToast}
+                    />
+                  </Suspense>
+                )}
 
                 {syncPanelOpen && onCopySyncCode && onRestoreSyncText && (
                   <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2.5">

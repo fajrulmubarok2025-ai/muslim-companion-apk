@@ -29,6 +29,25 @@ export function addMinutesToHHMM(hhmm: string, mins: number): string {
   return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 }
 
+export function applyPrayerOffsets(
+  raw: PrayerTimings | null,
+  offsets?: Partial<Record<PrayerKey, number>>
+): PrayerTimings | null {
+  if (!raw) return null;
+  if (!offsets) return raw;
+  const keys = Object.keys(raw) as PrayerKey[];
+  let changed = false;
+  const out = { ...raw };
+  for (const k of keys) {
+    const delta = Math.max(-5, Math.min(5, Math.round(Number(offsets[k] || 0))));
+    if (delta !== 0 && isValidHHMM(raw[k])) {
+      out[k] = addMinutesToHHMM(raw[k], delta);
+      changed = true;
+    }
+  }
+  return changed ? out : raw;
+}
+
 export function getTimezoneLabel(): string {
   const m = -new Date().getTimezoneOffset();
   return m === 420 ? 'WIB' : m === 480 ? 'WITA' : m === 540 ? 'WIT' : '';

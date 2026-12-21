@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_quran"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quran_short"
+        android:shortcutLongLabel="@string/shortcut_quran_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.fajrulmubarok.muslimcompanion"
+            android:targetClass="com.fajrulmubarok.muslimcompanion.MainActivity">
+            <extra android:name="openTab" android:value="quran" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_tasbih"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_tasbih_short"
+        android:shortcutLongLabel="@string/shortcut_tasbih_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.fajrulmubarok.muslimcompanion"
+            android:targetClass="com.fajrulmubarok.muslimcompanion.MainActivity">
+            <extra android:name="openTab" android:value="panduan" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_kiblat"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_kiblat_short"
+        android:shortcutLongLabel="@string/shortcut_kiblat_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.fajrulmubarok.muslimcompanion"
+            android:targetClass="com.fajrulmubarok.muslimcompanion.MainActivity">
+            <extra android:name="openTab" android:value="kiblat" />
+        </intent>
+    </shortcut>
+</shortcuts>

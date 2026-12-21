@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
   BellRing,
@@ -14,6 +15,7 @@ import {
   Wallpaper,
   X,
 } from 'lucide-react';
+import { EmptyStateIslamic } from './UiPrimitives';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
 import type {
   ExtraReminderSettings,
@@ -136,8 +138,6 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onMarkAllRead,
   onClearHistory,
 }) => {
-  if (!open) return null;
-
   const activePreviewTheme = WISDOM_THEME_STYLES[wisdomConfig.theme] || WISDOM_THEME_STYLES.emerald;
 
   const diag = getAndroidAlarmDiagnostics();
@@ -151,17 +151,29 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Pusat Notifikasi Push Instan"
-      onClick={onClose}
-    >
-      <div
-        className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="notif-drawer-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pusat Notifikasi Push Instan"
+          onClick={onClose}
+        >
+          <motion.div
+            key="notif-drawer-card"
+            initial={{ opacity: 0, y: 28, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 22, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.85 }}
+            className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
         <div className="pt-2 sm:hidden flex justify-center">
           <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
         </div>
@@ -744,10 +756,11 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
             </div>
 
             {history.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                <Bell className="w-6 h-6 mx-auto mb-2 opacity-40" />
-                Belum ada notifikasi push yang tercatat.
-              </div>
+              <EmptyStateIslamic
+                compact
+                title="Belum ada notifikasi push"
+                description="Riwayat pengingat adzan, puasa sunnah, dan waktu ibadah akan tercatat otomatis di sini."
+              />
             ) : (
               <div className="space-y-2">
                 {history.map((item) => (
@@ -780,7 +793,9 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
+      )}
+    </AnimatePresence>
   );
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import {
   Bell,
@@ -8,21 +8,66 @@ import {
   HandHeart,
   Moon,
   Pencil,
+  Search,
   Sun,
   Tv,
   Watch,
   X,
 } from 'lucide-react';
+import { ContextualWorshipCard } from './components/ContextualWorshipCard';
 import { HeroClockBanner } from './components/HeroClockBanner';
-import { KajianPanel } from './components/KajianPanel';
-import { KalenderPanel } from './components/KalenderPanel';
-import { KiblatPanel } from './components/KiblatPanel';
-import { type DzikirSensitivity, type DzikirTriggerSource, PanduanPanel } from './components/PanduanPanel';
+import type { DzikirSensitivity, DzikirTriggerSource } from './components/PanduanPanel';
 import { PersistentVideoPlayer } from './components/PersistentVideoPlayer';
-import { PushNotificationDrawer } from './components/PushNotificationDrawer';
-import { QuranPanel } from './components/QuranPanel';
-import { RealtimeWidgetHub } from './components/RealtimeWidgetHub';
 import { PRAYER_LABELS, PRESET_CITIES, SholatPanel } from './components/SholatPanel';
+import { TabErrorBoundary } from './components/TabErrorBoundary';
+import { PanelSkeleton } from './components/UiPrimitives';
+
+const prefetchTab = (tab: TabId) => {
+  switch (tab) {
+    case 'quran':
+      void import('./components/QuranPanel');
+      break;
+    case 'kalender':
+      void import('./components/KalenderPanel');
+      break;
+    case 'panduan':
+      void import('./components/PanduanPanel');
+      break;
+    case 'kiblat':
+      void import('./components/KiblatPanel');
+      break;
+    case 'kajian':
+      void import('./components/KajianPanel');
+      break;
+    default:
+      break;
+  }
+};
+
+const KajianPanel = lazy(() =>
+  import('./components/KajianPanel').then((m) => ({ default: m.KajianPanel }))
+);
+const KalenderPanel = lazy(() =>
+  import('./components/KalenderPanel').then((m) => ({ default: m.KalenderPanel }))
+);
+const KiblatPanel = lazy(() =>
+  import('./components/KiblatPanel').then((m) => ({ default: m.KiblatPanel }))
+);
+const PanduanPanel = lazy(() =>
+  import('./components/PanduanPanel').then((m) => ({ default: m.PanduanPanel }))
+);
+const PushNotificationDrawer = lazy(() =>
+  import('./components/PushNotificationDrawer').then((m) => ({ default: m.PushNotificationDrawer }))
+);
+const QuranPanel = lazy(() =>
+  import('./components/QuranPanel').then((m) => ({ default: m.QuranPanel }))
+);
+const RealtimeWidgetHub = lazy(() =>
+  import('./components/RealtimeWidgetHub').then((m) => ({ default: m.RealtimeWidgetHub }))
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
+);
 import {
   loadLockscreenWisdomConfig,
   saveLockscreenWisdomConfig,
@@ -42,8 +87,10 @@ import type {
   LockscreenWallpaperConfig,
   LockscreenWisdomConfig,
   NightRoutineState,
+  PrayerKey,
   PrayerSoundChoice,
   PrayerSoundOverrides,
+  PrayerTimeOffsets,
   PrayerTimings,
   PushNotificationEntry,
   QadhaPuasaTracker,
@@ -109,6 +156,7 @@ import {
   NON_ADZAN_KEYS,
   WAJIB_KEYS,
   addMinutesToHHMM,
+  applyPrayerOffsets,
   cleanTimeStr,
   computeNextPrayer,
   computeSunBasedTheme,
@@ -227,7 +275,28 @@ export default function App() {
     lon: 111.6167,
     isApprox: false,
   });
-  const [timings, setTimings] = useState<PrayerTimings | null>(null);
+  const [rawTimings, setRawTimings] = useState<PrayerTimings | null>(null);
+  const [prayerTimeOffsets, setPrayerTimeOffsets] = useState<PrayerTimeOffsets>(() => {
+    try {
+      const raw = localStorage.getItem('prayerTimeOffsets');
+      if (raw) return JSON.parse(raw) as PrayerTimeOffsets;
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+  const timings = useMemo(
+    () => applyPrayerOffsets(rawTimings, prayerTimeOffsets),
+    [rawTimings, prayerTimeOffsets]
+  );
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [backupReminderDismissed, setBackupReminderDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem('backupReminderDismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [activeLocKey, setActiveLocKey] = useState<string>(() => {
     try {
       const raw = localStorage.getItem('cachedTimings');
@@ -282,6 +351,7 @@ export default function App() {
   });
   const [simpleHomeMode, setSimpleHomeMode] = useState(() => localStorage.getItem('simpleHomeMode') === 'true');
   const [seniorMode, setSeniorMode] = useState(() => localStorage.getItem('seniorMode') === 'true');
+  const [dimOledMode, setDimOledMode] = useState(() => localStorage.getItem('dimOledMode') === 'true');
   const [qadhaTracker, setQadhaTracker] = useState<QadhaPuasaTracker>(() => loadQadhaPuasa());
   const [qadhaSholat, setQadhaSholat] = useState<QadhaSholatCounts>(() => loadQadhaSholat());
   const [rawatib, setRawatib] = useState<RawatibDailyState>(() => loadRawatibState(formatDateKey(new Date())));
@@ -483,6 +553,15 @@ export default function App() {
   }, [seniorMode]);
 
   useEffect(() => {
+    if (dimOledMode) {
+      document.documentElement.dataset.oled = 'true';
+    } else {
+      delete document.documentElement.dataset.oled;
+    }
+    localStorage.setItem('dimOledMode', String(dimOledMode));
+  }, [dimOledMode]);
+
+  useEffect(() => {
     if (appAccentTheme === 'emerald') {
       delete document.documentElement.dataset.accent;
     } else {
@@ -586,7 +665,21 @@ export default function App() {
     window.addEventListener('androidAppResumed', onAndroidResumed);
     window.addEventListener('nativeWidgetTasbihDelta', onNativeWidgetTasbihDelta);
     window.addEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
+    const onNativeOpenTab = (e: Event) => {
+      const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
+      if (
+        tab === 'sholat' ||
+        tab === 'quran' ||
+        tab === 'kalender' ||
+        tab === 'panduan' ||
+        tab === 'kiblat' ||
+        tab === 'kajian'
+      ) {
+        setActiveTab(tab);
+      }
+    };
     window.addEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
+    window.addEventListener('nativeOpenTab', onNativeOpenTab as EventListener);
     return () => {
       window.removeEventListener('androidPermissionResult', onAndroidPerm as EventListener);
       window.removeEventListener('nativeAdzanSaved', onNativeAdzanSaved as EventListener);
@@ -596,6 +689,7 @@ export default function App() {
       window.removeEventListener('nativeWidgetTasbihDelta', onNativeWidgetTasbihDelta);
       window.removeEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
       window.removeEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
+      window.removeEventListener('nativeOpenTab', onNativeOpenTab as EventListener);
     };
   }, []);
 
@@ -802,7 +896,7 @@ export default function App() {
   const applyTimings = useCallback(
     (newTimings: PrayerTimings, name: string, note: string, locKey: string) => {
       const todayKey = formatDateKey(new Date());
-      setTimings(newTimings);
+      setRawTimings(newTimings);
       setActiveLocKey(locKey);
       setLocationName(name);
       setSourceNote(note);
@@ -819,7 +913,7 @@ export default function App() {
       const todayKey = formatDateKey(new Date());
       const monthly = locKey ? getMonthlyCachedTimings(locKey, todayKey) : null;
       if (monthly) {
-        setTimings(monthly);
+        setRawTimings(monthly);
         setActiveLocKey(locKey);
         setLocationName(`${name} (Offline)`);
         setSourceNote(`Mode Offline: Menggunakan jadwal tersimpan akurat untuk tanggal ${todayKey}.`);
@@ -830,7 +924,7 @@ export default function App() {
         if (raw) {
           const parsed = JSON.parse(raw) as { locKey?: string; timings?: PrayerTimings };
           if (parsed.timings) {
-            setTimings(parsed.timings);
+            setRawTimings(parsed.timings);
             if (parsed.locKey) setActiveLocKey(parsed.locKey);
             setLocationName(`${name} (Cache)`);
             setSourceNote('Mode Offline: Menggunakan cache jadwal terakhir yang tersimpan.');
@@ -1959,7 +2053,14 @@ export default function App() {
         }
 
         if (vibrateOnRef.current && 'vibrate' in navigator) {
-          navigator.vibrate(reachedTarget ? [120, 60, 140] : 35);
+          const isMilestone =
+            nextCountRaw === 33 ||
+            nextCountRaw === 66 ||
+            nextCountRaw === 99 ||
+            nextCountRaw === 100;
+          navigator.vibrate(
+            reachedTarget ? [120, 60, 140] : isMilestone ? [45, 50, 45] : 18
+          );
         }
         if (dzikirAudioCueRef.current) {
           playDzikirTick(reachedTarget, tasbihSoundStyleRef.current);
@@ -2841,10 +2942,39 @@ export default function App() {
       URL.revokeObjectURL(url);
       markBackupExported();
       setDaysSinceBackup(0);
+      setBackupReminderDismissed(true);
       showToast('Cadangan data berhasil diunduh (.json)');
     } catch {
       showToast('Gagal membuat file cadangan.');
     }
+  }, [showToast]);
+
+  const handleChangePrayerTimeOffset = useCallback(
+    (prayer: PrayerKey, delta: number) => {
+      setPrayerTimeOffsets((prev) => {
+        const cur = Number(prev[prayer] || 0);
+        const nextVal = Math.max(-5, Math.min(5, cur + delta));
+        const next = { ...prev, [prayer]: nextVal };
+        if (nextVal === 0) delete next[prayer];
+        try {
+          localStorage.setItem('prayerTimeOffsets', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleResetPrayerTimeOffsets = useCallback(() => {
+    setPrayerTimeOffsets({});
+    try {
+      localStorage.removeItem('prayerTimeOffsets');
+    } catch {
+      // ignore
+    }
+    showToast('Koreksi waktu sholat direset ke 0 menit');
   }, [showToast]);
 
   const handleCopySyncCode = useCallback(async () => {
@@ -2968,14 +3098,26 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-3 active:scale-[0.98] transition-all duration-150 whitespace-nowrap ${
+                onPointerEnter={() => prefetchTab(item.id)}
+                onFocus={() => prefetchTab(item.id)}
+                className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-3 active:scale-[0.98] transition-all duration-150 whitespace-nowrap ${
                   active
-                    ? 'bg-emerald-600 text-white shadow-sm'
+                    ? 'text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="desktopTabIndicator"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="accent-btn absolute inset-0 rounded-xl -z-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-3">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
               </button>
             );
           })}
@@ -3021,7 +3163,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Canvas */}
-      <div className="lg:pl-60 pb-24 lg:pb-10">
+      <div className="lg:pl-60 pb-28 lg:pb-12">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 space-y-3.5 sm:space-y-4">
           {/* Compact Sticky Top Bar (< 8% mobile viewport height) */}
           <div className="sticky top-0 z-20 -mx-3 sm:-mx-6 px-3 sm:px-6 py-2 sm:py-2.5 bg-slate-100/95 dark:bg-[#090f1d]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 transition-colors">
@@ -3044,6 +3186,15 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchOpen(true)}
+                  aria-label="Cari surat, doa, atau lokasi"
+                  title="Pencarian cepat (Surat, Doa, Kecamatan/Kota)"
+                  className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
 
                 <button
                   type="button"
@@ -3102,15 +3253,55 @@ export default function App() {
 
           {/* Focal Hero Clock, Hijri & Live Weather Summary (Scoped to Sholat dashboard tab) */}
           {activeTab === 'sholat' && (
-            <HeroClockBanner
-              timings={timings}
-              hijriOffset={hijriOffset}
-              regionTimezoneLabel={regionTimezoneLabel}
-              weather={weather}
-              weatherLoading={weatherLoading}
-              onRefreshWeather={handleRefreshWeather}
-              onOpenAlKahfi={() => handleOpenWisdomSurah(18, 1)}
-            />
+            <>
+              <HeroClockBanner
+                timings={timings}
+                hijriOffset={hijriOffset}
+                regionTimezoneLabel={regionTimezoneLabel}
+                weather={weather}
+                weatherLoading={weatherLoading}
+                onRefreshWeather={handleRefreshWeather}
+                onOpenAlKahfi={() => handleOpenWisdomSurah(18, 1)}
+              />
+              <ContextualWorshipCard
+                timings={timings}
+                nextPrayer={derived.nextPrayer}
+                weather={weather}
+                dailyWajibDone={Object.values(dailyIbadah.prayersDone).filter(Boolean).length}
+                onOpenSurah={handleOpenWisdomSurah}
+                onOpenPanduan={() => setActiveTab('panduan')}
+              />
+              {daysSinceBackup !== null && daysSinceBackup >= 30 && !backupReminderDismissed && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 text-xs text-sky-900 dark:text-sky-200">
+                  <span>
+                    Cadangan terakhir Anda <strong>{daysSinceBackup} hari lalu</strong>. Simpan cadangan bulanan agar riwayat ibadah tetap aman.
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleExportBackup}
+                      className="min-h-[34px] px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold"
+                    >
+                      Ekspor Sekarang
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBackupReminderDismissed(true);
+                        try {
+                          sessionStorage.setItem('backupReminderDismissed', '1');
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="min-h-[34px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-800 font-semibold"
+                    >
+                      Nanti
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {/* Fasting Reminder Strip */}
@@ -3181,11 +3372,13 @@ export default function App() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
+          <TabErrorBoundary sectionName={`tab ${activeTab}`}>
           {activeTab === 'sholat' && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
               {!simpleHomeMode && (
                 <div className="xl:col-span-5">
-                  <RealtimeWidgetHub
+                  <Suspense fallback={<PanelSkeleton rows={4} />}>
+                    <RealtimeWidgetHub
                     locationName={locationName}
                     regionTimezoneLabel={regionTimezoneLabel}
                     hijriOffset={hijriOffset}
@@ -3215,7 +3408,8 @@ export default function App() {
                     onChangeCustomLockscreenPhoto={handleChangeCustomLockscreenPhoto}
                     onApplyLockscreenWallpaperNow={handleApplyLockscreenWallpaperNow}
                     openWallpaperToken={openWallpaperToken}
-                  />
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -3232,6 +3426,7 @@ export default function App() {
                   timings={timings}
                   monthlyScheduleDays={monthlyScheduleDays}
                   nextPrayerKey={derived.nextPrayer?.key ?? null}
+                  nextPrayerRemainingSec={derived.nextPrayer?.remainingSeconds}
                   selectedPresetValue={selectedPresetValue}
                   favoriteCities={favoriteCities}
                   onSaveCurrentCity={handleSaveCurrentCity}
@@ -3251,6 +3446,9 @@ export default function App() {
                   onChangeFontScale={setAppFontScale}
                   appAccentTheme={appAccentTheme}
                   onChangeAccentTheme={setAppAccentTheme}
+                  prayerTimeOffsets={prayerTimeOffsets}
+                  onChangePrayerTimeOffset={handleChangePrayerTimeOffset}
+                  onResetPrayerTimeOffsets={handleResetPrayerTimeOffsets}
                   simpleHomeMode={simpleHomeMode}
                   onToggleSimpleHomeMode={(val) => {
                     setSimpleHomeMode(val);
@@ -3259,6 +3457,14 @@ export default function App() {
                   }}
                   seniorMode={seniorMode}
                   onToggleSeniorMode={handleToggleSeniorMode}
+                  dimOledMode={dimOledMode}
+                  onToggleDimOledMode={(val) => {
+                    setDimOledMode(val);
+                    if (val && themeMode !== 'dark') {
+                      setThemeMode('dark');
+                    }
+                    showToast(val ? 'Mode Dim OLED aktif (hitam pekat)' : 'Mode Dim OLED dimatikan');
+                  }}
                   onSelectPreset={handleSelectPreset}
                   onUseGps={handleUseGps}
                   onSelectKemenagCity={handleSelectKemenagCity}
@@ -3303,44 +3509,49 @@ export default function App() {
 
           {(activeTab === 'quran' || hasOpenedQuran) && (
             <div className={activeTab === 'quran' ? 'block' : 'hidden'}>
-              <QuranPanel
-                quranReadToday={dailyIbadah.quranReadToday}
-                onBeforePlayAudio={() => {
-                  stopWebAdzan();
-                  setActiveStream(null);
-                  setActiveTvId(null);
-                }}
-                onAyahBookmarked={() => {
-                  setDailyIbadah((prev) => {
-                    const next = {
-                      ...prev,
-                      dateKey: formatDateKey(new Date()),
-                      quranReadToday: prev.quranReadToday + 1,
-                    };
-                    saveDailyIbadah(next);
-                    return next;
-                  });
-                }}
-                onToast={showToast}
-                stopSignal={quranStopSignal}
-                openTarget={quranOpenTarget}
-              />
+              <Suspense fallback={<PanelSkeleton rows={5} />}>
+                <QuranPanel
+                  quranReadToday={dailyIbadah.quranReadToday}
+                  onBeforePlayAudio={() => {
+                    stopWebAdzan();
+                    setActiveStream(null);
+                    setActiveTvId(null);
+                  }}
+                  onAyahBookmarked={() => {
+                    setDailyIbadah((prev) => {
+                      const next = {
+                        ...prev,
+                        dateKey: formatDateKey(new Date()),
+                        quranReadToday: prev.quranReadToday + 1,
+                      };
+                      saveDailyIbadah(next);
+                      return next;
+                    });
+                  }}
+                  onToast={showToast}
+                  stopSignal={quranStopSignal}
+                  openTarget={quranOpenTarget}
+                />
+              </Suspense>
             </div>
           )}
 
           {activeTab === 'kalender' && (
-            <KalenderPanel
-              hijriOffset={hijriOffset}
-              onChangeHijriOffset={(v) => {
-                setHijriOffset(v);
-                localStorage.setItem('hijriOffset', String(v));
-              }}
-              dailyIbadah={dailyIbadah}
-            />
+            <Suspense fallback={<PanelSkeleton rows={4} />}>
+              <KalenderPanel
+                hijriOffset={hijriOffset}
+                onChangeHijriOffset={(v) => {
+                  setHijriOffset(v);
+                  localStorage.setItem('hijriOffset', String(v));
+                }}
+                dailyIbadah={dailyIbadah}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'panduan' && (
-            <PanduanPanel
+            <Suspense fallback={<PanelSkeleton rows={4} />}>
+              <PanduanPanel
               tasbihCount={tasbihCount}
               tasbihRound={tasbihRound}
               tasbihTotal={tasbihTotal}
@@ -3414,33 +3625,39 @@ export default function App() {
               tahajudReminderEnabled={extraReminders.tahajudReminder}
               onEnableTahajudReminder={handleEnableTahajudReminder}
               onToast={showToast}
-            />
+              />
+            </Suspense>
           )}
 
           {activeTab === 'kiblat' && (
-            <KiblatPanel
-              locationName={locationName}
-              lat={coords.lat}
-              lon={coords.lon}
-              isApprox={coords.isApprox}
-              qiblaBearing={qiblaBearing}
-              qiblaDistanceKm={qiblaDistanceKm}
-              gpsLoading={gpsLoading}
-              onUseGps={handleUseGps}
-              onToast={showToast}
-            />
+            <Suspense fallback={<PanelSkeleton rows={3} />}>
+              <KiblatPanel
+                locationName={locationName}
+                lat={coords.lat}
+                lon={coords.lon}
+                isApprox={coords.isApprox}
+                qiblaBearing={qiblaBearing}
+                qiblaDistanceKm={qiblaDistanceKm}
+                gpsLoading={gpsLoading}
+                onUseGps={handleUseGps}
+                onToast={showToast}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'kajian' && (
-            <KajianPanel
-              activeTvId={activeTvId}
-              deadTvIds={deadTvIds}
-              onPlayChannel={handlePlayTvChannel}
-              onPlayCustomUrl={(title, url) => handlePlayCustomUrl(title, url)}
-              onChannelsLoaded={setAllTvChannels}
-              onToast={showToast}
-            />
+            <Suspense fallback={<PanelSkeleton rows={4} />}>
+              <KajianPanel
+                activeTvId={activeTvId}
+                deadTvIds={deadTvIds}
+                onPlayChannel={handlePlayTvChannel}
+                onPlayCustomUrl={(title, url) => handlePlayCustomUrl(title, url)}
+                onChannelsLoaded={setAllTvChannels}
+                onToast={showToast}
+              />
+            </Suspense>
           )}
+          </TabErrorBoundary>
           </motion.div>
 
           {/* Subtle Creator & App Footer (especially useful on mobile since top bar is kept minimal) */}
@@ -3471,9 +3688,11 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
+                onPointerEnter={() => prefetchTab(item.id)}
+                onFocus={() => prefetchTab(item.id)}
                 className={`relative min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all duration-150 ${
                   active
-                    ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 font-bold'
+                    ? 'accent-text accent-soft-surface font-bold'
                     : 'text-slate-500 dark:text-slate-400 font-medium hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
@@ -3481,7 +3700,7 @@ export default function App() {
                   <motion.span
                     layoutId="mobileTabIndicator"
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute top-0.5 w-6 h-0.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                    className="accent-bar absolute top-0.5 w-6 h-0.5 rounded-full"
                   />
                 )}
                 {item.icon}
@@ -3494,9 +3713,11 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Push Notification Center Drawer */}
-      <PushNotificationDrawer
-        open={pushDrawerOpen}
+      {/* Push Notification Center Drawer (Lazy-loaded when opened) */}
+      {pushDrawerOpen && (
+        <Suspense fallback={null}>
+          <PushNotificationDrawer
+            open={pushDrawerOpen}
         onClose={() => setPushDrawerOpen(false)}
         permissionState={notifPerm}
         alarmsEnabled={alarmsEnabled}
@@ -3536,7 +3757,23 @@ export default function App() {
           setPushHistory([]);
           savePushHistory([]);
         }}
-      />
+          />
+        </Suspense>
+      )}
+
+      {/* Unified Global Search Modal (Lazy-loaded when opened) */}
+      {globalSearchOpen && (
+        <Suspense fallback={null}>
+          <GlobalSearchModal
+            open={globalSearchOpen}
+            onClose={() => setGlobalSearchOpen(false)}
+            onOpenSurah={handleOpenWisdomSurah}
+            onOpenPanduan={() => setActiveTab('panduan')}
+            onSelectKemenagCity={handleSelectKemenagCity}
+            onSelectCoords={handleSelectCoords}
+          />
+        </Suspense>
+      )}
 
       {/* In-App Edit Name Modal */}
       {nameModalOpen && (

@@ -15,4 +15,10 @@
     <string name="widget_asmaul_description">Menampilkan 99 Nama Allah beserta arti dan tombol ganti cepat di layar utama.</string>
     <string name="widget_streak_name">Streak Sholat &amp; Dzikir +1 (4x2)</string>
     <string name="widget_streak_description">Pantau konsistensi sholat 7 hari terakhir sekaligus tambah dzikir harian langsung dari widget.</string>
+    <string name="shortcut_quran_short">Al-Qur\u2019an</string>
+    <string name="shortcut_quran_long">Buka Al-Qur\u2019an &amp; Murottal</string>
+    <string name="shortcut_tasbih_short">Tasbih</string>
+    <string name="shortcut_tasbih_long">Buka Tasbih Digital &amp; Dzikir</string>
+    <string name="shortcut_kiblat_short">Kiblat</string>
+    <string name="shortcut_kiblat_long">Buka Kompas Kiblat</string>
 </resources>

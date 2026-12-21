@@ -43,6 +43,8 @@ import {
   updateNativeMurottalOptions,
 } from '../utils/notifications';
 import { QuranVocabAndTahfidz } from './QuranVocabAndTahfidz';
+import { AyatListSkeleton, MiniProgressRing } from './UiPrimitives';
+import { TAJWID_CLASS_MAP, tokenizeTajwid } from '../utils/tajwid';
 import {
   getAllCachedSurahs,
   getCachedSurahIds,
@@ -255,6 +257,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
     autoAdvanceSurah: boolean;
     playbackRate: number;
     focusMode: boolean;
+    arabFont: 'amiri' | 'scheherazade';
+    arabSpacing: 'normal' | 'relaxed' | 'loose';
+    showTajwid: boolean;
   }>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem('quranSettings') || '{}');
@@ -280,6 +285,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         autoAdvanceSurah: true,
         playbackRate: 1,
         focusMode: false,
+        arabFont: 'amiri',
+        arabSpacing: 'normal',
+        showTajwid: false,
         ...parsed,
         repeatCount,
       };
@@ -297,6 +305,9 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
         autoAdvanceSurah: true,
         playbackRate: 1,
         focusMode: false,
+        arabFont: 'amiri',
+        arabSpacing: 'normal',
+        showTajwid: false,
       };
     }
   });
@@ -310,6 +321,17 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   const [khatamDays, setKhatamDays] = useState<number>(() => {
     const saved = Number(localStorage.getItem('quranKhatamPlan') || '30');
     return saved === 15 || saved === 60 || saved === 90 ? saved : 30;
+  });
+  const [khatamStartAt, setKhatamStartAt] = useState<number>(() => {
+    const raw = Number(localStorage.getItem('quranKhatamStartAt') || '0');
+    if (Number.isFinite(raw) && raw > 0) return raw;
+    const now = Date.now();
+    try {
+      localStorage.setItem('quranKhatamStartAt', String(now));
+    } catch {
+      // ignore
+    }
+    return now;
   });
   const [loopRangeEnabled, setLoopRangeEnabled] = useState(false);
   const [loopRangeStart, setLoopRangeStart] = useState(1);
@@ -477,6 +499,20 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
   };
 
   useEffect(() => {
+    const root = document.documentElement;
+    if (settings.arabFont === 'scheherazade') {
+      root.setAttribute('data-arab-font', 'scheherazade');
+    } else {
+      root.removeAttribute('data-arab-font');
+    }
+    if (settings.arabSpacing === 'relaxed' || settings.arabSpacing === 'loose') {
+      root.setAttribute('data-arab-spacing', settings.arabSpacing);
+    } else {
+      root.removeAttribute('data-arab-spacing');
+    }
+  }, [settings.arabFont, settings.arabSpacing]);
+
+  useEffect(() => {
     if (!readerOpen || !keepAwake) return;
     let sentinel: { release?: () => Promise<void> } | null = null;
     let cancelled = false;
@@ -516,6 +552,14 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       .then((j) => {
         if (j.code === 200 && Array.isArray(j.data)) {
           setSurahList(j.data);
+          try {
+            localStorage.setItem(
+              'quranSurahListCache',
+              JSON.stringify(j.data.map((s: SurahSummary) => ({ nomor: s.nomor, namaLatin: s.namaLatin, arti: s.arti })))
+            );
+          } catch {
+            // ignore storage errors
+          }
           localStorage.setItem('quranSurahList', JSON.stringify(j.data));
         }
       })
@@ -1734,7 +1778,63 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
       )}
 
       {readerOpen ? (
-        <div className="space-y-4">
+        <div className="xl:grid xl:grid-cols-[248px_minmax(0,1fr)] xl:gap-5 xl:items-start">
+          <aside
+            aria-label="Daftar cepat surat"
+            className="hidden xl:flex flex-col sticky top-16 max-h-[calc(100vh-5.5rem)] rounded-2xl surface-subtle border border-slate-200/70 dark:border-slate-800 overflow-hidden"
+          >
+            <div className="px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100">Daftar Surat</span>
+              <span className="text-[10px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                {surahList.length} Surat
+              </span>
+            </div>
+            <div className="overflow-y-auto p-1.5 space-y-0.5 no-scrollbar">
+              {surahList.map((s) => {
+                const isCurrent = s.nomor === currentSurahNum;
+                return (
+                  <button
+                    key={s.nomor}
+                    type="button"
+                    onClick={() => openSurah(s.nomor, 1)}
+                    className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors ${
+                      isCurrent
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'hover:bg-slate-200/60 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`text-[10px] font-bold tabular-nums w-6 text-center shrink-0 ${
+                          isCurrent ? 'text-white/90' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {s.nomor}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{s.namaLatin}</div>
+                        <div
+                          className={`text-[10px] truncate ${
+                            isCurrent ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {s.arti}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`arab-font text-sm shrink-0 ${
+                        isCurrent ? 'text-white' : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {s.nama}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        <div className="space-y-4 min-w-0">
           {/* Sticky Reader Toolbar */}
           <div className="sticky top-2 z-20 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3 space-y-2.5 shadow-xs">
             <div className="flex items-center justify-between gap-2">
@@ -1827,9 +1927,32 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                 )}
               </div>
             </div>
+          </div>
 
             {readerSettingsOpen && (
-              <div className="space-y-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+              <>
+                <div
+                  className="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-xs sm:hidden"
+                  onClick={() => setReaderSettingsOpen(false)}
+                  aria-hidden="true"
+                />
+                <div className="fixed inset-x-0 bottom-0 z-50 max-h-[78vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 shadow-2xl p-4 pb-8 space-y-3 sm:static sm:z-auto sm:max-h-none sm:overflow-visible sm:rounded-xl sm:border sm:border-slate-200 sm:dark:border-slate-800 sm:shadow-xs sm:p-3 sm:space-y-2.5">
+                  <div className="flex items-center justify-between sm:hidden pb-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-8 h-1 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Tampilan, Tajwid &amp; Audio
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReaderSettingsOpen(false)}
+                      aria-label="Tutup pengaturan bacaan"
+                      className="min-h-[34px] min-w-[34px] rounded-xl flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <select
                     value={settings.qari}
@@ -1899,6 +2022,51 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                     className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
                   >
                     A+
+                  </button>
+                  <select
+                    aria-label="Pilih font Arab"
+                    value={settings.arabFont}
+                    onChange={(e) => {
+                      const val = e.target.value === 'scheherazade' ? 'scheherazade' : 'amiri';
+                      updateSettings({ arabFont: val });
+                      onToast(val === 'scheherazade' ? 'Font Arab: Scheherazade New' : 'Font Arab: Amiri');
+                    }}
+                    className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="amiri">Font: Amiri</option>
+                    <option value="scheherazade">Font: Scheherazade</option>
+                  </select>
+                  <select
+                    aria-label="Jarak baris Arab"
+                    value={settings.arabSpacing}
+                    onChange={(e) => {
+                      const val =
+                        e.target.value === 'relaxed' || e.target.value === 'loose'
+                          ? e.target.value
+                          : 'normal';
+                      updateSettings({ arabSpacing: val });
+                    }}
+                    className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="normal">Spasi: Normal</option>
+                    <option value="relaxed">Spasi: Lega</option>
+                    <option value="loose">Spasi: Sangat Lega</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !settings.showTajwid;
+                      updateSettings({ showTajwid: next });
+                      onToast(next ? 'Penanda warna Tajwid dasar diaktifkan' : 'Penanda warna Tajwid dimatikan');
+                    }}
+                    aria-pressed={settings.showTajwid}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                      settings.showTajwid
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Tajwid
                   </button>
                   <button
                     type="button"
@@ -2231,12 +2399,12 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                     </div>
                   </div>
                 )}
-              </div>
+                </div>
+              </>
             )}
-          </div>
 
           {loadingSurah ? (
-            <div className="py-10 text-center text-sm text-slate-500">Memuat surat...</div>
+            <AyatListSkeleton count={4} />
           ) : surahError ? (
             <div className="py-8 text-center space-y-3">
               <div className="text-sm text-rose-600 dark:text-rose-400">{surahError}</div>
@@ -2251,14 +2419,14 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
           ) : (
             currentSurah && (
               <div className="space-y-4">
-                <div className="text-center p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50">
-                  <div className="arab-font text-2xl font-bold text-slate-900 dark:text-slate-100">
+                <div className="mushaf-header text-center p-5 rounded-2xl bg-emerald-50/75 dark:bg-emerald-950/30">
+                  <div className="arab-font text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100">
                     {currentSurah.nama}
                   </div>
                   <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 mt-1">
                     {currentSurah.nomor}. {currentSurah.namaLatin} ({currentSurah.arti})
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                     {currentSurah.tempatTurun} · {currentSurah.jumlahAyat} Ayat
                   </div>
                 </div>
@@ -2408,15 +2576,33 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                             } ${isBlurred ? 'blur-sm opacity-45 hover:opacity-70' : ''}`}
                           >
                             <div
-                              className="arab-font text-right leading-[2.25] text-slate-900 dark:text-slate-100"
+                              className="arab-font text-right text-slate-900 dark:text-slate-100"
                               dir="rtl"
-                              style={{ fontSize: `${settings.fontSize}rem` }}
+                              style={{ fontSize: `${settings.fontSize}rem`, lineHeight: 'var(--arab-line-height, 2.25)' }}
                             >
-                              {a.teksArab}{' '}
-                              <span className="text-emerald-600 dark:text-emerald-400 text-[0.86em] whitespace-nowrap mr-1.5">
+                              {settings.showTajwid
+                                ? tokenizeTajwid(a.teksArab).map((seg, sIdx) =>
+                                    seg.rule ? (
+                                      <span key={sIdx} className={TAJWID_CLASS_MAP[seg.rule]}>
+                                        {seg.text}
+                                      </span>
+                                    ) : (
+                                      <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
+                                    )
+                                  )
+                                : a.teksArab}{' '}
+                              <span className="ayah-medallion whitespace-nowrap tabular-nums">
                                 ﴿{toArabicNum(a.nomorAyat)}﴾
                               </span>
                             </div>
+                            {settings.showTajwid && origIdx === 0 && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                <span className="text-emerald-600 dark:text-emerald-400">● Ghunnah</span>
+                                <span className="text-sky-600 dark:text-sky-400">● Qalqalah</span>
+                                <span className="text-rose-600 dark:text-rose-400">● Mad</span>
+                                <span className="text-amber-600 dark:text-amber-400">● Ikhfa</span>
+                              </div>
+                            )}
 
                             {settings.showLatin && (
                               <div className="text-sm italic text-emerald-700 dark:text-emerald-400 leading-relaxed">
@@ -2530,6 +2716,7 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
               </div>
             )
           )}
+        </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -2801,17 +2988,41 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
             <div className="space-y-3">
               {/* 30-Juz Khatam Progress & Resume Tracker */}
               <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
-                      Progres Khatam: {completedJuz.length}/30 Juz ({khatamPct}%)
-                    </div>
-                    <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80 tabular-nums">
-                      Target {khatamDays} hari · ~{Math.ceil(604 / khatamDays)} hal/hr (~{Math.max(1, Math.ceil(604 / (khatamDays * 5)))} hal/sholat) · Sisa {Math.max(0, 30 - completedJuz.length)} juz · Est. khatam{' '}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <MiniProgressRing
+                      progress={khatamPct}
+                      size={46}
+                      strokeWidth={4}
+                      label={`${khatamPct}%`}
+                      ariaLabel={`Progres Khatam ${khatamPct} persen`}
+                    />
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
+                        Progres Khatam: {completedJuz.length}/30 Juz
+                      </div>
+                      <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80 tabular-nums">
+                        Target {khatamDays} hari · ~{Math.ceil(604 / khatamDays)} hal/hr (~{Math.max(1, Math.ceil(604 / (khatamDays * 5)))} hal/sholat) · Sisa {Math.max(0, 30 - completedJuz.length)} juz · Est. khatam{' '}
                       {new Date(Date.now() + Math.max(0, Math.ceil((30 - completedJuz.length) * (khatamDays / 30))) * 86400000).toLocaleDateString('id-ID', {
                         day: 'numeric',
                         month: 'short',
                       })}
+                    </div>
+                    {(() => {
+                      const remJuz = Math.max(0, 30 - completedJuz.length);
+                      const elapsedDays = Math.max(0, Math.floor((Date.now() - khatamStartAt) / 86_400_000));
+                      const daysLeft = Math.max(1, khatamDays - elapsedDays);
+                      const idealDoneJuz = Math.min(30, Math.floor((elapsedDays / khatamDays) * 30));
+                      if (remJuz > 0 && completedJuz.length < idealDoneJuz) {
+                        const adaptivePages = Math.ceil((remJuz * 20.13) / daysLeft);
+                        return (
+                          <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 tabular-nums">
+                            Penyesuaian adaptif: tertinggal {idealDoneJuz - completedJuz.length} juz → cukup ~{adaptivePages} hal/hr (sisa {daysLeft} hari)
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2820,8 +3031,11 @@ export const QuranPanel: React.FC<QuranPanelProps> = React.memo(({
                       value={khatamDays}
                       onChange={(e) => {
                         const v = Number(e.target.value);
+                        const now = Date.now();
                         setKhatamDays(v);
+                        setKhatamStartAt(now);
                         localStorage.setItem('quranKhatamPlan', String(v));
+                        localStorage.setItem('quranKhatamStartAt', String(now));
                       }}
                       className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
                     >

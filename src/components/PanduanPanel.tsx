@@ -269,6 +269,9 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   const [tabunganAset, setTabunganAset] = useState(150000000);
   const [emasGram, setEmasGram] = useState(0);
   const [hutangJatuhTempo, setHutangJatuhTempo] = useState(0);
+  const [zakatHaulDate, setZakatHaulDate] = useState<string>(
+    () => localStorage.getItem('zakatHaulDate') || ''
+  );
   // Waris / Faraid State
   const [warisHarta, setWarisHarta] = useState(120000000);
   const [warisPasangan, setWarisPasangan] = useState<'none' | 'suami' | 'istri'>('istri');
@@ -294,6 +297,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
 
   const [dzCounts, setDzCounts] = useState({ tasbih: 0, tahmid: 0, takbir: 0 });
   const [justChangedRound, setJustChangedRound] = useState(false);
+  const [rippleKey, setRippleKey] = useState(0);
   const prevRoundRef = useRef(tasbihRound);
 
   useEffect(() => {
@@ -312,6 +316,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   };
 
   const handleTapTasbih = () => {
+    setRippleKey((k) => k + 1);
     onDzikirIncrement('tasbih');
   };
 
@@ -821,7 +826,20 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
               {TASBIH_ARAB[tasbihPhrase] || ''}
             </div>
 
-            <div className="relative h-14 flex items-center justify-center">
+            <div className="relative h-14 flex items-center justify-center overflow-visible">
+              {rippleKey > 0 && (
+                <span
+                  key={rippleKey}
+                  aria-hidden="true"
+                  className="tasbih-ripple-ring"
+                />
+              )}
+              {(tasbihCount === 33 || tasbihCount === 66 || tasbihCount === 99 || tasbihCount === 100) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 max-w-[120px] mx-auto rounded-full ring-2 ring-amber-400/60 bg-amber-300/15 pointer-events-none animate-pulse"
+                />
+              )}
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.div
                   key={`${tasbihRound}-${tasbihCount}`}
@@ -829,7 +847,7 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                   animate={{ scale: 1, y: 0, opacity: 1 }}
                   exit={{ scale: 0.72, y: 6, opacity: 0, transition: { duration: 0.12 } }}
                   transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.7 }}
-                  className="text-5xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 leading-none select-none"
+                  className="relative z-10 text-5xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 leading-none select-none"
                 >
                   {tasbihCount}
                 </motion.div>
@@ -1268,6 +1286,46 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
                 <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
                   Total harta bersih: {formatRp(totalHartaMaal)} · Kadar zakat 2,5% bila telah mengendap 1 tahun Hijriah (haul).
                 </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                    Pengingat Tanggal Haul Tahunan
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {(() => {
+                      if (!zakatHaulDate) return 'Catat tanggal harta mulai mencapai nisab untuk hitung mundur 354 hari (1 tahun Hijriah).';
+                      const startMs = new Date(`${zakatHaulDate}T00:00:00`).getTime();
+                      if (!Number.isFinite(startMs)) return 'Pilih tanggal yang valid.';
+                      const nextHaulMs = startMs + 354 * 86_400_000;
+                      const daysLeft = Math.ceil((nextHaulMs - Date.now()) / 86_400_000);
+                      const haulStr = new Date(nextHaulMs).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'long',
+                        year: 'numeric',
+                      });
+                      return daysLeft <= 0
+                        ? `Haul telah tercapai (${haulStr}). InsyaAllah saatnya menunaikan Zakat Maal.`
+                        : `Haul berikutnya sekitar ${haulStr} (${daysLeft} hari lagi).`;
+                    })()}
+                  </div>
+                </div>
+                <input
+                  type="date"
+                  aria-label="Tanggal mulai nisab (Haul)"
+                  value={zakatHaulDate}
+                  onChange={(e) => {
+                    setZakatHaulDate(e.target.value);
+                    try {
+                      if (e.target.value) localStorage.setItem('zakatHaulDate', e.target.value);
+                      else localStorage.removeItem('zakatHaulDate');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                />
               </div>
             </div>
           )}

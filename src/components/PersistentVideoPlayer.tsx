@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import { ArrowLeftRight, ExternalLink, Headphones, Maximize2, RefreshCw, Timer, X } from 'lucide-react';
 import type { ActiveStreamSource } from '../types/app';
 import { openExternalUrlSafe } from '../utils/notifications';
@@ -118,17 +118,31 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
     vid.addEventListener('error', handleFail, { once: true });
 
     const isM3u8 = /\.m3u8(\?|$)/i.test(url);
-    if (isM3u8 && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
-      hlsRef.current = hls;
-      hls.loadSource(url);
-      hls.attachMedia(vid);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (!cancelled) vid.play().catch(() => {});
-      });
-      hls.on(Hls.Events.ERROR, (_e, data) => {
-        if (data?.fatal) handleFail();
-      });
+    if (isM3u8) {
+      void import('hls.js')
+        .then(({ default: HlsLib }) => {
+          if (cancelled || !videoRef.current) return;
+          if (HlsLib.isSupported()) {
+            const hls = new HlsLib({ enableWorker: true, lowLatencyMode: true });
+            hlsRef.current = hls;
+            hls.loadSource(url);
+            hls.attachMedia(videoRef.current);
+            hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
+              if (!cancelled) videoRef.current?.play().catch(() => {});
+            });
+            hls.on(HlsLib.Events.ERROR, (_e, data) => {
+              if (data?.fatal) handleFail();
+            });
+          } else {
+            videoRef.current.src = url;
+            videoRef.current.play().catch(() => {});
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          vid.src = url;
+          vid.play().catch(() => {});
+        });
     } else {
       vid.src = url;
       vid.play().catch(() => {});
@@ -176,7 +190,7 @@ export const PersistentVideoPlayer: React.FC<PersistentVideoPlayerProps> = React
     <div
       className={
         isMini
-          ? `fixed bottom-20 lg:bottom-4 ${miniLeft ? 'left-3 lg:left-64' : 'right-3 lg:right-4'} w-60 z-40 rounded-xl overflow-hidden bg-slate-900 border border-emerald-500 shadow-2xl`
+          ? `fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-4 ${miniLeft ? 'left-3 lg:left-64' : 'right-3 lg:right-4'} w-60 z-40 rounded-xl overflow-hidden bg-slate-900 border border-emerald-500 shadow-2xl`
           : 'rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3'
       }
     >

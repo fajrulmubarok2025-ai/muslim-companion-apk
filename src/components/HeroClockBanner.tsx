@@ -56,8 +56,32 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
       now.getMinutes()
     ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const parseMin = (hhmm?: string): number | null => {
+      if (!isValidHHMM(hhmm)) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      return h * 60 + m;
+    };
+    const fajrMin = parseMin(timings?.Fajr) ?? 270;
+    const sunriseMin = parseMin(timings?.Sunrise) ?? 350;
+    const asrMin = parseMin(timings?.Asr) ?? 915;
+    const maghribMin = parseMin(timings?.Maghrib) ?? 1080;
+    const ishaMin = parseMin(timings?.Isha) ?? 1155;
+    const skyPhaseClass =
+      nowMin >= fajrMin && nowMin < sunriseMin + 30
+        ? 'hero-sky-fajar'
+        : nowMin >= sunriseMin + 30 && nowMin < asrMin + 45
+          ? 'hero-sky-siang'
+          : nowMin >= asrMin + 45 && nowMin < ishaMin
+            ? 'hero-sky-senja'
+            : 'hero-sky-malam';
+
     return (
       <section className="hero-accent-bg relative overflow-hidden rounded-2xl text-white px-4 py-3.5 sm:px-6 sm:py-4.5 border border-emerald-500/30 shadow-sm space-y-3">
+        <div
+          aria-hidden="true"
+          className={`hero-sky-tint pointer-events-none absolute inset-0 ${skyPhaseClass}`}
+        />
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-white/10 blur-2xl"

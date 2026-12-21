@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var hasMag = false
     private var pendingOpenSurahNum = 0
     private var pendingOpenAyatNum = 1
+    private var pendingOpenTab: String? = null
     private var webPageLoaded = false
     private var pendingCameraPermissionRequest: PermissionRequest? = null
     private var tts: TextToSpeech? = null
@@ -277,9 +278,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             pendingOpenSurahNum = sNum
             pendingOpenAyatNum = intent.getIntExtra("openAyatNum", 1).coerceAtLeast(1)
         }
+        val tab = intent.getStringExtra("openTab")?.trim()?.lowercase(Locale.ROOT)
+        if (tab in setOf("sholat", "quran", "kalender", "panduan", "kiblat", "kajian")) {
+            pendingOpenTab = tab
+        }
     }
 
     private fun flushPendingSurahOpen() {
+        val tab = pendingOpenTab
+        if (webPageLoaded && tab != null && ::webView.isInitialized) {
+            pendingOpenTab = null
+            val tabJson = JSONObject.quote(tab)
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeOpenTab',{detail:{tab:$tabJson}}));",
+                    null
+                )
+            }
+        }
         val sNum = pendingOpenSurahNum
         val aNum = pendingOpenAyatNum
         if (webPageLoaded && sNum in 1..114 && ::webView.isInitialized) {

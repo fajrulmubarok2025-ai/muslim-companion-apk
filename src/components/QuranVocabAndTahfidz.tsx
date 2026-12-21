@@ -9,6 +9,7 @@ import {
   saveTahfidzList,
   saveVocabMastered,
 } from '../utils/storage';
+import { EmptyStateIslamic } from './UiPrimitives';
 
 interface QuranVocabAndTahfidzProps {
   surahList: SurahSummary[];
@@ -267,9 +268,11 @@ export const QuranVocabAndTahfidz: React.FC<QuranVocabAndTahfidzProps> = React.m
           )}
 
           {tahfidzList.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              Belum ada blok hafalan dicatat. Tambahkan surat atau ayat di atas untuk menjadwalkan muraja&apos;ah otomatis (1, 3, 7, 14, 30 hari).
-            </div>
+            <EmptyStateIslamic
+              compact
+              title="Belum ada blok hafalan"
+              description="Tambahkan surat atau ayat di atas untuk menjadwalkan muraja'ah otomatis (1, 3, 7, 14, 30 hari)."
+            />
           ) : (
             <div className="space-y-2">
               {tahfidzList.map((item) => {

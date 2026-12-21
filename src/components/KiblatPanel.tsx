@@ -381,8 +381,10 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
             </div>
           ) : (
             <div
-              className={`relative w-64 h-64 sm:w-72 sm:h-72 rounded-full transition-shadow duration-300 ${
-                aligned ? 'ring-4 ring-emerald-500/40 shadow-xl shadow-emerald-500/20' : 'shadow-md'
+              className={`relative w-64 h-64 sm:w-72 sm:h-72 rounded-full transition-shadow duration-500 ${
+                aligned
+                  ? 'qibla-aligned-glow ring-4 ring-emerald-500/45'
+                  : 'shadow-md'
               }`}
             >
             <div
@@ -393,7 +395,7 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
             />
             <svg
               viewBox="0 0 200 200"
-              className="w-full h-full transition-transform duration-100 ease-linear"
+              className="w-full h-full transition-transform duration-300 ease-out will-change-transform"
               style={{ transform: `rotate(${compassActive ? -heading : 0}deg)` }}
             >
               <circle

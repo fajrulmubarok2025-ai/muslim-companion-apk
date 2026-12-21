@@ -29,6 +29,9 @@ export type PrayerSoundChoice = 'default' | 'adzan_file' | 'chime' | 'silent';
 export type PrayerSoundOverrides = Partial<Record<WajibPrayerKey, PrayerSoundChoice>>;
 export type AppFontScale = 'normal' | 'large' | 'xlarge';
 export type AppAccentTheme = 'emerald' | 'gold' | 'indigo';
+export type ArabFontChoice = 'amiri' | 'scheherazade';
+export type ArabSpacingChoice = 'normal' | 'relaxed' | 'loose';
+export type PrayerTimeOffsets = Partial<Record<PrayerKey, number>>;
 export type TasbihSoundStyle = 'wood' | 'bell' | 'soft';
 
 export interface LockscreenWisdomConfig {
