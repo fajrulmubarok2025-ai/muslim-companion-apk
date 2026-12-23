@@ -579,6 +579,9 @@ const BACKUP_KEYS = [
   'pushNotifHistory',
   'lockscreenWisdomConfig',
   'lockscreenWallpaperConfig',
+  'haditsArbainReadNums',
+  'haditsArbainBookmarkedNums',
+  'muhasabahJournalEntries',
 ] as const;
 
 export function loadQadhaPuasa(): QadhaPuasaTracker {

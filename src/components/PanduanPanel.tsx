@@ -65,8 +65,10 @@ import {
   speakTranslationAsync,
   stopSpeechSafe,
 } from '../utils/notifications';
+import { HaditsArbainSection } from './HaditsArbainSection';
 import { IbadahRoutineHub } from './IbadahRoutineHub';
 import { IslamicCardGenerator } from './IslamicCardGenerator';
+import { MuhasabahJournalSection } from './MuhasabahJournalSection';
 
 export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
 export type DzikirSensitivity = 'high' | 'medium' | 'low';
@@ -241,6 +243,8 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     | 'amanah'
     | 'kartu'
     | 'rutin'
+    | 'hadits'
+    | 'muhasabah'
   >('wudhu');
   const [guideSearch, setGuideSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -441,6 +445,8 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     amanah: 'Catatan rutin Sedekah Subuh & pengingat Amanah / Hutang-Piutang agar tidak terlupakan.',
     kartu: 'Buat kartu kutipan Hadits, Doa, Jumat Mubarak, Ramadhan & Idul Fitri siap bagikan ke WhatsApp/Story.',
     rutin: 'Pelacak 12 Rakaat Sholat Sunnah Rawatib, Qadha Sholat/Puasa & Amalan Sebelum Tidur (Tasbih Fatimah).',
+    hadits: "Kumpulan hadits inti Al-Arba'in An-Nawawiyyah lengkap dengan teks Arab, transliterasi, arti, faedah, audio, penanda belajar & simpanan.",
+    muhasabah: 'Ruang hening untuk menulis rasa syukur, evaluasi diri malam hari, dan doa pribadi secara privat di perangkat ini.',
   };
 
   const formatRp = (val: number) => `Rp ${Math.max(0, Math.round(val)).toLocaleString('id-ID')}`;
@@ -671,6 +677,8 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             { id: 'tasbih', label: 'Tasbih' },
             { id: 'zakat', label: 'Zakat, Waris & Kurban' },
             { id: 'amanah', label: 'Sedekah & Amanah' },
+            { id: 'hadits', label: "Hadits Arba'in" },
+            { id: 'muhasabah', label: 'Muhasabah' },
             { id: 'kartu', label: 'Kartu Islami' },
           ] as const
         ).map((tab) => (
@@ -2306,6 +2314,10 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             </div>
           ))}
         </div>
+      ) : mode === 'hadits' ? (
+        <HaditsArbainSection onToast={onToast} />
+      ) : mode === 'muhasabah' ? (
+        <MuhasabahJournalSection onToast={onToast} />
       ) : mode === 'kartu' ? (
         <IslamicCardGenerator onToast={onToast} />
       ) : mode === 'rutin' ? (

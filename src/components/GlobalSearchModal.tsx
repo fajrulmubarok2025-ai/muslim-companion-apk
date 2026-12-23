@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'motion/react';
 import { BookOpen, Compass, HandHeart, MapPin, Search, X } from 'lucide-react';
 import {
   DOA_HARIAN_STEPS,
@@ -10,6 +10,7 @@ import {
   KELUARGA_SAKINAH_GUIDES,
   ZIARAH_AQIQAH_GUIDES,
 } from '../data/extendedIslamicGuides';
+import { HADITS_ARBAIN_LIST } from '../data/haditsArbain';
 import { JUZ_AMMA_SHORTLIST } from '../data/hajjUmrahGuides';
 import type { LocationSearchResult } from '../utils/indonesiaLocation';
 import { searchIndonesiaLocations } from '../utils/indonesiaLocation';
@@ -147,6 +148,14 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     );
     KELUARGA_SAKINAH_GUIDES.forEach((g, i) =>
       list.push({ id: `ks-${i}`, title: g.title, category: 'Keluarga Sakinah', snippet: g.guidance })
+    );
+    HADITS_ARBAIN_LIST.forEach((h) =>
+      list.push({
+        id: `ha-${h.number}`,
+        title: `Hadits #${h.number}: ${h.title}`,
+        category: "Hadits Arba'in",
+        snippet: h.translation,
+      })
     );
     return list;
   }, []);
