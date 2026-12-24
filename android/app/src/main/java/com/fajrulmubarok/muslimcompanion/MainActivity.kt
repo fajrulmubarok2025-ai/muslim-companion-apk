@@ -1002,7 +1002,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             return try {
                 val awm = AppWidgetManager.getInstance(this@MainActivity)
                 if (!awm.isRequestPinAppWidgetSupported) return false
-                val targetClass = when (preset) {
+                val targetClass: Class<*> = when (preset) {
                     "4x1" -> PrayerCompactWidgetProvider::class.java
                     "timeline" -> PrayerTimelineWidgetProvider::class.java
                     "horizon" -> PrayerHorizonWidgetProvider::class.java

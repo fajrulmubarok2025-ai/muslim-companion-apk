@@ -78,7 +78,7 @@ class IbadahStreakWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.streak_widget_root, "setBackgroundResource", rootBg)
 
             val streak = schedule?.streakDays ?: 0
-            val dzikir = (schedule?.dzikirToday ?: 0) + PrayerStorage.getWidgetTasbihDelta(context)
+            val dzikir = schedule?.dzikirToday ?: PrayerStorage.getWidgetTasbihDelta(context)
             views.setTextViewText(R.id.streak_widget_title, "Streak: $streak hari")
             views.setTextViewText(
                 R.id.streak_widget_sub,
