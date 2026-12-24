@@ -184,7 +184,7 @@ object LockscreenWallpaperHelper {
 
         if (cfg.showWisdom) {
             val (entry, _) = DailyWisdomCatalog.selectCurrent(context)
-            val textAlign = if (layoutLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
+            val layoutAlign = if (layoutLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
 
             val arabPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
@@ -194,7 +194,7 @@ object LockscreenWallpaperHelper {
             }
             val arabLayout = StaticLayout.Builder
                 .obtain(entry.arabic, 0, entry.arabic.length, arabPaint, contentWidth)
-                .setAlignment(textAlign)
+                .setAlignment(layoutAlign)
                 .setMaxLines(2)
                 .build()
             canvas.save()
@@ -211,7 +211,7 @@ object LockscreenWallpaperHelper {
             }
             val transLayout = StaticLayout.Builder
                 .obtain(entry.translation, 0, entry.translation.length, transPaint, contentWidth)
-                .setAlignment(textAlign)
+                .setAlignment(layoutAlign)
                 .setMaxLines(3)
                 .build()
             canvas.save()
@@ -223,7 +223,7 @@ object LockscreenWallpaperHelper {
             val srcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(215, 203, 213, 225)
                 textSize = w * 0.026f
-                textAlign = if (layoutLeft) Paint.Align.LEFT else Paint.Align.CENTER
+                this.textAlign = if (layoutLeft) Paint.Align.LEFT else Paint.Align.CENTER
                 setShadowLayer(8f, 0f, 1f, Color.argb(160, 0, 0, 0))
             }
             canvas.drawText(entry.source, anchorX, cursorY, srcPaint)
