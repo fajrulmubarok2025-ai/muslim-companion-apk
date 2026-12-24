@@ -3,9 +3,11 @@ package com.fajrulmubarok.muslimcompanion
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -992,6 +994,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun clearCustomLockscreenWallpaperPhoto() {
             PrayerStorage.clearCustomWallpaper(this@MainActivity)
             LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun pinAppWidget(preset: String): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+            return try {
+                val awm = AppWidgetManager.getInstance(this@MainActivity)
+                if (!awm.isRequestPinAppWidgetSupported) return false
+                val targetClass = when (preset) {
+                    "4x1" -> PrayerCompactWidgetProvider::class.java
+                    "timeline" -> PrayerTimelineWidgetProvider::class.java
+                    "horizon" -> PrayerHorizonWidgetProvider::class.java
+                    "asmaul" -> AsmaulHusnaWidgetProvider::class.java
+                    "streak" -> IbadahStreakWidgetProvider::class.java
+                    "wisdom" -> WisdomHomeWidgetProvider::class.java
+                    else -> PrayerHomeWidgetProvider::class.java
+                }
+                val provider = ComponentName(this@MainActivity, targetClass)
+                awm.requestPinAppWidget(provider, null, null)
+            } catch (_: Exception) {
+                false
+            }
         }
 
         @JavascriptInterface

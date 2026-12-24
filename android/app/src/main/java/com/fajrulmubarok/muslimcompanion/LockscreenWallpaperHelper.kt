@@ -9,8 +9,9 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -64,6 +65,7 @@ object LockscreenWallpaperHelper {
         val canvas = Canvas(bmp)
 
         val scene = resolveEffectiveScene(cfg.scene)
+        val layoutLeft = cfg.layoutStyle == "left"
         var drewCustom = false
         val customFile = PrayerStorage.getCustomWallpaperFile(context)
         if (customFile.exists() && customFile.length() > 0L) {
@@ -85,31 +87,104 @@ object LockscreenWallpaperHelper {
         }
 
         if (!drewCustom) {
-            drawSkyAndMosque(canvas, w.toFloat(), h.toFloat(), scene)
+            if (scene == "oled") {
+                canvas.drawColor(Color.BLACK)
+                drawOledGeometry(canvas, w.toFloat(), h.toFloat())
+            } else {
+                drawSkyAndMosque(canvas, w.toFloat(), h.toFloat(), scene)
+            }
         }
 
-        // Bottom contrast scrim gradient
-        val scrimPaint = Paint().apply {
-            val scrimAlpha = (cfg.overlayDim + 0.25f).coerceIn(0.25f, 0.85f)
-            val c1 = Color.argb(0, 5, 9, 18)
-            val c2 = Color.argb((255 * scrimAlpha * 0.55f).toInt(), 5, 9, 18)
-            val c3 = Color.argb((255 * scrimAlpha * 0.92f).toInt(), 5, 9, 18)
-            val c4 = Color.argb((255 * (scrimAlpha + 0.18f).coerceAtMost(0.95f)).toInt(), 4, 7, 15)
-            shader = LinearGradient(
-                0f, h * 0.48f, 0f, h.toFloat(),
-                intArrayOf(c1, c2, c3, c4),
-                floatArrayOf(0f, 0.28f, 0.65f, 1f),
-                Shader.TileMode.CLAMP
-            )
+        // Bottom contrast scrim gradient (skip on pure OLED unless photo is set)
+        if (scene != "oled" || drewCustom) {
+            val scrimPaint = Paint().apply {
+                val scrimAlpha = (cfg.overlayDim + 0.25f).coerceIn(0.25f, 0.85f)
+                val c1 = Color.argb(0, 5, 9, 18)
+                val c2 = Color.argb((255 * scrimAlpha * 0.55f).toInt(), 5, 9, 18)
+                val c3 = Color.argb((255 * scrimAlpha * 0.92f).toInt(), 5, 9, 18)
+                val c4 = Color.argb((255 * (scrimAlpha + 0.18f).coerceAtMost(0.95f)).toInt(), 4, 7, 15)
+                shader = LinearGradient(
+                    0f, h * 0.46f, 0f, h.toFloat(),
+                    intArrayOf(c1, c2, c3, c4),
+                    floatArrayOf(0f, 0.28f, 0.65f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, h * 0.46f, w.toFloat(), h.toFloat(), scrimPaint)
         }
-        canvas.drawRect(0f, h * 0.48f, w.toFloat(), h.toFloat(), scrimPaint)
 
-        var cursorY = h * 0.68f
+        var cursorY = h * (if (cfg.showWisdom) 0.64f else 0.76f)
         val contentWidth = (w * 0.84f).toInt()
         val contentLeft = (w - contentWidth) / 2f
+        val anchorX = if (layoutLeft) w * 0.08f else w * 0.5f
+
+        // Optional Ramadhan Pill
+        if (cfg.showRamadhanBadge) {
+            val ramText = PrayerStorage.buildRamadhanBadgeText(schedule)
+            val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FDE68A")
+                textSize = w * 0.024f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val tw = txtPaint.measureText(ramText)
+            val padX = w * 0.03f
+            val pillW = tw + padX * 2f
+            val pillH = w * 0.056f
+            val pillX = if (layoutLeft) anchorX else (w - pillW) / 2f
+            val pillY = cursorY - pillH
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (scene == "oled") Color.argb(36, 245, 158, 11) else Color.argb(62, 245, 158, 11)
+            }
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(128, 253, 224, 71)
+                style = Paint.Style.STROKE
+                strokeWidth = maxOf(1.5f, w * 0.002f)
+            }
+            val rect = RectF(pillX, pillY, pillX + pillW, pillY + pillH)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, bgPaint)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, strokePaint)
+            val fm = txtPaint.fontMetrics
+            canvas.drawText(ramText, pillX + pillW / 2f, rect.centerY() - (fm.ascent + fm.descent) / 2f, txtPaint)
+            cursorY += w * 0.024f
+        }
+
+        // Optional Location & Hijri Pill
+        if (cfg.showLocationBadge) {
+            val calDates = PrayerStorage.buildIndonesianDates(schedule)
+            val city = schedule?.locationName?.substringBefore(",")?.trim().orEmpty()
+            val locLabel = if (city.isNotBlank()) "$city · ${calDates.hijriLabel}" else calDates.hijriLabel
+            val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(240, 226, 232, 240)
+                textSize = w * 0.0235f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val tw = txtPaint.measureText(locLabel)
+            val padX = w * 0.026f
+            val pillW = (tw + padX * 2f).coerceAtMost(w * 0.84f)
+            val pillH = w * 0.05f
+            val pillX = if (layoutLeft) anchorX else (w - pillW) / 2f
+            val pillY = cursorY
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(148, 15, 23, 42) }
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(52, 255, 255, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = maxOf(1.2f, w * 0.0018f)
+            }
+            val rect = RectF(pillX, pillY, pillX + pillW, pillY + pillH)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, bgPaint)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, strokePaint)
+            val fm = txtPaint.fontMetrics
+            canvas.drawText(locLabel, pillX + pillW / 2f, rect.centerY() - (fm.ascent + fm.descent) / 2f, txtPaint)
+            cursorY += pillH + w * 0.046f
+        } else {
+            cursorY += w * 0.036f
+        }
 
         if (cfg.showWisdom) {
             val (entry, _) = DailyWisdomCatalog.selectCurrent(context)
+            val textAlign = if (layoutLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
 
             val arabPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
@@ -119,14 +194,14 @@ object LockscreenWallpaperHelper {
             }
             val arabLayout = StaticLayout.Builder
                 .obtain(entry.arabic, 0, entry.arabic.length, arabPaint, contentWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setAlignment(textAlign)
                 .setMaxLines(2)
                 .build()
             canvas.save()
             canvas.translate(contentLeft, cursorY)
             arabLayout.draw(canvas)
             canvas.restore()
-            cursorY += arabLayout.height + w * 0.024f
+            cursorY += arabLayout.height + w * 0.022f
 
             val transPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(242, 248, 250, 252)
@@ -136,7 +211,7 @@ object LockscreenWallpaperHelper {
             }
             val transLayout = StaticLayout.Builder
                 .obtain(entry.translation, 0, entry.translation.length, transPaint, contentWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setAlignment(textAlign)
                 .setMaxLines(3)
                 .build()
             canvas.save()
@@ -148,13 +223,13 @@ object LockscreenWallpaperHelper {
             val srcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(215, 203, 213, 225)
                 textSize = w * 0.026f
-                textAlign = Paint.Align.CENTER
+                textAlign = if (layoutLeft) Paint.Align.LEFT else Paint.Align.CENTER
                 setShadowLayer(8f, 0f, 1f, Color.argb(160, 0, 0, 0))
             }
-            canvas.drawText(entry.source, w * 0.5f, cursorY, srcPaint)
+            canvas.drawText(entry.source, anchorX, cursorY, srcPaint)
             cursorY += w * 0.055f
         } else {
-            cursorY = h * 0.80f
+            cursorY = maxOf(cursorY, h * 0.80f)
         }
 
         if (cfg.showSchedule && schedule != null) {
@@ -168,18 +243,35 @@ object LockscreenWallpaperHelper {
                 Triple("Isha", "Isya", schedule.isya)
             )
             val cols = floatArrayOf(w * 0.21f, w * 0.50f, w * 0.79f)
-            val rows = floatArrayOf(cursorY, cursorY + w * 0.052f)
+            val rows = floatArrayOf(cursorY, cursorY + w * 0.056f)
 
             items.forEachIndexed { idx, (key, label, timeStr) ->
                 val isNext = next?.key == key
+                val colX = cols[idx % 3]
+                val rowY = rows[idx / 3]
+                if (isNext) {
+                    val bw = w * 0.26f
+                    val bh = w * 0.044f
+                    val rect = RectF(colX - bw / 2f, rowY - bh * 0.68f, colX + bw / 2f, rowY + bh * 0.32f)
+                    val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (scene == "oled") Color.argb(56, 16, 185, 129) else Color.argb(86, 16, 185, 129)
+                    }
+                    val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(140, 110, 231, 183)
+                        style = Paint.Style.STROKE
+                        strokeWidth = maxOf(1.2f, w * 0.0018f)
+                    }
+                    canvas.drawRoundRect(rect, bh * 0.45f, bh * 0.45f, pillBg)
+                    canvas.drawRoundRect(rect, bh * 0.45f, bh * 0.45f, pillStroke)
+                }
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     textAlign = Paint.Align.CENTER
-                    textSize = w * 0.031f
+                    textSize = w * 0.03f
                     color = if (isNext) Color.WHITE else Color.argb(205, 226, 232, 240)
                     typeface = Typeface.create(Typeface.SANS_SERIF, if (isNext) Typeface.BOLD else Typeface.NORMAL)
-                    setShadowLayer(8f, 0f, 1f, Color.argb(180, 0, 0, 0))
+                    setShadowLayer(if (isNext) 0f else 8f, 0f, 1f, Color.argb(180, 0, 0, 0))
                 }
-                canvas.drawText("$label $timeStr", cols[idx % 3], rows[idx / 3], p)
+                canvas.drawText("$label $timeStr", colX, rowY, p)
             }
             cursorY = rows[1] + w * 0.048f
         }
@@ -203,6 +295,103 @@ object LockscreenWallpaperHelper {
             wm.setBitmap(bmp)
         }
         bmp.recycle()
+    }
+
+    private fun drawCleanCrescent(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {
+        val size = (radius * 3f).toInt().coerceAtLeast(16)
+        val off = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val oCanvas = Canvas(off)
+        val mid = size / 2f
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        oCanvas.drawCircle(mid, mid, radius, fillPaint)
+        val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }
+        oCanvas.drawCircle(mid + radius * 0.44f, mid - radius * 0.24f, radius * 0.86f, clearPaint)
+        canvas.drawBitmap(off, cx - mid, cy - mid, null)
+        off.recycle()
+    }
+
+    private fun drawLanterns(canvas: Canvas, w: Float, h: Float) {
+        val specs = arrayOf(
+            Triple(w * 0.14f, h * 0.13f, w * 0.022f),
+            Triple(w * 0.25f, h * 0.08f, w * 0.017f),
+            Triple(w * 0.83f, h * 0.15f, w * 0.024f)
+        )
+        val cordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(132, 253, 230, 138)
+            strokeWidth = maxOf(1.5f, w * 0.0022f)
+        }
+        val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 251, 191, 36) }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 254, 240, 138) }
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(180, 180, 83, 9) }
+
+        for ((sx, len, sz) in specs) {
+            canvas.drawLine(sx, 0f, sx, len, cordPaint)
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    sx, len + sz * 1.15f, sz * 4.2f,
+                    intArrayOf(
+                        Color.argb(92, 253, 224, 71),
+                        Color.argb(30, 245, 158, 11),
+                        Color.argb(0, 245, 158, 11)
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(sx, len + sz * 1.15f, sz * 4.2f, glowPaint)
+            canvas.drawRoundRect(
+                RectF(sx - sz * 0.62f, len, sx + sz * 0.62f, len + sz * 0.38f),
+                sz * 0.15f, sz * 0.15f, capPaint
+            )
+            val lp = Path().apply {
+                moveTo(sx - sz * 0.72f, len + sz * 0.42f)
+                lineTo(sx + sz * 0.72f, len + sz * 0.42f)
+                lineTo(sx + sz * 0.5f, len + sz * 1.9f)
+                lineTo(sx - sz * 0.5f, len + sz * 1.9f)
+                close()
+            }
+            canvas.drawPath(lp, bodyPaint)
+            canvas.drawRect(sx - sz * 0.58f, len + sz * 1.9f, sx + sz * 0.58f, len + sz * 2.1f, basePaint)
+        }
+    }
+
+    private fun drawOledGeometry(canvas: Canvas, w: Float, h: Float) {
+        val archW = w * 0.78f
+        val left = (w - archW) / 2f
+        val right = left + archW
+        val baseY = h * 0.94f
+        val shoulderY = h * 0.42f
+        val apexY = h * 0.30f
+
+        val archPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(32, 52, 211, 153)
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(1.5f, w * 0.0025f)
+        }
+        val archPath = Path().apply {
+            moveTo(left, baseY)
+            lineTo(left, shoulderY)
+            quadTo(left, apexY + (shoulderY - apexY) * 0.2f, w / 2f, apexY)
+            quadTo(right, apexY + (shoulderY - apexY) * 0.2f, right, shoulderY)
+            lineTo(right, baseY)
+        }
+        canvas.drawPath(archPath, archPaint)
+
+        val sy = h * 0.36f
+        val sr = w * 0.022f
+        val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(56, 253, 230, 138)
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(1.5f, w * 0.0025f)
+        }
+        canvas.save()
+        canvas.translate(w / 2f, sy)
+        canvas.drawRect(-sr, -sr, sr, sr, starPaint)
+        canvas.rotate(45f)
+        canvas.drawRect(-sr, -sr, sr, sr, starPaint)
+        canvas.restore()
     }
 
     private fun drawSkyAndMosque(canvas: Canvas, w: Float, h: Float, scene: String) {
@@ -229,6 +418,13 @@ object LockscreenWallpaperHelper {
                 Color.parseColor("#092E28"),
                 Color.parseColor("#041412")
             ) to floatArrayOf(0f, 0.38f, 0.60f, 0.76f, 1f)
+            "ramadhan" -> intArrayOf(
+                Color.parseColor("#0F0C29"),
+                Color.parseColor("#1E1B4B"),
+                Color.parseColor("#4C1D95"),
+                Color.parseColor("#1E1B3A"),
+                Color.parseColor("#070614")
+            ) to floatArrayOf(0f, 0.36f, 0.58f, 0.72f, 1f)
             else -> intArrayOf(
                 Color.parseColor("#050B1A"),
                 Color.parseColor("#0D1B3A"),
@@ -257,23 +453,27 @@ object LockscreenWallpaperHelper {
                 )
             }
             canvas.drawRect(0f, h * 0.25f, w, h * 0.78f, sunGlow)
-        } else if (scene == "night") {
+        } else if (scene == "night" || scene == "ramadhan") {
             val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 255, 255, 255) }
             val stars = arrayOf(
                 0.12f to 0.14f, 0.28f to 0.08f, 0.46f to 0.19f, 0.71f to 0.11f, 0.85f to 0.22f,
-                0.19f to 0.29f, 0.64f to 0.28f, 0.79f to 0.34f, 0.35f to 0.35f, 0.91f to 0.14f
+                0.19f to 0.29f, 0.64f to 0.28f, 0.79f to 0.34f, 0.35f to 0.35f, 0.91f to 0.14f,
+                0.52f to 0.12f, 0.08f to 0.24f, 0.74f to 0.24f
             )
             for ((sx, sy) in stars) {
                 canvas.drawCircle(w * sx, h * sy, w * 0.0028f, starPaint)
             }
-            val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 253, 230, 138) }
-            canvas.drawCircle(w * 0.78f, h * 0.22f, w * 0.032f, moonPaint)
-            val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0D1B3A") }
-            canvas.drawCircle(w * 0.795f, h * 0.212f, w * 0.028f, cutPaint)
+            if (scene == "ramadhan") {
+                drawLanterns(canvas, w, h)
+                drawCleanCrescent(canvas, w * 0.72f, h * 0.24f, w * 0.044f, Color.argb(240, 253, 224, 71))
+            } else {
+                drawCleanCrescent(canvas, w * 0.78f, h * 0.22f, w * 0.036f, Color.argb(235, 253, 230, 138))
+            }
         }
 
         val silhouetteColor = when (scene) {
             "night" -> Color.parseColor("#050B16")
+            "ramadhan" -> Color.parseColor("#0A081C")
             "emerald" -> Color.parseColor("#03201B")
             "dawn" -> Color.parseColor("#0C162A")
             else -> Color.parseColor("#0E131F")
@@ -297,7 +497,6 @@ object LockscreenWallpaperHelper {
         }
         canvas.drawPath(roofPath, mPaint)
 
-        // Central Dome
         val cx = w * 0.44f
         val domeR = w * 0.165f
         val domePath = Path().apply {
@@ -312,7 +511,6 @@ object LockscreenWallpaperHelper {
         }
         canvas.drawPath(domePath, mPaint)
 
-        // Secondary Left Dome
         val lx = w * 0.25f
         val lR = w * 0.075f
         canvas.drawArc(
@@ -320,7 +518,6 @@ object LockscreenWallpaperHelper {
             180f, 180f, true, mPaint
         )
 
-        // Minaret
         val mx = w * 0.635f
         val mw = w * 0.034f
         val mTop = horizonY - h * 0.22f
@@ -337,7 +534,6 @@ object LockscreenWallpaperHelper {
         canvas.drawRect(mx - 2f, mTop - h * 0.018f, mx + 2f, mTop, mPaint)
         canvas.drawCircle(cx, horizonY - domeR * 1.24f, w * 0.012f, mPaint)
 
-        // Birds
         val birdPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = silhouetteColor
             style = Paint.Style.STROKE

@@ -582,6 +582,9 @@ const BACKUP_KEYS = [
   'haditsArbainReadNums',
   'haditsArbainBookmarkedNums',
   'muhasabahJournalEntries',
+  'ramadhanChecklistLog',
+  'silaturahmiContacts',
+  'communityAgendaList',
 ] as const;
 
 export function loadQadhaPuasa(): QadhaPuasaTracker {
@@ -753,6 +756,9 @@ export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {
   showWisdom: true,
   showSchedule: true,
   showSunnahStrip: true,
+  showLocationBadge: true,
+  showRamadhanBadge: true,
+  layoutStyle: 'centered',
   overlayDim: 0.45,
 };
 
@@ -761,15 +767,19 @@ export function loadLockscreenWallpaperConfig(): LockscreenWallpaperConfig {
     const raw = localStorage.getItem('lockscreenWallpaperConfig');
     if (raw) {
       const p = JSON.parse(raw) as Partial<LockscreenWallpaperConfig>;
+      const validScenes = new Set(['auto', 'sunset', 'night', 'dawn', 'emerald', 'ramadhan', 'oled']);
       return {
         enabled: typeof p.enabled === 'boolean' ? p.enabled : false,
         scene:
-          p.scene === 'sunset' || p.scene === 'night' || p.scene === 'dawn' || p.scene === 'emerald'
-            ? p.scene
+          typeof p.scene === 'string' && validScenes.has(p.scene)
+            ? (p.scene as LockscreenWallpaperConfig['scene'])
             : 'auto',
         showWisdom: typeof p.showWisdom === 'boolean' ? p.showWisdom : true,
         showSchedule: typeof p.showSchedule === 'boolean' ? p.showSchedule : true,
         showSunnahStrip: typeof p.showSunnahStrip === 'boolean' ? p.showSunnahStrip : true,
+        showLocationBadge: typeof p.showLocationBadge === 'boolean' ? p.showLocationBadge : true,
+        showRamadhanBadge: typeof p.showRamadhanBadge === 'boolean' ? p.showRamadhanBadge : true,
+        layoutStyle: p.layoutStyle === 'left' ? 'left' : 'centered',
         overlayDim:
           typeof p.overlayDim === 'number' && Number.isFinite(p.overlayDim)
             ? Math.min(0.7, Math.max(0.15, p.overlayDim))

@@ -47,6 +47,13 @@ class PrayerHorizonWidgetProvider : AppWidgetProvider() {
             val schedule = PrayerStorage.load(context)
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
 
+            val theme = schedule?.widgetTheme ?: "dark"
+            val rootBg = when (theme) {
+                "emerald" -> R.drawable.widget_bg
+                "glass" -> R.drawable.widget_bg_glass
+                else -> R.drawable.widget_bg_horizon
+            }
+            views.setInt(R.id.horizon_widget_root, "setBackgroundResource", rootBg)
             views.setTextViewText(R.id.horizon_hijri, calDates.hijriLabel)
 
             if (schedule != null) {
@@ -58,14 +65,18 @@ class PrayerHorizonWidgetProvider : AppWidgetProvider() {
                 if (next != null) {
                     views.setTextViewText(R.id.horizon_next_label, next.label)
                     views.setTextViewText(R.id.horizon_next_time, next.timeStr)
-                    val remaining = (next.triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
-                    views.setChronometerCountDown(R.id.horizon_countdown, true)
-                    views.setChronometer(
-                        R.id.horizon_countdown,
-                        SystemClock.elapsedRealtime() + remaining,
-                        null,
-                        true
-                    )
+                    val remaining = next.triggerAtMillis - System.currentTimeMillis()
+                    if (remaining > 1_000L) {
+                        views.setChronometerCountDown(R.id.horizon_countdown, true)
+                        views.setChronometer(
+                            R.id.horizon_countdown,
+                            SystemClock.elapsedRealtime() + remaining,
+                            null,
+                            true
+                        )
+                    } else {
+                        views.setChronometer(R.id.horizon_countdown, SystemClock.elapsedRealtime(), "Saatnya", false)
+                    }
                 } else {
                     views.setTextViewText(R.id.horizon_next_label, schedule.locationName)
                     views.setTextViewText(R.id.horizon_next_time, "--:--")

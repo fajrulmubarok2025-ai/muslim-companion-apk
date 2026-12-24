@@ -68,6 +68,9 @@ const RealtimeWidgetHub = lazy(() =>
 const GlobalSearchModal = lazy(() =>
   import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
 );
+const BedsideClockModal = lazy(() =>
+  import('./components/BedsideClockModal').then((m) => ({ default: m.BedsideClockModal }))
+);
 import {
   loadLockscreenWisdomConfig,
   saveLockscreenWisdomConfig,
@@ -255,6 +258,7 @@ export default function App() {
   const [userName, setUserName] = useState(() => localStorage.getItem('userName') || 'Sahabat Muslim');
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [familyModalOpen, setFamilyModalOpen] = useState(false);
+  const [bedsideClockOpen, setBedsideClockOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
 
   const [minuteKey, setMinuteKey] = useState(() => Math.floor(Date.now() / 60000));
@@ -3262,11 +3266,13 @@ export default function App() {
                 weatherLoading={weatherLoading}
                 onRefreshWeather={handleRefreshWeather}
                 onOpenAlKahfi={() => handleOpenWisdomSurah(18, 1)}
+                onOpenBedsideClock={() => setBedsideClockOpen(true)}
               />
               <ContextualWorshipCard
                 timings={timings}
                 nextPrayer={derived.nextPrayer}
                 weather={weather}
+                hijriOffset={hijriOffset}
                 dailyWajibDone={Object.values(dailyIbadah.prayersDone).filter(Boolean).length}
                 onOpenSurah={handleOpenWisdomSurah}
                 onOpenPanduan={() => setActiveTab('panduan')}
@@ -3552,6 +3558,10 @@ export default function App() {
           {activeTab === 'panduan' && (
             <Suspense fallback={<PanelSkeleton rows={4} />}>
               <PanduanPanel
+              hijriOffset={hijriOffset}
+              lat={coords.lat}
+              lon={coords.lon}
+              locationName={locationName}
               tasbihCount={tasbihCount}
               tasbihRound={tasbihRound}
               tasbihTotal={tasbihTotal}
@@ -3891,6 +3901,20 @@ export default function App() {
         >
           {toastMsg}
         </div>
+      )}
+      {bedsideClockOpen && (
+        <Suspense fallback={null}>
+          <BedsideClockModal
+            open={bedsideClockOpen}
+            onClose={() => setBedsideClockOpen(false)}
+            timings={timings}
+            nextPrayer={derived.nextPrayer}
+            hijriOffset={hijriOffset}
+            regionTimezoneLabel={regionTimezoneLabel}
+            locationName={locationName}
+            currentWisdom={currentWisdom}
+          />
+        </Suspense>
       )}
     </div>
     </MotionConfig>

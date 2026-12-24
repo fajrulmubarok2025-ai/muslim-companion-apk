@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
@@ -65,10 +65,22 @@ import {
   speakTranslationAsync,
   stopSpeechSafe,
 } from '../utils/notifications';
-import { HaditsArbainSection } from './HaditsArbainSection';
 import { IbadahRoutineHub } from './IbadahRoutineHub';
 import { IslamicCardGenerator } from './IslamicCardGenerator';
-import { MuhasabahJournalSection } from './MuhasabahJournalSection';
+import { PanelSkeleton } from './UiPrimitives';
+
+const HaditsArbainSection = lazy(() =>
+  import('./HaditsArbainSection').then((m) => ({ default: m.HaditsArbainSection }))
+);
+const MuhasabahJournalSection = lazy(() =>
+  import('./MuhasabahJournalSection').then((m) => ({ default: m.MuhasabahJournalSection }))
+);
+const RamadhanHubSection = lazy(() =>
+  import('./RamadhanHubSection').then((m) => ({ default: m.RamadhanHubSection }))
+);
+const SilaturahmiCommunitySection = lazy(() =>
+  import('./SilaturahmiCommunitySection').then((m) => ({ default: m.SilaturahmiCommunitySection }))
+);
 
 export type DzikirTriggerSource = 'tap' | 'tasbih' | 'motion' | 'volume';
 export type DzikirSensitivity = 'high' | 'medium' | 'low';
@@ -110,6 +122,10 @@ interface PanduanPanelProps {
   onUpdateNightRoutine?: (next: NightRoutineState) => void;
   tahajudReminderEnabled?: boolean;
   onEnableTahajudReminder?: () => void;
+  hijriOffset?: number;
+  lat?: number;
+  lon?: number;
+  locationName?: string;
   onToast: (msg: string) => void;
 }
 
@@ -222,6 +238,10 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
   onUpdateNightRoutine,
   tahajudReminderEnabled = false,
   onEnableTahajudReminder,
+  hijriOffset = 0,
+  lat,
+  lon,
+  locationName,
   onToast,
 }) => {
   const [mode, setMode] = useState<
@@ -245,6 +265,8 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     | 'rutin'
     | 'hadits'
     | 'muhasabah'
+    | 'ramadhan'
+    | 'silaturahmi'
   >('wudhu');
   const [guideSearch, setGuideSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -447,6 +469,8 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
     rutin: 'Pelacak 12 Rakaat Sholat Sunnah Rawatib, Qadha Sholat/Puasa & Amalan Sebelum Tidur (Tasbih Fatimah).',
     hadits: "Kumpulan hadits inti Al-Arba'in An-Nawawiyyah lengkap dengan teks Arab, transliterasi, arti, faedah, audio, penanda belajar & simpanan.",
     muhasabah: 'Ruang hening untuk menulis rasa syukur, evaluasi diri malam hari, dan doa pribadi secara privat di perangkat ini.',
+    ramadhan: 'Hitung mundur Ramadhan, jadwal Imsakiyah 30 hari offline sesuai lokasi Anda, checklist amalan harian & doa sahur/buka/Lailatul Qadr.',
+    silaturahmi: 'Template ucapan & undangan Islami siap kirim WhatsApp, agenda pengajian/acara warga, dan pengingat menyapa kerabat.',
   };
 
   const formatRp = (val: number) => `Rp ${Math.max(0, Math.round(val)).toLocaleString('id-ID')}`;
@@ -679,6 +703,8 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
             { id: 'amanah', label: 'Sedekah & Amanah' },
             { id: 'hadits', label: "Hadits Arba'in" },
             { id: 'muhasabah', label: 'Muhasabah' },
+            { id: 'ramadhan', label: 'Ramadhan' },
+            { id: 'silaturahmi', label: 'Silaturahmi' },
             { id: 'kartu', label: 'Kartu Islami' },
           ] as const
         ).map((tab) => (
@@ -2315,9 +2341,28 @@ export const PanduanPanel: React.FC<PanduanPanelProps> = React.memo(({
           ))}
         </div>
       ) : mode === 'hadits' ? (
-        <HaditsArbainSection onToast={onToast} />
+        <Suspense fallback={<PanelSkeleton rows={4} />}>
+          <HaditsArbainSection onToast={onToast} />
+        </Suspense>
       ) : mode === 'muhasabah' ? (
-        <MuhasabahJournalSection onToast={onToast} />
+        <Suspense fallback={<PanelSkeleton rows={4} />}>
+          <MuhasabahJournalSection onToast={onToast} />
+        </Suspense>
+      ) : mode === 'ramadhan' ? (
+        <Suspense fallback={<PanelSkeleton rows={5} />}>
+          <RamadhanHubSection
+            hijriOffset={hijriOffset}
+            lat={lat}
+            lon={lon}
+            locationName={locationName}
+            onOpenSurah={onOpenSurah}
+            onToast={onToast}
+          />
+        </Suspense>
+      ) : mode === 'silaturahmi' ? (
+        <Suspense fallback={<PanelSkeleton rows={4} />}>
+          <SilaturahmiCommunitySection onToast={onToast} />
+        </Suspense>
       ) : mode === 'kartu' ? (
         <IslamicCardGenerator onToast={onToast} />
       ) : mode === 'rutin' ? (

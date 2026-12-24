@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
   BellRing,
   BookOpen,
   CalendarDays,
@@ -17,9 +19,11 @@ import {
   ImagePlus,
   LayoutGrid,
   Minus,
+  Pin,
   Plus,
   RefreshCw,
   Smartphone,
+  Sparkles,
   Trash2,
   Wallpaper,
   Wind,
@@ -30,6 +34,7 @@ import { ASMAUL_HUSNA_LIST } from '../data/extraGuides';
 import type {
   DailyIbadahState,
   LockscreenWallpaperConfig,
+  LockscreenWallpaperLayout,
   LockscreenWallpaperScene,
   LockscreenWisdomConfig,
   PrayerTimings,
@@ -39,9 +44,9 @@ import type {
   WidgetStylePreset,
   WidgetThemeMode,
 } from '../types/app';
-import { DAYS_ID, getHijriDate, getPasaran } from '../utils/hijriCalendar';
+import { DAYS_ID, getDaysUntilRamadhan, getHijriDate, getPasaran } from '../utils/hijriCalendar';
 import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
-import { copyTextSafe, isNativeAndroidApk } from '../utils/notifications';
+import { copyTextSafe, isNativeAndroidApk, pinNativeAndroidWidget } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
 import { getMonthlyIbadahStats, getWeeklyIbadahStats } from '../utils/storage';
 import { useLiveClock } from '../utils/useLiveClock';
@@ -174,6 +179,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [studioTab, setStudioTab] = useState<'widgets' | 'wallpaper'>('widgets');
     const [widgetSizePreview, setWidgetSizePreview] = useState<WidgetStylePreset>('4x3');
     const [asmaulIdx, setAsmaulIdx] = useState(0);
+    const [previewDzikirDelta, setPreviewDzikirDelta] = useState(0);
+    const [pinFeedback, setPinFeedback] = useState<string | null>(null);
     const [simulateSystemClock, setSimulateSystemClock] = useState(true);
     const [downloadingWallpaper, setDownloadingWallpaper] = useState(false);
     const wallpaperCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -221,10 +228,27 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         afterMaghrib = true;
       }
     }
-    const hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
-    const refPasaranDate = afterMaghrib
-      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-      : now;
+    const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    const { hijriHero, pasaranLabel, shortGregLabel, ramadhanBadgeText } = useMemo(() => {
+      const refDate = afterMaghrib
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+        : now;
+      const ram = getDaysUntilRamadhan(now, hijriOffset);
+      return {
+        hijriHero: getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0),
+        pasaranLabel: `${DAYS_ID[refDate.getDay()]} ${getPasaran(refDate)}`,
+        shortGregLabel: now.toLocaleDateString('id-ID', {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+        }),
+        ramadhanBadgeText: ram.isRamadhan
+          ? `Ramadhan · Hari ke-${ram.dayOfRamadhan ?? 1}${ram.isLastTenNights ? ' ★' : ''}`
+          : `${ram.daysUntil} hari menuju Ramadhan`,
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dayKey, afterMaghrib, hijriOffset]);
+
     const tzLabel = regionTimezoneLabel || getTimezoneLabel();
     const hh = String(now.getHours()).padStart(2, '0');
     const mn = String(now.getMinutes()).padStart(2, '0');
@@ -232,11 +256,6 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const clockStr = `${hh}:${mn}:${ss}`;
     const compactClockStr = `${hh}:${mn}`;
     const hijriFullLabel = `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H`;
-    const shortGregLabel = now.toLocaleDateString('id-ID', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-    });
 
     useEffect(() => {
       if (!widgetModalOpen || studioTab !== 'wallpaper' || !wallpaperCanvasRef.current) return;
@@ -251,6 +270,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         wisdom: currentWisdom,
         hijriLabel: hijriFullLabel,
         gregorianLabel: shortGregLabel,
+        locationName,
+        ramadhanBadgeText,
         clockStr: compactClockStr,
         customPhotoDataUrl: customLockscreenPhoto || undefined,
         includeSimulatedClock: simulateSystemClock,
@@ -269,6 +290,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
       currentWisdom,
       hijriFullLabel,
       shortGregLabel,
+      locationName,
+      ramadhanBadgeText,
       compactClockStr,
       customLockscreenPhoto,
       simulateSystemClock,
@@ -287,6 +310,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           wisdom: currentWisdom,
           hijriLabel: hijriFullLabel,
           gregorianLabel: shortGregLabel,
+          locationName,
+          ramadhanBadgeText,
           clockStr: compactClockStr,
           customPhotoDataUrl: customLockscreenPhoto || undefined,
           includeSimulatedClock: false,
@@ -824,9 +849,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
 
               {studioTab === 'widgets' ? (
                 <>
-                  {/* 6-Preset Selector Grid */}
+                  {/* 7-Preset Selector Grid */}
                   <div className="space-y-2.5">
-                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                       {(
                         [
                           { id: '4x3', label: 'Lengkap 4x3' },
@@ -835,12 +860,16 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           { id: 'horizon', label: 'Horizon 2x2' },
                           { id: 'asmaul', label: 'Asmaul 2x2' },
                           { id: 'streak', label: 'Streak +1' },
+                          { id: 'wisdom', label: 'Ayat/Hadits' },
                         ] as Array<{ id: WidgetStylePreset; label: string }>
                       ).map((preset) => (
                         <button
                           key={preset.id}
                           type="button"
-                          onClick={() => setWidgetSizePreview(preset.id)}
+                          onClick={() => {
+                            setWidgetSizePreview(preset.id);
+                            setPinFeedback(null);
+                          }}
                           className={`min-h-[36px] px-2 rounded-lg text-[11px] font-bold transition-colors truncate ${
                             widgetSizePreview === preset.id
                               ? 'bg-emerald-600 text-white shadow-xs'
@@ -852,10 +881,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       ))}
                     </div>
 
-                    {(widgetSizePreview === '4x3' ||
-                      widgetSizePreview === '4x1' ||
-                      widgetSizePreview === 'asmaul' ||
-                      widgetSizePreview === 'streak') && (
+                    {widgetSizePreview !== 'wisdom' && (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                           Tema Latar Widget:
@@ -925,7 +951,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                               {hijriFullLabel}
                             </div>
                             <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
-                              {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
+                              {pasaranLabel}
                             </div>
                           </div>
                         </div>
@@ -1016,7 +1042,15 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     )}
 
                     {widgetSizePreview === 'timeline' && (
-                      <div className="rounded-2xl border border-slate-700/80 bg-gradient-to-br from-slate-900 via-[#1f2942] to-[#3c2d42] text-white p-4 space-y-3 shadow-lg">
+                      <div
+                        className={`rounded-2xl border text-white p-4 space-y-3 shadow-lg transition-colors ${
+                          widgetTheme === 'emerald'
+                            ? activeThemeMeta.containerClass
+                            : widgetTheme === 'glass'
+                              ? activeThemeMeta.containerClass
+                              : 'border-slate-700/80 bg-gradient-to-br from-slate-900 via-[#1f2942] to-[#3c2d42]'
+                        }`}
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-baseline gap-2">
@@ -1027,7 +1061,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                                 {nextPrayer?.timeStr || '--:--'}
                               </span>
                             </div>
-                            <div className="text-[11px] text-slate-300 truncate">
+                            <div className="text-[11px] text-slate-200/85 truncate">
                               {locationName} · {hijriFullLabel}
                             </div>
                           </div>
@@ -1036,7 +1070,14 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           </div>
                         </div>
 
-                        <div className="border-t border-white/15 pt-2.5 grid grid-cols-5 gap-1.5">
+                        <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-amber-300 transition-all duration-500"
+                            style={{ width: `${Math.round(pct)}%` }}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-5 gap-1.5">
                           {WAJIB_LIST.map((w) => {
                             const active = nextPrayer?.key === w.key;
                             return (
@@ -1045,7 +1086,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                                 className={`rounded-xl py-2 px-1 text-center border transition-colors ${
                                   active
                                     ? 'bg-emerald-600/90 border-emerald-300 text-white'
-                                    : 'bg-slate-900/55 border-white/10 text-slate-200'
+                                    : 'bg-slate-900/45 border-white/10 text-slate-200'
                                 }`}
                               >
                                 <div className="text-[10px] opacity-85">{w.label}</div>
@@ -1061,7 +1102,15 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
 
                     {widgetSizePreview === 'horizon' && (
                       <div className="flex justify-center">
-                        <div className="relative overflow-hidden w-52 h-52 rounded-3xl border border-amber-300/30 bg-gradient-to-b from-[#1e2b4b] via-[#8c5460] to-[#342126] text-white p-4 flex flex-col justify-between shadow-xl">
+                        <div
+                          className={`relative overflow-hidden w-52 h-52 rounded-3xl border text-white p-4 flex flex-col justify-between shadow-xl transition-colors ${
+                            widgetTheme === 'emerald'
+                              ? 'border-emerald-300/35 bg-gradient-to-b from-emerald-800 via-teal-800 to-emerald-950'
+                              : widgetTheme === 'glass'
+                                ? 'border-white/25 bg-slate-900/60 backdrop-blur-md'
+                                : 'border-amber-300/30 bg-gradient-to-b from-[#1e2b4b] via-[#8c5460] to-[#342126]'
+                          }`}
+                        >
                           <svg
                             viewBox="0 0 200 100"
                             aria-hidden="true"
@@ -1090,11 +1139,17 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                             </span>
                           </div>
 
-                          <div className="relative">
+                          <div className="relative space-y-1.5">
                             <div className="text-3xl font-extrabold tabular-nums tracking-tight leading-none">
                               {nextPrayer?.timeStr || '--:--'}
                             </div>
-                            <div className="text-[10px] text-amber-100/85 mt-1 truncate">
+                            <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-amber-300 transition-all duration-500"
+                                style={{ width: `${Math.round(pct)}%` }}
+                              />
+                            </div>
+                            <div className="text-[10px] text-amber-100/85 truncate">
                               {hijriFullLabel}
                             </div>
                           </div>
@@ -1159,9 +1214,13 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                               Konsistensi sholat 7 hari terakhir
                             </div>
                           </div>
-                          <div className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold tabular-nums shrink-0">
-                            Dzikir: {dailyIbadah.dzikirToday} (+1)
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDzikirDelta((n) => n + 1)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold tabular-nums shrink-0 transition-all"
+                          >
+                            Dzikir: {dailyIbadah.dzikirToday + previewDzikirDelta} (+1)
+                          </button>
                         </div>
 
                         <div className="border-t border-white/15 pt-2.5 grid grid-cols-7 gap-1.5">
@@ -1191,7 +1250,64 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         </div>
                       </div>
                     )}
+
+                    {widgetSizePreview === 'wisdom' && (() => {
+                      const wt = wisdomConfig.theme;
+                      const cardCls =
+                        wt === 'light'
+                          ? 'bg-gradient-to-br from-emerald-50 via-white to-teal-50 border-emerald-200 text-slate-900'
+                          : wt === 'dark'
+                            ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 border-slate-700 text-white'
+                            : 'bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 border-emerald-500/40 text-white';
+                      const metaCls =
+                        wt === 'light'
+                          ? 'text-emerald-700'
+                          : wt === 'dark'
+                            ? 'text-emerald-300'
+                            : 'text-emerald-200';
+                      const bodyCls =
+                        wt === 'light'
+                          ? 'text-slate-700'
+                          : wt === 'dark'
+                            ? 'text-slate-200'
+                            : 'text-emerald-50';
+                      return (
+                        <div className={`rounded-2xl border p-4 space-y-2.5 shadow-lg ${cardCls}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[11px] font-bold truncate ${metaCls}`}>
+                              {currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'} · {currentWisdom.source}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={onCycleWisdom}
+                              className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold border transition-colors shrink-0 ${
+                                wt === 'light'
+                                  ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                                  : 'bg-white/15 border-white/25 text-white hover:bg-white/25'
+                              }`}
+                            >
+                              Ganti
+                            </button>
+                          </div>
+                          <p dir="rtl" lang="ar" className="arab-font text-xl leading-[2] text-right font-semibold">
+                            {currentWisdom.arabic}
+                          </p>
+                          <p className={`text-xs leading-relaxed ${bodyCls}`}>
+                            &ldquo;{currentWisdom.translation}&rdquo;
+                          </p>
+                          <div className={`pt-2 border-t text-[10px] ${wt === 'light' ? 'border-emerald-200/70 text-emerald-700' : 'border-white/15 opacity-80'}`}>
+                            Muslim Companion · Ketuk untuk buka {currentWisdom.surahNum ? 'surah' : 'aplikasi'}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
+
+                  {pinFeedback && (
+                    <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3 py-2">
+                      {pinFeedback}
+                    </div>
+                  )}
 
                   <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
                     <p className="font-semibold text-slate-900 dark:text-slate-100">
@@ -1201,27 +1317,46 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       <li>Tekan dan tahan area kosong di layar depan (Home Screen) HP Android.</li>
                       <li>Pilih menu <strong>Widget</strong> lalu cari <strong>Muslim Companion</strong>.</li>
                       <li>
-                        Pilih salah satu dari 6 gaya: <strong>Lengkap (4x3)</strong>,{' '}
+                        Pilih salah satu dari <strong>7 gaya</strong>: <strong>Lengkap (4x3)</strong>,{' '}
                         <strong>Ringkas (4x1)</strong>, <strong>Timeline (4x2)</strong>,{' '}
-                        <strong>Horizon (2x2)</strong>, <strong>Asmaul Husna (2x2)</strong>, atau{' '}
-                        <strong>Streak &amp; Dzikir +1</strong>.
+                        <strong>Horizon (2x2)</strong>, <strong>Asmaul Husna (2x2)</strong>,{' '}
+                        <strong>Streak &amp; Dzikir +1</strong>, atau <strong>Ayat &amp; Hadits</strong>.
                       </li>
                     </ol>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSyncHomeWidget();
-                      if (inApk) setWidgetModalOpen(false);
-                    }}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                    <span>
-                      {inApk ? 'Sinkronkan Tema & Widget Layar Depan' : 'Sinkronkan Jam, Tema & Widget'}
-                    </span>
-                  </button>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    {inApk && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ok = pinNativeAndroidWidget(widgetSizePreview);
+                          setPinFeedback(
+                            ok
+                              ? 'Permintaan pemasangan widget dikirim ke layar depan perangkat Anda.'
+                              : 'Launcher tidak mendukung pin otomatis. Pasang manual lewat tekan-tahan layar depan.'
+                          );
+                        }}
+                        className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-sm font-semibold flex items-center justify-center gap-2 border border-slate-700"
+                      >
+                        <Pin className="w-4 h-4" />
+                        <span>Pasang Widget Ini</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSyncHomeWidget();
+                        if (inApk) setWidgetModalOpen(false);
+                      }}
+                      className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>
+                        {inApk ? 'Sinkronkan Semua Widget' : 'Sinkronkan Jam, Tema & Widget'}
+                      </span>
+                    </button>
+                  </div>
                 </>
               ) : (
                 /* Lockscreen Wallpaper Studio */
@@ -1265,6 +1400,85 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     />
                   </label>
 
+                  {/* Quick Lockscreen Presets */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Preset Cepat:</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          {
+                            id: 'minimal',
+                            label: 'Minimalis',
+                            patch: {
+                              scene: 'night' as LockscreenWallpaperScene,
+                              showWisdom: false,
+                              showSchedule: true,
+                              showSunnahStrip: false,
+                              showLocationBadge: true,
+                              showRamadhanBadge: false,
+                              layoutStyle: 'centered' as LockscreenWallpaperLayout,
+                              overlayDim: 0.35,
+                            },
+                          },
+                          {
+                            id: 'complete',
+                            label: 'Lengkap',
+                            patch: {
+                              scene: 'auto' as LockscreenWallpaperScene,
+                              showWisdom: true,
+                              showSchedule: true,
+                              showSunnahStrip: true,
+                              showLocationBadge: true,
+                              showRamadhanBadge: true,
+                              layoutStyle: 'centered' as LockscreenWallpaperLayout,
+                              overlayDim: 0.45,
+                            },
+                          },
+                          {
+                            id: 'ramadhan',
+                            label: 'Ramadhan',
+                            patch: {
+                              scene: 'ramadhan' as LockscreenWallpaperScene,
+                              showWisdom: true,
+                              showSchedule: true,
+                              showSunnahStrip: false,
+                              showLocationBadge: true,
+                              showRamadhanBadge: true,
+                              layoutStyle: 'centered' as LockscreenWallpaperLayout,
+                              overlayDim: 0.4,
+                            },
+                          },
+                          {
+                            id: 'oled',
+                            label: 'OLED Hemat',
+                            patch: {
+                              scene: 'oled' as LockscreenWallpaperScene,
+                              showWisdom: true,
+                              showSchedule: true,
+                              showSunnahStrip: false,
+                              showLocationBadge: true,
+                              showRamadhanBadge: false,
+                              layoutStyle: 'left' as LockscreenWallpaperLayout,
+                              overlayDim: 0.2,
+                            },
+                          },
+                        ] as const
+                      ).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => onUpdateLockscreenWallpaper(p.patch)}
+                          className="min-h-[36px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-800 dark:text-slate-200 transition-colors"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Scene / Background Selector */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -1301,14 +1515,16 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-5 gap-1.5">
+                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
                       {(
                         [
-                          { id: 'auto', label: 'Otomatis' },
+                          { id: 'auto', label: 'Auto' },
                           { id: 'sunset', label: 'Senja' },
                           { id: 'night', label: 'Malam' },
                           { id: 'dawn', label: 'Fajar' },
                           { id: 'emerald', label: 'Zamrud' },
+                          { id: 'ramadhan', label: 'Ramadhan' },
+                          { id: 'oled', label: 'OLED' },
                         ] as Array<{ id: LockscreenWallpaperScene; label: string }>
                       ).map((sc) => (
                         <button
@@ -1316,7 +1532,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           type="button"
                           disabled={Boolean(customLockscreenPhoto)}
                           onClick={() => onUpdateLockscreenWallpaper({ scene: sc.id })}
-                          className={`min-h-[34px] rounded-lg border text-[11px] font-semibold transition-all disabled:opacity-45 ${
+                          className={`min-h-[34px] px-1 rounded-lg border text-[11px] font-semibold transition-all disabled:opacity-45 truncate ${
                             lockscreenWallpaper.scene === sc.id && !customLockscreenPhoto
                               ? 'bg-emerald-600 text-white border-emerald-600'
                               : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -1328,11 +1544,61 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     </div>
                   </div>
 
-                  {/* Overlay Elements & Dimmer */}
+                  {/* Overlay Elements, Alignment & Dimmer */}
                   <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-3.5 space-y-2.5">
-                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Informasi di Wallpaper:
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Informasi di Wallpaper:
+                      </div>
+                      <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900">
+                        {(
+                          [
+                            { id: 'centered', label: 'Tengah', Icon: AlignCenter },
+                            { id: 'left', label: 'Kiri', Icon: AlignLeft },
+                          ] as const
+                        ).map(({ id, label, Icon }) => {
+                          const active = (lockscreenWallpaper.layoutStyle || 'centered') === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => onUpdateLockscreenWallpaper({ layoutStyle: id })}
+                              className={`min-h-[30px] px-2.5 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                                active
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Icon className="w-3 h-3" />
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
+
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Lencana Lokasi &amp; Tanggal Hijriah</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.showLocationBadge !== false}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ showLocationBadge: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Lencana Ramadhan / Hitung Mundur</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.showRamadhanBadge !== false}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ showRamadhanBadge: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
                     <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                       <span>Ayat Al-Qur&apos;an / Hadits &amp; Terjemahan</span>
                       <input
@@ -1378,6 +1644,63 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         }
                         className="w-full accent-emerald-600"
                       />
+                    </div>
+                  </div>
+
+                  {/* Live Android Lockscreen Notification Preview */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Pratinjau Kartu Notifikasi Layar Kunci:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenPushCenter}
+                        className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                      >
+                        Atur Notifikasi
+                      </button>
+                    </div>
+                    <div
+                      className={`rounded-2xl border p-3.5 space-y-2 shadow-sm ${
+                        wisdomConfig.theme === 'light'
+                          ? 'bg-emerald-50 border-emerald-200 text-slate-900'
+                          : wisdomConfig.theme === 'dark'
+                            ? 'bg-slate-900 border-slate-700 text-white'
+                            : 'bg-gradient-to-br from-emerald-800 to-teal-950 border-emerald-500/40 text-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-bold opacity-85">
+                        <span>
+                          {currentWisdom.kind === 'ayat' ? 'Ayat Pilihan' : 'Hadits Pilihan'} · {currentWisdom.source}
+                        </span>
+                        <span>
+                          Tiap {wisdomConfig.intervalHours >= 24 ? '24 jam' : `${wisdomConfig.intervalHours} jam`}
+                        </span>
+                      </div>
+                      <p dir="rtl" lang="ar" className="arab-font text-base text-right leading-relaxed font-semibold line-clamp-1">
+                        {currentWisdom.arabic}
+                      </p>
+                      <p className="text-[11px] opacity-90 line-clamp-2 leading-snug">
+                        &ldquo;{currentWisdom.translation}&rdquo;
+                      </p>
+                      <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-bold border-t border-current/15">
+                        <button type="button" onClick={onCycleWisdom} className="hover:underline">
+                          Ganti
+                        </button>
+                        <button type="button" onClick={onCopyWisdom} className="hover:underline">
+                          Salin
+                        </button>
+                        {currentWisdom.surahNum ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenWisdomSurah(currentWisdom.surahNum!, currentWisdom.ayatNum)}
+                            className="hover:underline"
+                          >
+                            Buka Surah
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
 

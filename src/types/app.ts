@@ -20,11 +20,19 @@ export type WajibPrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
 export type SunnahIbadahKey = 'dhuha' | 'tahajud' | 'rawatib' | 'sedekah';
 export type AdzanSlotTarget = 'regular' | 'subuh';
 export type WidgetThemeMode = 'emerald' | 'dark' | 'glass';
-export type WidgetStylePreset = '4x3' | '4x1' | 'timeline' | 'horizon' | 'asmaul' | 'streak';
+export type WidgetStylePreset = '4x3' | '4x1' | 'timeline' | 'horizon' | 'asmaul' | 'streak' | 'wisdom';
 export type WisdomFilterMode = 'all' | 'ayat' | 'hadits';
 export type WisdomIntervalHours = 1 | 3 | 6 | 24;
 export type WisdomThemeMode = 'emerald' | 'dark' | 'light';
-export type LockscreenWallpaperScene = 'auto' | 'sunset' | 'night' | 'dawn' | 'emerald';
+export type LockscreenWallpaperScene =
+  | 'auto'
+  | 'sunset'
+  | 'night'
+  | 'dawn'
+  | 'emerald'
+  | 'ramadhan'
+  | 'oled';
+export type LockscreenWallpaperLayout = 'centered' | 'left';
 export type PrayerSoundChoice = 'default' | 'adzan_file' | 'chime' | 'silent';
 export type PrayerSoundOverrides = Partial<Record<WajibPrayerKey, PrayerSoundChoice>>;
 export type AppFontScale = 'normal' | 'large' | 'xlarge';
@@ -48,6 +56,9 @@ export interface LockscreenWallpaperConfig {
   showWisdom: boolean;
   showSchedule: boolean;
   showSunnahStrip: boolean;
+  showLocationBadge?: boolean;
+  showRamadhanBadge?: boolean;
+  layoutStyle?: LockscreenWallpaperLayout;
   overlayDim: number;
 }
 

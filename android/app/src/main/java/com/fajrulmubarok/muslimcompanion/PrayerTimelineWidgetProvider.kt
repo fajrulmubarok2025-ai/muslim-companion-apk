@@ -47,6 +47,14 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
             val schedule = PrayerStorage.load(context)
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
 
+            val theme = schedule?.widgetTheme ?: "dark"
+            val rootBg = when (theme) {
+                "emerald" -> R.drawable.widget_bg
+                "glass" -> R.drawable.widget_bg_glass
+                else -> R.drawable.widget_bg_timeline
+            }
+            views.setInt(R.id.timeline_widget_root, "setBackgroundResource", rootBg)
+
             if (schedule != null) {
                 views.setTextViewText(R.id.tl_time_subuh, schedule.subuh)
                 views.setTextViewText(R.id.tl_time_dzuhur, schedule.dzuhur)
@@ -62,14 +70,18 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
                 if (next != null) {
                     views.setTextViewText(R.id.timeline_next_name, next.label)
                     views.setTextViewText(R.id.timeline_next_time, next.timeStr)
-                    val remaining = (next.triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
-                    views.setChronometerCountDown(R.id.timeline_countdown, true)
-                    views.setChronometer(
-                        R.id.timeline_countdown,
-                        SystemClock.elapsedRealtime() + remaining,
-                        null,
-                        true
-                    )
+                    val remaining = next.triggerAtMillis - System.currentTimeMillis()
+                    if (remaining > 1_000L) {
+                        views.setChronometerCountDown(R.id.timeline_countdown, true)
+                        views.setChronometer(
+                            R.id.timeline_countdown,
+                            SystemClock.elapsedRealtime() + remaining,
+                            null,
+                            true
+                        )
+                    } else {
+                        views.setChronometer(R.id.timeline_countdown, SystemClock.elapsedRealtime(), "Saatnya", false)
+                    }
                 } else {
                     views.setTextViewText(R.id.timeline_next_name, "Jadwal Sholat")
                     views.setTextViewText(R.id.timeline_next_time, "--:--")

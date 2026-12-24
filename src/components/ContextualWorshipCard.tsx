@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, Clock, Moon, Sparkles, Sun, Sunrise } from 'lucide-react';
 import type { NextPrayerInfo, PrayerTimings } from '../types/app';
+import { getHijriDate } from '../utils/hijriCalendar';
 import { isValidHHMM } from '../utils/prayerClock';
-import { useLiveClock } from '../utils/useLiveClock';
 import type { WeatherInfo } from '../utils/weather';
 import { MiniProgressRing } from './UiPrimitives';
 
@@ -10,6 +10,7 @@ interface ContextualWorshipCardProps {
   timings: PrayerTimings | null;
   nextPrayer: NextPrayerInfo | null;
   weather?: WeatherInfo | null;
+  hijriOffset?: number;
   dailyWajibDone?: number;
   onOpenSurah: (surahNum: number, ayatNum?: number) => void;
   onOpenPanduan: () => void;
@@ -22,12 +23,37 @@ function toMin(hhmm?: string): number | null {
 }
 
 export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React.memo(
-  ({ timings, nextPrayer, weather = null, dailyWajibDone, onOpenSurah, onOpenPanduan }) => {
-    const now = useLiveClock(true);
+  ({ timings, nextPrayer, weather = null, hijriOffset = 0, dailyWajibDone, onOpenSurah, onOpenPanduan }) => {
+    const [now, setNow] = useState<Date>(() => new Date());
+
+    useEffect(() => {
+      const tick = () => setNow(new Date());
+      let timer: number | null = window.setInterval(tick, 30000);
+      const onVis = () => {
+        if (document.visibilityState === 'hidden') {
+          if (timer !== null) {
+            window.clearInterval(timer);
+            timer = null;
+          }
+        } else {
+          tick();
+          if (timer === null) timer = window.setInterval(tick, 30000);
+        }
+      };
+      document.addEventListener('visibilitychange', onVis);
+      return () => {
+        if (timer !== null) window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', onVis);
+      };
+    }, []);
+
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const dow = now.getDay();
+    const hijri = getHijriDate(now, hijriOffset);
+    const isRamadhan = hijri.month === 9;
 
     const fajrMin = toMin(timings?.Fajr) ?? 270;
+    const imsakMin = toMin(timings?.Imsak) ?? Math.max(0, fajrMin - 10);
     const dhuhaMin = toMin(timings?.Dhuha) ?? 390;
     const dhuhrMin = toMin(timings?.Dhuhr) ?? 720;
     const asrMin = toMin(timings?.Asr) ?? 915;
@@ -46,13 +72,25 @@ export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React
     if (nextPrayer && nextPrayer.remainingSeconds > 0 && nextPrayer.remainingSeconds <= 600) {
       const minsLeft = Math.max(1, Math.ceil(nextPrayer.remainingSeconds / 60));
       icon = <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />;
-      eyebrow = 'Waktu Sholat Mendekat';
+      eyebrow = isRamadhan && nextPrayer.key === 'Maghrib' ? 'Menjelang Berbuka' : 'Waktu Sholat Mendekat';
       title = `${minsLeft} menit menuju ${nextPrayer.label} (${nextPrayer.timeStr})`;
-      subtitle = 'Segera persiapkan wudhu, hentikan sejenak aktivitas, dan bersiap menyambut panggilan adzan.';
+      subtitle =
+        isRamadhan && nextPrayer.key === 'Maghrib'
+          ? 'Waktu mustajab berdoa menjelang berbuka puasa. Siapkan air dan kurma sesuai sunnah.'
+          : 'Segera persiapkan wudhu, hentikan sejenak aktivitas, dan bersiap menyambut panggilan adzan.';
       primaryLabel = 'Dzikir & Doa';
       onPrimary = onOpenPanduan;
       secondaryLabel = null;
       onSecondary = null;
+    } else if (isRamadhan && nowMin >= imsakMin - 90 && nowMin < fajrMin) {
+      icon = <Moon className="w-4 h-4 text-amber-600 dark:text-amber-400" />;
+      eyebrow = `Ramadhan Hari ke-${hijri.day} · Sahur`;
+      title = 'Waktu Sahur & Perbanyak Istighfar';
+      subtitle = `Batas Imsak ${timings?.Imsak || '-'} · Subuh ${timings?.Fajr || '-'}. Makan sahur penuh keberkahan.`;
+      primaryLabel = 'Buka Ramadhan';
+      onPrimary = onOpenPanduan;
+      secondaryLabel = 'Tilawah';
+      onSecondary = () => onOpenSurah(1, 1);
     } else if (dow === 5 && nowMin >= fajrMin && nowMin < maghribMin) {
       icon = <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
       eyebrow = 'Sunnah Hari Jumat';
@@ -76,8 +114,8 @@ export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React
       onSecondary = () => onOpenSurah(36, 1);
     } else if (nowMin >= asrMin && nowMin < maghribMin) {
       icon = <Sun className="w-4 h-4 text-orange-600 dark:text-orange-400" />;
-      eyebrow = 'Waktu Petang';
-      title = 'Dzikir Petang Ba’da Ashar';
+      eyebrow = isRamadhan ? `Ramadhan Hari ke-${hijri.day} · Petang` : 'Waktu Petang';
+      title = isRamadhan ? 'Dzikir Petang & Menjelang Buka' : 'Dzikir Petang Ba’da Ashar';
       subtitle = 'Penjaga ketenangan hati menjelang malam. Luangkan 5 menit untuk membaca dzikir petang.';
       primaryLabel = 'Dzikir Petang';
       onPrimary = onOpenPanduan;
@@ -85,9 +123,17 @@ export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React
       onSecondary = () => onOpenSurah(67, 1);
     } else if (nowMin >= ishaMin || nowMin < fajrMin - 30) {
       icon = <Moon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />;
-      eyebrow = 'Amalan Malam';
-      title = 'QS. Al-Mulk & Tasbih Fatimah';
-      subtitle = 'Sebelum tidur, biasakan membaca Al-Mulk, Ayat Kursi, dan tasbih 33-33-34.';
+      eyebrow = isRamadhan && hijri.day >= 21 ? '10 Malam Terakhir Ramadhan' : 'Amalan Malam';
+      title =
+        isRamadhan && hijri.day >= 21
+          ? 'Hidupkan Malam Lailatul Qadr'
+          : isRamadhan
+            ? 'Tarawih, Tilawah & Al-Mulk'
+            : 'QS. Al-Mulk & Tasbih Fatimah';
+      subtitle =
+        isRamadhan && hijri.day >= 21
+          ? 'Perbanyak doa Allahumma innaka ‘afuwwun tuḥibbul-‘afwa fa‘fu ‘annī, qiyam & sedekah.'
+          : 'Sebelum tidur, biasakan membaca Al-Mulk, Ayat Kursi, dan tasbih 33-33-34.';
       primaryLabel = 'Baca Al-Mulk';
       onPrimary = () => onOpenSurah(67, 1);
       secondaryLabel = 'Rutinitas Malam';

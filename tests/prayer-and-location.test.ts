@@ -85,3 +85,52 @@ test('haversine distance between Kumai and Pangkalan Lada exceeds 1 km auto-GPS 
   const distKm = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   assert.ok(distKm > 15 && distKm < 25, `Expected ~18.7 km, got ${distKm.toFixed(2)} km`);
 });
+
+import {
+  calculateOfflinePrayerTimes,
+  getNextRashdulQiblah,
+  inferIndonesiaTzOffsetHours,
+} from '../src/utils/offlinePrayerTimes.ts';
+import { getDaysUntilRamadhan } from '../src/utils/hijriCalendar.ts';
+
+test('calculateOfflinePrayerTimes returns valid chronological HH:MM times for Indonesia coordinates', () => {
+  assert.equal(inferIndonesiaTzOffsetHours(106.8456), 7); // WIB (Jakarta)
+  assert.equal(inferIndonesiaTzOffsetHours(119.4327), 8); // WITA (Makassar)
+  assert.equal(inferIndonesiaTzOffsetHours(140.7181), 9); // WIT (Jayapura)
+
+  const t = calculateOfflinePrayerTimes(new Date(2026, 2, 1), -6.2088, 106.8456, 7);
+  const toMin = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+  };
+  assert.match(t.Imsak, /^\d{2}:\d{2}$/);
+  assert.ok(toMin(t.Imsak) < toMin(t.Fajr), 'Imsak must precede Fajr');
+  assert.ok(toMin(t.Fajr) < toMin(t.Dhuhr), 'Fajr must precede Dhuhr');
+  assert.ok(toMin(t.Dhuhr) < toMin(t.Asr), 'Dhuhr must precede Asr');
+  assert.ok(toMin(t.Asr) < toMin(t.Maghrib), 'Asr must precede Maghrib');
+  assert.ok(toMin(t.Maghrib) < toMin(t.Isha), 'Maghrib must precede Isha');
+});
+
+test('getNextRashdulQiblah returns May/July calibration dates accurately', () => {
+  const beforeMay = getNextRashdulQiblah(new Date(2026, 4, 1));
+  assert.equal(beforeMay.label, '28 Mei 2026');
+  assert.equal(beforeMay.daysUntil, 27);
+  assert.equal(beforeMay.isToday, false);
+
+  const onJuly = getNextRashdulQiblah(new Date(2026, 6, 16));
+  assert.equal(onJuly.label, '16 Juli 2026');
+  assert.equal(onJuly.daysUntil, 0);
+  assert.equal(onJuly.isToday, true);
+
+  const afterJuly = getNextRashdulQiblah(new Date(2026, 11, 24));
+  assert.equal(afterJuly.label, '28 Mei 2027');
+  assert.ok(afterJuly.daysUntil > 150);
+});
+
+test('getDaysUntilRamadhan resolves countdown and active Ramadhan metadata cleanly', () => {
+  const st = getDaysUntilRamadhan(new Date(2026, 11, 24), 0);
+  assert.equal(typeof st.isRamadhan, 'boolean');
+  assert.ok(st.ramadhanYear >= 1448);
+  assert.ok(st.daysUntil >= 0 && st.daysUntil <= 365);
+});
+

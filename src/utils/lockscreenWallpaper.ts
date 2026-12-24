@@ -16,6 +16,8 @@ export interface RenderLockscreenWallpaperOptions {
   wisdom: DailyWisdomEntry;
   hijriLabel: string;
   gregorianLabel: string;
+  locationName?: string;
+  ramadhanBadgeText?: string;
   clockStr: string;
   customPhotoDataUrl?: string;
   includeSimulatedClock?: boolean;
@@ -59,26 +61,161 @@ function wrapTextLines(
   return lines;
 }
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function drawCleanCrescent(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: string
+): void {
+  const size = Math.ceil(radius * 3);
+  const off = document.createElement('canvas');
+  off.width = size;
+  off.height = size;
+  const octx = off.getContext('2d');
+  if (!octx) return;
+
+  const mid = size / 2;
+  octx.fillStyle = color;
+  octx.beginPath();
+  octx.arc(mid, mid, radius, 0, Math.PI * 2);
+  octx.fill();
+
+  octx.globalCompositeOperation = 'destination-out';
+  octx.beginPath();
+  octx.arc(mid + radius * 0.44, mid - radius * 0.24, radius * 0.86, 0, Math.PI * 2);
+  octx.fill();
+
+  ctx.drawImage(off, cx - mid, cy - mid);
+}
+
+function drawLanterns(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const specs = [
+    { x: w * 0.14, len: h * 0.13, size: w * 0.022 },
+    { x: w * 0.25, len: h * 0.08, size: w * 0.017 },
+    { x: w * 0.83, len: h * 0.15, size: w * 0.024 },
+  ];
+  ctx.save();
+  for (const s of specs) {
+    // Cord
+    ctx.strokeStyle = 'rgba(253, 230, 138, 0.52)';
+    ctx.lineWidth = Math.max(1.5, w * 0.0022);
+    ctx.beginPath();
+    ctx.moveTo(s.x, 0);
+    ctx.lineTo(s.x, s.len);
+    ctx.stroke();
+
+    // Soft halo
+    const glow = ctx.createRadialGradient(
+      s.x,
+      s.len + s.size * 1.15,
+      s.size * 0.2,
+      s.x,
+      s.len + s.size * 1.15,
+      s.size * 4.2
+    );
+    glow.addColorStop(0, 'rgba(253, 224, 71, 0.36)');
+    glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.12)');
+    glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(s.x, s.len + s.size * 1.15, s.size * 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lantern cap & body
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.92)';
+    drawRoundedRectPath(ctx, s.x - s.size * 0.62, s.len, s.size * 1.24, s.size * 0.38, s.size * 0.15);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(s.x - s.size * 0.72, s.len + s.size * 0.42);
+    ctx.lineTo(s.x + s.size * 0.72, s.len + s.size * 0.42);
+    ctx.lineTo(s.x + s.size * 0.5, s.len + s.size * 1.9);
+    ctx.lineTo(s.x - s.size * 0.5, s.len + s.size * 1.9);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(180, 83, 9, 0.7)';
+    ctx.fillRect(s.x - s.size * 0.58, s.len + s.size * 1.9, s.size * 1.16, s.size * 0.2);
+  }
+  ctx.restore();
+}
+
+function drawOledGeometry(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.12)';
+  ctx.lineWidth = Math.max(1.5, w * 0.0025);
+
+  // Subtle pointed Islamic arch frame
+  const archW = w * 0.78;
+  const left = (w - archW) / 2;
+  const right = left + archW;
+  const baseY = h * 0.94;
+  const shoulderY = h * 0.42;
+  const apexY = h * 0.30;
+
+  ctx.beginPath();
+  ctx.moveTo(left, baseY);
+  ctx.lineTo(left, shoulderY);
+  ctx.quadraticCurveTo(left, apexY + (shoulderY - apexY) * 0.2, w / 2, apexY);
+  ctx.quadraticCurveTo(right, apexY + (shoulderY - apexY) * 0.2, right, shoulderY);
+  ctx.lineTo(right, baseY);
+  ctx.stroke();
+
+  // Tiny centered eight-point geometric star near apex
+  const sy = h * 0.36;
+  const sr = w * 0.022;
+  ctx.strokeStyle = 'rgba(253, 230, 138, 0.22)';
+  ctx.save();
+  ctx.translate(w / 2, sy);
+  ctx.strokeRect(-sr, -sr, sr * 2, sr * 2);
+  ctx.rotate(Math.PI / 4);
+  ctx.strokeRect(-sr, -sr, sr * 2, sr * 2);
+  ctx.restore();
+
+  ctx.restore();
+}
+
 function drawMosqueSilhouette(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  effectiveScene: Exclude<LockscreenWallpaperScene, 'auto'>
+  effectiveScene: Exclude<LockscreenWallpaperScene, 'auto' | 'oled'>
 ): void {
   const baseColor =
     effectiveScene === 'night'
       ? '#050b16'
-      : effectiveScene === 'emerald'
-        ? '#03201b'
-        : effectiveScene === 'dawn'
-          ? '#0c162a'
-          : '#0e131f';
+      : effectiveScene === 'ramadhan'
+        ? '#0a081c'
+        : effectiveScene === 'emerald'
+          ? '#03201b'
+          : effectiveScene === 'dawn'
+            ? '#0c162a'
+            : '#0e131f';
 
   const horizonY = h * 0.62;
   ctx.save();
   ctx.fillStyle = baseColor;
 
-  // Distant buildings / rooftops left & right
   ctx.beginPath();
   ctx.moveTo(0, h);
   ctx.lineTo(0, horizonY + h * 0.045);
@@ -94,7 +231,6 @@ function drawMosqueSilhouette(
   ctx.closePath();
   ctx.fill();
 
-  // Main Central Mosque Dome
   const cx = w * 0.44;
   const domeR = w * 0.165;
   ctx.beginPath();
@@ -104,7 +240,6 @@ function drawMosqueSilhouette(
   ctx.closePath();
   ctx.fill();
 
-  // Secondary Small Dome Left
   const lx = w * 0.25;
   const lR = w * 0.075;
   ctx.beginPath();
@@ -112,7 +247,6 @@ function drawMosqueSilhouette(
   ctx.closePath();
   ctx.fill();
 
-  // Primary Tall Minaret (Right of Dome)
   const mx = w * 0.635;
   const mw = w * 0.034;
   const mTop = horizonY - h * 0.22;
@@ -125,16 +259,13 @@ function drawMosqueSilhouette(
   ctx.closePath();
   ctx.fill();
 
-  // Minaret Balcony + Crescent Finial
   ctx.fillRect(mx - mw * 0.85, mTop + h * 0.068, mw * 1.7, h * 0.008);
   ctx.fillRect(mx - 2, mTop - h * 0.018, 4, h * 0.02);
 
-  // Subtle dome crescent
   ctx.beginPath();
   ctx.arc(cx, horizonY - domeR * 1.24, w * 0.012, 0, Math.PI * 2);
   ctx.fill();
 
-  // Birds in twilight sky
   ctx.strokeStyle = baseColor;
   ctx.lineWidth = Math.max(2, w * 0.003);
   ctx.lineCap = 'round';
@@ -167,6 +298,7 @@ export async function renderLockscreenWallpaperCanvas(
   if (!ctx) return;
 
   const scene = resolveEffectiveScene(opts.config.scene);
+  const layoutLeft = opts.config.layoutStyle === 'left';
   ctx.clearRect(0, 0, w, h);
 
   let drewCustomPhoto = false;
@@ -189,76 +321,89 @@ export async function renderLockscreenWallpaperCanvas(
   }
 
   if (!drewCustomPhoto) {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    if (scene === 'sunset') {
-      grad.addColorStop(0, '#5a6fa8');
-      grad.addColorStop(0.28, '#9b7b9e');
-      grad.addColorStop(0.46, '#ef8d54');
-      grad.addColorStop(0.62, '#f4b56a');
-      grad.addColorStop(0.75, '#1e2432');
-      grad.addColorStop(1, '#090d16');
-    } else if (scene === 'dawn') {
-      grad.addColorStop(0, '#0f1c3f');
-      grad.addColorStop(0.32, '#2d4776');
-      grad.addColorStop(0.55, '#c97b84');
-      grad.addColorStop(0.68, '#f0b885');
-      grad.addColorStop(1, '#0b1120');
-    } else if (scene === 'emerald') {
-      grad.addColorStop(0, '#0f4c43');
-      grad.addColorStop(0.38, '#13796a');
-      grad.addColorStop(0.60, '#2ea48f');
-      grad.addColorStop(0.76, '#092e28');
-      grad.addColorStop(1, '#041412');
+    if (scene === 'oled') {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+      drawOledGeometry(ctx, w, h);
     } else {
-      grad.addColorStop(0, '#050b1a');
-      grad.addColorStop(0.38, '#0d1b3a');
-      grad.addColorStop(0.60, '#1c335e');
-      grad.addColorStop(0.78, '#0b1428');
-      grad.addColorStop(1, '#040812');
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    if (scene === 'sunset' || scene === 'dawn') {
-      const sunGrad = ctx.createRadialGradient(w * 0.56, h * 0.56, 0, w * 0.56, h * 0.56, w * 0.52);
-      sunGrad.addColorStop(0, 'rgba(255, 226, 158, 0.55)');
-      sunGrad.addColorStop(0.45, 'rgba(249, 148, 86, 0.25)');
-      sunGrad.addColorStop(1, 'rgba(249, 148, 86, 0)');
-      ctx.fillStyle = sunGrad;
-      ctx.fillRect(0, h * 0.25, w, h * 0.5);
-    } else if (scene === 'night') {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      const starSeeds = [
-        [0.12, 0.14], [0.28, 0.08], [0.46, 0.19], [0.71, 0.11], [0.85, 0.22],
-        [0.19, 0.29], [0.64, 0.28], [0.79, 0.34], [0.35, 0.35], [0.91, 0.14],
-      ];
-      for (const [sx, sy] of starSeeds) {
-        ctx.beginPath();
-        ctx.arc(w * sx, h * sy, w * 0.0028, 0, Math.PI * 2);
-        ctx.fill();
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      if (scene === 'sunset') {
+        grad.addColorStop(0, '#5a6fa8');
+        grad.addColorStop(0.28, '#9b7b9e');
+        grad.addColorStop(0.46, '#ef8d54');
+        grad.addColorStop(0.62, '#f4b56a');
+        grad.addColorStop(0.75, '#1e2432');
+        grad.addColorStop(1, '#090d16');
+      } else if (scene === 'dawn') {
+        grad.addColorStop(0, '#0f1c3f');
+        grad.addColorStop(0.32, '#2d4776');
+        grad.addColorStop(0.55, '#c97b84');
+        grad.addColorStop(0.68, '#f0b885');
+        grad.addColorStop(1, '#0b1120');
+      } else if (scene === 'emerald') {
+        grad.addColorStop(0, '#0f4c43');
+        grad.addColorStop(0.38, '#13796a');
+        grad.addColorStop(0.60, '#2ea48f');
+        grad.addColorStop(0.76, '#092e28');
+        grad.addColorStop(1, '#041412');
+      } else if (scene === 'ramadhan') {
+        grad.addColorStop(0, '#0f0c29');
+        grad.addColorStop(0.36, '#1e1b4b');
+        grad.addColorStop(0.58, '#4c1d95');
+        grad.addColorStop(0.72, '#1e1b3a');
+        grad.addColorStop(1, '#070614');
+      } else {
+        grad.addColorStop(0, '#050b1a');
+        grad.addColorStop(0.38, '#0d1b3a');
+        grad.addColorStop(0.60, '#1c335e');
+        grad.addColorStop(0.78, '#0b1428');
+        grad.addColorStop(1, '#040812');
       }
-      ctx.fillStyle = 'rgba(253, 230, 138, 0.9)';
-      ctx.beginPath();
-      ctx.arc(w * 0.78, h * 0.22, w * 0.032, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#09142b';
-      ctx.beginPath();
-      ctx.arc(w * 0.795, h * 0.212, w * 0.028, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
 
-    drawMosqueSilhouette(ctx, w, h, scene);
+      if (scene === 'sunset' || scene === 'dawn') {
+        const sunGrad = ctx.createRadialGradient(w * 0.56, h * 0.56, 0, w * 0.56, h * 0.56, w * 0.52);
+        sunGrad.addColorStop(0, 'rgba(255, 226, 158, 0.55)');
+        sunGrad.addColorStop(0.45, 'rgba(249, 148, 86, 0.25)');
+        sunGrad.addColorStop(1, 'rgba(249, 148, 86, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.fillRect(0, h * 0.25, w, h * 0.5);
+      } else if (scene === 'night' || scene === 'ramadhan') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        const starSeeds = [
+          [0.12, 0.14], [0.28, 0.08], [0.46, 0.19], [0.71, 0.11], [0.85, 0.22],
+          [0.19, 0.29], [0.64, 0.28], [0.79, 0.34], [0.35, 0.35], [0.91, 0.14],
+          [0.52, 0.12], [0.08, 0.24], [0.74, 0.24],
+        ];
+        for (const [sx, sy] of starSeeds) {
+          ctx.beginPath();
+          ctx.arc(w * sx, h * sy, w * 0.0028, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (scene === 'ramadhan') {
+          drawLanterns(ctx, w, h);
+          drawCleanCrescent(ctx, w * 0.72, h * 0.24, w * 0.044, 'rgba(253, 224, 71, 0.94)');
+        } else {
+          drawCleanCrescent(ctx, w * 0.78, h * 0.22, w * 0.036, 'rgba(253, 230, 138, 0.92)');
+        }
+      }
+
+      drawMosqueSilhouette(ctx, w, h, scene);
+    }
   }
 
-  // Contrast scrim across lower half (matches screenshot readability)
-  const scrimAlpha = Math.min(0.85, Math.max(0.25, opts.config.overlayDim + 0.25));
-  const scrim = ctx.createLinearGradient(0, h * 0.48, 0, h);
-  scrim.addColorStop(0, 'rgba(5, 9, 18, 0)');
-  scrim.addColorStop(0.28, `rgba(5, 9, 18, ${(scrimAlpha * 0.55).toFixed(2)})`);
-  scrim.addColorStop(0.65, `rgba(5, 9, 18, ${(scrimAlpha * 0.92).toFixed(2)})`);
-  scrim.addColorStop(1, `rgba(4, 7, 15, ${Math.min(0.95, scrimAlpha + 0.18).toFixed(2)})`);
-  ctx.fillStyle = scrim;
-  ctx.fillRect(0, h * 0.48, w, h * 0.52);
+  // Contrast scrim across lower half (lighter for pure OLED black)
+  if (scene !== 'oled' || drewCustomPhoto) {
+    const scrimAlpha = Math.min(0.85, Math.max(0.25, opts.config.overlayDim + 0.25));
+    const scrim = ctx.createLinearGradient(0, h * 0.46, 0, h);
+    scrim.addColorStop(0, 'rgba(5, 9, 18, 0)');
+    scrim.addColorStop(0.28, `rgba(5, 9, 18, ${(scrimAlpha * 0.55).toFixed(2)})`);
+    scrim.addColorStop(0.65, `rgba(5, 9, 18, ${(scrimAlpha * 0.92).toFixed(2)})`);
+    scrim.addColorStop(1, `rgba(4, 7, 15, ${Math.min(0.95, scrimAlpha + 0.18).toFixed(2)})`);
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, h * 0.46, w, h * 0.54);
+  }
 
   // Optional simulated lockscreen clock for preview clarity
   if (opts.includeSimulatedClock) {
@@ -277,40 +422,99 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.restore();
   }
 
-  // Bottom content zone (from ~67% to ~94%, leaving space above system bottom shortcuts)
-  let cursorY = h * 0.695;
+  // Optional Ramadhan & Location/Hijri pills above content block
+  let cursorY = h * (opts.config.showWisdom ? 0.655 : 0.77);
+  const anchorX = layoutLeft ? w * 0.08 : w * 0.5;
+  const textAlign: CanvasTextAlign = layoutLeft ? 'left' : 'center';
+
+  if (opts.config.showRamadhanBadge && opts.ramadhanBadgeText) {
+    ctx.save();
+    ctx.font = `700 ${Math.round(w * 0.0245)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const badgeText = opts.ramadhanBadgeText;
+    const tw = ctx.measureText(badgeText).width;
+    const padX = w * 0.03;
+    const pillW = tw + padX * 2;
+    const pillH = w * 0.056;
+    const pillX = layoutLeft ? anchorX : w * 0.5 - pillW / 2;
+    const pillY = cursorY - pillH;
+    ctx.fillStyle = scene === 'oled' ? 'rgba(245, 158, 11, 0.14)' : 'rgba(245, 158, 11, 0.24)';
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.5)';
+    ctx.lineWidth = Math.max(1, w * 0.002);
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FDE68A';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeText, pillX + pillW / 2, pillY + pillH / 2 + 1);
+    ctx.restore();
+    cursorY += w * 0.025;
+  }
+
+  if (opts.config.showLocationBadge && (opts.locationName || opts.hijriLabel)) {
+    const city = (opts.locationName || '').split(',')[0]?.trim();
+    const label = city ? `${city} · ${opts.hijriLabel}` : opts.hijriLabel;
+    ctx.save();
+    ctx.font = `600 ${Math.round(w * 0.024)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width;
+    const padX = w * 0.026;
+    const pillW = Math.min(w * 0.84, tw + padX * 2);
+    const pillH = w * 0.05;
+    const pillX = layoutLeft ? anchorX : w * 0.5 - pillW / 2;
+    const pillY = cursorY;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = Math.max(1, w * 0.0018);
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.94)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const clipped =
+      tw > pillW - padX * 1.4
+        ? `${label.slice(0, Math.max(12, Math.floor((label.length * (pillW - padX * 2)) / tw)))}…`
+        : label;
+    ctx.fillText(clipped, pillX + pillW / 2, pillY + pillH / 2 + 1);
+    ctx.restore();
+    cursorY += pillH + w * 0.048;
+  } else {
+    cursorY += w * 0.036;
+  }
 
   if (opts.config.showWisdom) {
     ctx.save();
-    ctx.textAlign = 'center';
+    ctx.textAlign = textAlign;
     ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 14;
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.round(w * 0.056)}px "Amiri", serif`;
+    ctx.font = `700 ${Math.round(w * 0.054)}px "Amiri", serif`;
     const arabLines = wrapTextLines(ctx, opts.wisdom.arabic, w * 0.84, 2);
     for (const line of arabLines) {
-      ctx.fillText(line, w * 0.5, cursorY);
-      cursorY += w * 0.072;
-    }
-
-    cursorY += w * 0.01;
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-    ctx.font = `500 ${Math.round(w * 0.034)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    const transLines = wrapTextLines(ctx, opts.wisdom.translation, w * 0.84, 3);
-    for (const line of transLines) {
-      ctx.fillText(line, w * 0.5, cursorY);
-      cursorY += w * 0.044;
+      ctx.fillText(line, anchorX, cursorY);
+      cursorY += w * 0.07;
     }
 
     cursorY += w * 0.008;
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.font = `500 ${Math.round(w * 0.033)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const transLines = wrapTextLines(ctx, opts.wisdom.translation, w * 0.84, 3);
+    for (const line of transLines) {
+      ctx.fillText(line, anchorX, cursorY);
+      cursorY += w * 0.043;
+    }
+
+    cursorY += w * 0.006;
     ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
-    ctx.font = `500 ${Math.round(w * 0.028)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.fillText(opts.wisdom.source, w * 0.5, cursorY);
+    ctx.font = `500 ${Math.round(w * 0.0265)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText(opts.wisdom.source, anchorX, cursorY);
     cursorY += w * 0.052;
     ctx.restore();
   } else {
-    cursorY = h * 0.81;
+    cursorY = Math.max(cursorY, h * 0.81);
   }
 
   if (opts.config.showSchedule) {
@@ -328,14 +532,27 @@ export async function renderLockscreenWallpaperCanvas(
       { key: 'Isha', label: 'Isya', time: t?.Isha || '--:--' },
     ];
     const cols = [w * 0.21, w * 0.5, w * 0.79];
-    const rowsY = [cursorY, cursorY + w * 0.052];
+    const rowsY = [cursorY, cursorY + w * 0.056];
 
     gridItems.forEach((item, idx) => {
       const colX = cols[idx % 3];
       const rowY = rowsY[Math.floor(idx / 3)];
       const isNext = item.key === opts.nextPrayerKey;
+      if (isNext) {
+        ctx.save();
+        ctx.shadowBlur = 0;
+        const bw = w * 0.26;
+        const bh = w * 0.044;
+        ctx.fillStyle = scene === 'oled' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.34)';
+        ctx.strokeStyle = 'rgba(110, 231, 183, 0.55)';
+        ctx.lineWidth = Math.max(1, w * 0.0018);
+        drawRoundedRectPath(ctx, colX - bw / 2, rowY - bh * 0.68, bw, bh, bh * 0.45);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.fillStyle = isNext ? '#FFFFFF' : 'rgba(226, 232, 240, 0.8)';
-      ctx.font = `${isNext ? '800' : '500'} ${Math.round(w * 0.032)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.font = `${isNext ? '800' : '500'} ${Math.round(w * 0.03)}px "Plus Jakarta Sans", system-ui, sans-serif`;
       ctx.fillText(`${item.label} ${item.time}`, colX, rowY);
     });
     cursorY = rowsY[1] + w * 0.048;
@@ -348,7 +565,7 @@ export async function renderLockscreenWallpaperCanvas(
       ctx.save();
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(203, 213, 225, 0.82)';
-      ctx.font = `500 ${Math.round(w * 0.0255)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.font = `500 ${Math.round(w * 0.025)}px "Plus Jakarta Sans", system-ui, sans-serif`;
       ctx.fillText(win.summaryText, w * 0.5, cursorY);
       ctx.restore();
     }

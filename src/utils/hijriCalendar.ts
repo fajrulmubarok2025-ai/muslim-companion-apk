@@ -315,3 +315,54 @@ export function getNextIslamicMilestone(today: Date, hijriOffset = 0): string {
   }
   return '';
 }
+
+export interface RamadhanStatus {
+  isRamadhan: boolean;
+  ramadhanYear: number;
+  dayOfRamadhan: number | null;
+  daysUntil: number;
+  isLastTenNights: boolean;
+  startDate: Date | null;
+}
+
+export function getDaysUntilRamadhan(today: Date, hijriOffset = 0): RamadhanStatus {
+  const cur = getHijriDate(today, hijriOffset);
+  if (cur.month === 9) {
+    const startApprox = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - (cur.day - 1)
+    );
+    return {
+      isRamadhan: true,
+      ramadhanYear: cur.year,
+      dayOfRamadhan: cur.day,
+      daysUntil: 0,
+      isLastTenNights: cur.day >= 21,
+      startDate: startApprox,
+    };
+  }
+  for (let i = 1; i <= 365; i++) {
+    const probe = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const h = getHijriDate(probe, hijriOffset);
+    if (h.month === 9 && h.day === 1) {
+      return {
+        isRamadhan: false,
+        ramadhanYear: h.year,
+        dayOfRamadhan: null,
+        daysUntil: i,
+        isLastTenNights: false,
+        startDate: probe,
+      };
+    }
+  }
+  return {
+    isRamadhan: false,
+    ramadhanYear: cur.year + (cur.month > 9 ? 1 : 0),
+    dayOfRamadhan: null,
+    daysUntil: 0,
+    isLastTenNights: false,
+    startDate: null,
+  };
+}
+

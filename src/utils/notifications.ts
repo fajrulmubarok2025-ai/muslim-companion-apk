@@ -61,6 +61,7 @@ interface AndroidBridgeApi {
   syncLockscreenWallpaper?: (configJson: string, customPhotoBase64: string) => boolean;
   applyLockscreenWallpaperNow?: () => boolean;
   clearCustomLockscreenWallpaperPhoto?: () => void;
+  pinAppWidget?: (preset: string) => boolean;
   consumeWidgetTasbihDelta?: () => number;
   getLastKnownAndroidLocation?: () => string;
   speakText?: (text: string, lang: string) => boolean;
@@ -479,6 +480,17 @@ export function clearNativeLockscreenWallpaperPhoto(): void {
   } catch {
     // ignore
   }
+}
+
+export function pinNativeAndroidWidget(preset: string): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.pinAppWidget) {
+      return Boolean(window.AndroidBridge.pinAppWidget(preset));
+    }
+  } catch {
+    // ignore
+  }
+  return false;
 }
 
 export function consumeNativeWidgetTasbihDelta(): number {

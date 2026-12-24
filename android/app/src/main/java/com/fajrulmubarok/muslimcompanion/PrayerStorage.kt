@@ -85,7 +85,10 @@ data class LockscreenWallpaperPrefs(
     val showWisdom: Boolean,
     val showSchedule: Boolean,
     val showSunnahStrip: Boolean,
-    val overlayDim: Float
+    val overlayDim: Float,
+    val showLocationBadge: Boolean = true,
+    val showRamadhanBadge: Boolean = true,
+    val layoutStyle: String = "centered"
 )
 
 object PrayerStorage {
@@ -316,12 +319,15 @@ object PrayerStorage {
             LockscreenWallpaperPrefs(
                 enabled = o.optBoolean("enabled", false),
                 scene = o.optString("scene", "auto").takeIf {
-                    it in listOf("auto", "sunset", "night", "dawn", "emerald")
+                    it in listOf("auto", "sunset", "night", "dawn", "emerald", "ramadhan", "oled")
                 } ?: "auto",
                 showWisdom = o.optBoolean("showWisdom", true),
                 showSchedule = o.optBoolean("showSchedule", true),
                 showSunnahStrip = o.optBoolean("showSunnahStrip", true),
-                overlayDim = o.optDouble("overlayDim", 0.45).toFloat().coerceIn(0.15f, 0.7f)
+                overlayDim = o.optDouble("overlayDim", 0.45).toFloat().coerceIn(0.15f, 0.7f),
+                showLocationBadge = o.optBoolean("showLocationBadge", true),
+                showRamadhanBadge = o.optBoolean("showRamadhanBadge", true),
+                layoutStyle = if (o.optString("layoutStyle", "centered") == "left") "left" else "centered"
             )
         } catch (_: Exception) {
             LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)
@@ -645,6 +651,36 @@ object PrayerStorage {
             pasaranLabel = pasaranLabel,
             gregorianLabel = gregorianLabel
         )
+    }
+
+    fun buildRamadhanBadgeText(
+        schedule: StoredPrayerSchedule?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val offset = schedule?.hijriOffset ?: 0
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, offset)
+        }
+        val (_, hm, hd) = gregorianToHijriTabular(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        if (hm == 9) return "Ramadhan · Hari ke-$hd"
+        for (d in 1..365) {
+            val probe = Calendar.getInstance().apply {
+                timeInMillis = nowMillis
+                add(Calendar.DAY_OF_YEAR, offset + d)
+            }
+            val (_, pm, pd) = gregorianToHijriTabular(
+                probe.get(Calendar.YEAR),
+                probe.get(Calendar.MONTH) + 1,
+                probe.get(Calendar.DAY_OF_MONTH)
+            )
+            if (pm == 9 && pd == 1) return "$d hari menuju Ramadhan"
+        }
+        return "Menuju Ramadhan"
     }
 
     private fun gregorianToHijriTabular(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {

@@ -6,6 +6,7 @@ import {
   startNativeCompassSensor,
   stopNativeCompassSensor,
 } from '../utils/notifications';
+import { getNextRashdulQiblah } from '../utils/offlinePrayerTimes';
 import { calculateSolarPosition } from '../utils/solarQibla';
 
 interface KiblatPanelProps {
@@ -633,6 +634,29 @@ export const KiblatPanel: React.FC<KiblatPanelProps> = React.memo(({
             Di APK Android, kompas membaca langsung sensor magnetik perangkat dengan kompensasi rotasi layar. Gerakkan HP
             membentuk angka 8 bila arah terasa melenceng.
           </p>
+
+          {(() => {
+            const rq = getNextRashdulQiblah(new Date());
+            return (
+              <div className="rounded-xl surface-subtle border border-amber-200/80 dark:border-amber-800/60 p-3.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    <Sun className="w-4 h-4 shrink-0" />
+                    <span>Rashdul Qiblah (Bayangan Ka&apos;bah)</span>
+                  </div>
+                  <span className="text-[11px] font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {rq.isToday ? 'Hari Ini!' : `${rq.daysUntil} hari lagi`}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-700 dark:text-slate-200">
+                  Berikutnya: <strong>{rq.label}</strong> · {rq.timeWib} / {rq.timeWita} / {rq.timeWit}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Pada saat itu matahari berada tepat di atas Ka&apos;bah. Tancapkan tongkat tegak lurus di tempat terbuka — arah bayangannya menuju tepat ke kiblat (arah berlawanan matahari untuk Indonesia).
+                </p>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

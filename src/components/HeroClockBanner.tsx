@@ -1,8 +1,9 @@
-import React from 'react';
-import { BookOpen, RefreshCw } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { BookOpen, Maximize2, RefreshCw } from 'lucide-react';
 import type { PrayerTimings } from '../types/app';
 import {
   DAYS_ID,
+  formatDateKey,
   getHijriDate,
   getNextIslamicMilestone,
   getPasaran,
@@ -23,6 +24,7 @@ interface HeroClockBannerProps {
   weatherLoading?: boolean;
   onRefreshWeather: () => void;
   onOpenAlKahfi?: () => void;
+  onOpenBedsideClock?: () => void;
 }
 
 export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
@@ -34,8 +36,10 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     weatherLoading = false,
     onRefreshWeather,
     onOpenAlKahfi,
+    onOpenBedsideClock,
   }) => {
     const now = useLiveClock(true);
+    const dayKey = formatDateKey(now);
 
     let afterMaghrib = false;
     if (isValidHHMM(timings?.Maghrib)) {
@@ -45,12 +49,20 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
       }
     }
 
+    const { hijriHero, nextMilestone, pasaranLabel } = useMemo(() => {
+      const refDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const refPasaran = afterMaghrib
+        ? new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate() + 1)
+        : refDate;
+      return {
+        hijriHero: getHijriDate(refDate, hijriOffset, afterMaghrib ? 1 : 0),
+        nextMilestone: getNextIslamicMilestone(refDate, hijriOffset),
+        pasaranLabel: `${DAYS_ID[refPasaran.getDay()]} ${getPasaran(refPasaran)}`,
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dayKey, afterMaghrib, hijriOffset]);
+
     const isFridayDay = now.getDay() === 5 && !afterMaghrib;
-    const hijriHero = getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0);
-    const refPasaranDate = afterMaghrib
-      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-      : now;
-    const nextMilestone = getNextIslamicMilestone(now, hijriOffset);
     const tzLabel = regionTimezoneLabel || getTimezoneLabel();
     const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
@@ -70,9 +82,9 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     const skyPhaseClass =
       nowMin >= fajrMin && nowMin < sunriseMin + 30
         ? 'hero-sky-fajar'
-        : nowMin >= sunriseMin + 30 && nowMin < asrMin + 45
+        : nowMin >= sunriseMin + 30 && nowMin < asrMin + 30
           ? 'hero-sky-siang'
-          : nowMin >= asrMin + 45 && nowMin < ishaMin
+          : nowMin >= asrMin + 30 && nowMin < Math.min(ishaMin, maghribMin + 45)
             ? 'hero-sky-senja'
             : 'hero-sky-malam';
 
@@ -86,7 +98,6 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
           aria-hidden="true"
           className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-white/10 blur-2xl"
         />
-        {/* Subtle 8-point Islamic geometric lattice accent */}
         <svg
           aria-hidden="true"
           viewBox="0 0 160 160"
@@ -113,6 +124,17 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
                   {tzLabel}
                 </span>
               )}
+              {onOpenBedsideClock && (
+                <button
+                  type="button"
+                  onClick={onOpenBedsideClock}
+                  aria-label="Buka mode jam meja layar penuh"
+                  title="Mode Jam Meja (Layar Penuh)"
+                  className="ml-0.5 inline-flex items-center justify-center w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 transition-colors"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
             <div className="text-xs sm:text-sm text-emerald-100/95 mt-1.5 font-medium truncate">
               {now.toLocaleDateString('id-ID', {
@@ -132,7 +154,7 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
               {hijriHero.day} {hijriHero.monthName} {hijriHero.year} H
             </div>
             <div className="text-[11px] sm:text-xs text-emerald-100/90 mt-0.5">
-              {DAYS_ID[refPasaranDate.getDay()]} {getPasaran(refPasaranDate)}
+              {pasaranLabel}
             </div>
           </div>
         </div>
@@ -190,3 +212,4 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     );
   }
 );
+
