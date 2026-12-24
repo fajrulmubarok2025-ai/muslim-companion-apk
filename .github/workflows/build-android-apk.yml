@@ -48,7 +48,14 @@ jobs:
 
       - name: Build Updatable Debug APK (Siap Pasang Tanpa Uninstall)
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          if ! gradle assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
+            echo ""
+            echo "=== RINGKASAN ERROR KOTLIN/GRADLE ==="
+            grep -nE "^e: |Unresolved reference|Type mismatch|Smart cast|Expecting|Overload resolution" /tmp/gradle-build.log | tail -n 25 || true
+            exit 1
+          fi
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

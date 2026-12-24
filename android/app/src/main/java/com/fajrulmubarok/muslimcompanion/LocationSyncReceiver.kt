@@ -49,8 +49,9 @@ class LocationSyncReceiver : BroadcastReceiver() {
                         if (!lm.isProviderEnabled(p)) continue
                         @Suppress("MissingPermission")
                         val loc = lm.getLastKnownLocation(p) ?: continue
-                        if (best == null || loc.time > best.time + 120_000L ||
-                            (kotlin.math.abs(loc.time - best.time) <= 120_000L && loc.accuracy < best.accuracy)
+                        val prev = best
+                        if (prev == null || loc.time > prev.time + 120_000L ||
+                            (kotlin.math.abs(loc.time - prev.time) <= 120_000L && loc.accuracy < prev.accuracy)
                         ) {
                             best = loc
                         }
@@ -58,7 +59,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                         // ignore provider failure
                     }
                 }
-                if (best == null) return@Thread
+                val bestLoc = best ?: return@Thread
 
                 val stored = PrayerStorage.load(context)
                 val isCoarseStored = stored?.locationName?.let {
@@ -69,22 +70,22 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     Location.distanceBetween(
                         stored.lat,
                         stored.lon,
-                        best.latitude,
-                        best.longitude,
+                        bestLoc.latitude,
+                        bestLoc.longitude,
                         results
                     )
                     // Trigger sync when device moves >= 1.5 km (adjacent kecamatan)
                     if (results[0] < 1500f) return@Thread
                 }
 
-                val placeName = resolvePlaceName(context, best.latitude, best.longitude)
-                val timings = fetchAladhanTimings(best.latitude, best.longitude) ?: return@Thread
+                val placeName = resolvePlaceName(context, bestLoc.latitude, bestLoc.longitude)
+                val timings = fetchAladhanTimings(bestLoc.latitude, bestLoc.longitude) ?: return@Thread
 
                 if (PrayerStorage.updateSyncedLocationTimings(
                         context = context,
                         locationName = placeName,
-                        lat = best.latitude,
-                        lon = best.longitude,
+                        lat = bestLoc.latitude,
+                        lon = bestLoc.longitude,
                         timingsObj = timings
                     )
                 ) {

@@ -1182,8 +1182,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                         if (!lm.isProviderEnabled(p)) continue
                         @Suppress("MissingPermission")
                         val loc = lm.getLastKnownLocation(p) ?: continue
-                        if (best == null || loc.time > best.time + 120_000L ||
-                            (kotlin.math.abs(loc.time - best.time) <= 120_000L && loc.accuracy < best.accuracy)
+                        val prev = best
+                        if (prev == null || loc.time > prev.time + 120_000L ||
+                            (kotlin.math.abs(loc.time - prev.time) <= 120_000L && loc.accuracy < prev.accuracy)
                         ) {
                             best = loc
                         }
@@ -1191,12 +1192,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                         // ignore single provider failure
                     }
                 }
-                if (best == null) return ""
+                val bestLoc = best ?: return ""
                 JSONObject().apply {
-                    put("lat", best.latitude)
-                    put("lon", best.longitude)
-                    put("accuracy", best.accuracy.toDouble())
-                    put("time", best.time)
+                    put("lat", bestLoc.latitude)
+                    put("lon", bestLoc.longitude)
+                    put("accuracy", bestLoc.accuracy.toDouble())
+                    put("time", bestLoc.time)
                 }.toString()
             } catch (_: Exception) {
                 ""
