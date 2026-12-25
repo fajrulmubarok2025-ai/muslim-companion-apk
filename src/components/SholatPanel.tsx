@@ -21,6 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -51,8 +52,10 @@ import { computeGeoDistanceKm, searchIndonesiaLocations } from '../utils/indones
 import {
   copyTextSafe,
   getNativeAppVersionInfo,
+  hasNativeBackgroundLocationPermission,
   isNativeAndroidApk,
   openExternalUrlSafe,
+  openNativeLocationSettings,
   setNativeAdzanPickTarget,
   speakArabicOrIndo,
 } from '../utils/notifications';
@@ -253,6 +256,21 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [monthlyScheduleOpen, setMonthlyScheduleOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [bgLocationGranted, setBgLocationGranted] = useState(() =>
+    hasNativeBackgroundLocationPermission()
+  );
+
+  useEffect(() => {
+    if (!isNativeAndroidApk()) return;
+    const syncBgPerm = () => setBgLocationGranted(hasNativeBackgroundLocationPermission());
+    syncBgPerm();
+    window.addEventListener('androidAppResumed', syncBgPerm);
+    window.addEventListener('androidLocationGranted', syncBgPerm);
+    return () => {
+      window.removeEventListener('androidAppResumed', syncBgPerm);
+      window.removeEventListener('androidLocationGranted', syncBgPerm);
+    };
+  }, []);
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
   const [showResults, setShowResults] = useState(false);
@@ -625,6 +643,46 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                 </div>
               </div>
             </label>
+          )}
+          {isNativeAndroidApk() && autoGpsEnabled && (
+            <div
+              className={`p-2.5 rounded-xl border flex items-start justify-between gap-2.5 text-[11px] ${
+                bgLocationGranted
+                  ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+                  : 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    bgLocationGranted
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="font-bold">
+                    {bgLocationGranted
+                      ? 'Lokasi Latar Aktif'
+                      : 'Perlu Izin "Sepanjang Waktu"'}
+                  </div>
+                  <p className="opacity-85 leading-snug">
+                    {bgLocationGranted
+                      ? 'Jadwal sholat di widget ikut berubah otomatis saat bepergian tanpa perlu membuka APK.'
+                      : 'Agar widget otomatis ganti kota tanpa membuka APK, buka Izin Aplikasi → Lokasi → pilih "Izinkan sepanjang waktu".'}
+                  </p>
+                </div>
+              </div>
+              {!bgLocationGranted && (
+                <button
+                  type="button"
+                  onClick={openNativeLocationSettings}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0"
+                >
+                  Atur Izin
+                </button>
+              )}
+            </div>
           )}
           <select
             value={selectedPresetValue}

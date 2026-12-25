@@ -22,12 +22,17 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateSingleWidget(context, appWidgetManager, appWidgetId)
         }
+        NotificationHelper.schedulePeriodicLocationSync(context)
+        LocationSyncReceiver.checkNowInBackground(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH_WIDGET) {
             updateAllWidgets(context)
+            if (!intent.getBooleanExtra("skipLocationCheck", false)) {
+                LocationSyncReceiver.checkNowInBackground(context, forceFreshFix = true)
+            }
             val schedule = PrayerStorage.load(context)
             val lat = schedule?.lat
             val lon = schedule?.lon

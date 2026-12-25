@@ -33,6 +33,7 @@ export type LockscreenWallpaperScene =
   | 'ramadhan'
   | 'oled';
 export type LockscreenWallpaperLayout = 'centered' | 'left';
+export type LockscreenWallpaperTarget = 'lock' | 'both';
 export type PrayerSoundChoice = 'default' | 'adzan_file' | 'chime' | 'silent';
 export type PrayerSoundOverrides = Partial<Record<WajibPrayerKey, PrayerSoundChoice>>;
 export type AppFontScale = 'normal' | 'large' | 'xlarge';
@@ -59,7 +60,21 @@ export interface LockscreenWallpaperConfig {
   showLocationBadge?: boolean;
   showRamadhanBadge?: boolean;
   layoutStyle?: LockscreenWallpaperLayout;
+  applyTarget?: LockscreenWallpaperTarget;
+  autoRestore?: boolean;
   overlayDim: number;
+}
+
+export interface LockscreenWallpaperStatus {
+  enabled: boolean;
+  applyTarget: LockscreenWallpaperTarget;
+  autoRestore: boolean;
+  status: 'idle' | 'applied' | 'restored' | 'blocked' | 'error';
+  error: string;
+  appliedAt: number;
+  restoreCount: number;
+  lastLockId: number;
+  hasRenderedBackup: boolean;
 }
 
 export type PrayerTimings = Record<PrayerKey, string>;

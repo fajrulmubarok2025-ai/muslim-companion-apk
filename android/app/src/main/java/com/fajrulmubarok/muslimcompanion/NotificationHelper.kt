@@ -641,9 +641,15 @@ object NotificationHelper {
         schedulePeriodicLocationSync(context, am)
     }
 
-    fun schedulePeriodicLocationSync(context: Context, alarmMgr: AlarmManager? = null) {
+    fun schedulePeriodicLocationSync(
+        context: Context,
+        alarmMgr: AlarmManager? = null,
+        registerListeners: Boolean = true
+    ) {
         val am = alarmMgr ?: (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
-        val locIntent = Intent(context, LocationSyncReceiver::class.java)
+        val locIntent = Intent(context, LocationSyncReceiver::class.java).apply {
+            action = LocationSyncReceiver.ACTION_PERIODIC_LOCATION_SYNC
+        }
         val enabled = PrayerStorage.isAutoGpsEnabled(context)
         if (!enabled) {
             val existingPi = PendingIntent.getBroadcast(
@@ -656,21 +662,28 @@ object NotificationHelper {
                 am.cancel(existingPi)
                 existingPi.cancel()
             }
+            LocationSyncReceiver.unregisterBackgroundLocationUpdates(context)
             return
         }
+
+        // Register passive (zero-battery) & background network location listeners
+        if (registerListeners) {
+            LocationSyncReceiver.registerBackgroundLocationUpdates(context)
+        }
+
         val locPi = PendingIntent.getBroadcast(
             context,
             133,
             locIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val nextAt = System.currentTimeMillis() + 30L * 60_000L
         try {
-            am.setInexactRepeating(
-                AlarmManager.RTC,
-                System.currentTimeMillis() + AlarmManager.INTERVAL_HOUR * 2,
-                AlarmManager.INTERVAL_HOUR * 2,
-                locPi
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, locPi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, nextAt, locPi)
+            }
         } catch (_: Exception) {
             // ignore
         }

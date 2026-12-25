@@ -759,6 +759,8 @@ export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {
   showLocationBadge: true,
   showRamadhanBadge: true,
   layoutStyle: 'centered',
+  applyTarget: 'lock',
+  autoRestore: true,
   overlayDim: 0.45,
 };
 
@@ -780,6 +782,8 @@ export function loadLockscreenWallpaperConfig(): LockscreenWallpaperConfig {
         showLocationBadge: typeof p.showLocationBadge === 'boolean' ? p.showLocationBadge : true,
         showRamadhanBadge: typeof p.showRamadhanBadge === 'boolean' ? p.showRamadhanBadge : true,
         layoutStyle: p.layoutStyle === 'left' ? 'left' : 'centered',
+        applyTarget: p.applyTarget === 'both' ? 'both' : 'lock',
+        autoRestore: typeof p.autoRestore === 'boolean' ? p.autoRestore : true,
         overlayDim:
           typeof p.overlayDim === 'number' && Number.isFinite(p.overlayDim)
             ? Math.min(0.7, Math.max(0.15, p.overlayDim))
@@ -808,15 +812,16 @@ export function loadCustomLockscreenPhoto(): string {
   }
 }
 
-export function saveCustomLockscreenPhoto(dataUrl: string): void {
+export function saveCustomLockscreenPhoto(dataUrl: string): boolean {
   try {
     if (!dataUrl) {
       localStorage.removeItem('lockscreenWallpaperPhoto');
     } else {
       localStorage.setItem('lockscreenWallpaperPhoto', dataUrl);
     }
+    return true;
   } catch {
-    // ignore quota error
+    return false;
   }
 }
 

@@ -78,5 +78,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         NotificationHelper.scheduleAllPrayerAlarms(context)
         NotificationHelper.syncLockscreenWisdom(context)
         LockscreenWallpaperHelper.syncIfEnabled(context)
+        LocationSyncReceiver.checkNowInBackground(context)
     }
 }

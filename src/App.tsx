@@ -88,6 +88,7 @@ import type {
   FridayChecklistState,
   HomeDomicileLocation,
   LockscreenWallpaperConfig,
+  LockscreenWallpaperStatus,
   LockscreenWisdomConfig,
   NightRoutineState,
   PrayerKey,
@@ -125,6 +126,7 @@ import {
   dispatchSystemNotification,
   getAudioCtx,
   getNativeAdzanAudioName,
+  getNativeLockscreenWallpaperStatus,
   getNativeSubuhAdzanName,
   getNotificationPermissionState,
   hasNativeAdzanAudio,
@@ -411,6 +413,10 @@ export default function App() {
   const [customLockscreenPhoto, setCustomLockscreenPhoto] = useState<string>(() =>
     loadCustomLockscreenPhoto()
   );
+  const [wallpaperStatus, setWallpaperStatus] = useState<LockscreenWallpaperStatus | null>(() =>
+    getNativeLockscreenWallpaperStatus()
+  );
+  const lastWallpaperSyncRef = useRef<string>('');
   const [openWallpaperToken, setOpenWallpaperToken] = useState(0);
   const [extraReminders, setExtraReminders] = useState<ExtraReminderSettings>(() => {
     const defaults: ExtraReminderSettings = {
@@ -1864,8 +1870,33 @@ export default function App() {
   }, [autoGpsEnabled]);
 
   useEffect(() => {
+    const syncKey = `${JSON.stringify(lockscreenWallpaper)}#${customLockscreenPhoto.length}`;
+    if (lastWallpaperSyncRef.current === syncKey) return;
+    lastWallpaperSyncRef.current = syncKey;
     syncNativeLockscreenWallpaper(lockscreenWallpaper, customLockscreenPhoto);
   }, [customLockscreenPhoto, lockscreenWallpaper]);
+
+  useEffect(() => {
+    const refreshStatus = () => {
+      const next = getNativeLockscreenWallpaperStatus();
+      if (next) setWallpaperStatus(next);
+    };
+    const onNativeStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<LockscreenWallpaperStatus | undefined>).detail;
+      if (detail && typeof detail === 'object') {
+        setWallpaperStatus(detail);
+      } else {
+        refreshStatus();
+      }
+    };
+    refreshStatus();
+    window.addEventListener('nativeWallpaperStatus', onNativeStatus as EventListener);
+    window.addEventListener('androidAppResumed', refreshStatus);
+    return () => {
+      window.removeEventListener('nativeWallpaperStatus', onNativeStatus as EventListener);
+      window.removeEventListener('androidAppResumed', refreshStatus);
+    };
+  }, []);
 
   const currentWisdom = useMemo(
     () => selectWisdomItem(wisdomConfig, minuteKey * 60000).item,
@@ -1935,15 +1966,18 @@ export default function App() {
   const handleChangeCustomLockscreenPhoto = useCallback(
     (dataUrl: string) => {
       setCustomLockscreenPhoto(dataUrl);
-      saveCustomLockscreenPhoto(dataUrl);
+      const savedOk = saveCustomLockscreenPhoto(dataUrl);
       if (!dataUrl) {
         clearNativeLockscreenWallpaperPhoto();
         showToast('Foto latar wallpaper dikembalikan ke suasana masjid');
+      } else if (!savedOk) {
+        syncNativeLockscreenWallpaper(lockscreenWallpaper, dataUrl);
+        showToast('Foto dipakai langsung di APK (penyimpanan browser penuh)');
       } else {
         showToast('Foto latar wallpaper layar kunci disimpan');
       }
     },
-    [showToast]
+    [lockscreenWallpaper, showToast]
   );
 
   const handleApplyLockscreenWallpaperNow = useCallback(() => {
@@ -1951,7 +1985,7 @@ export default function App() {
     const ok = applyNativeLockscreenWallpaperNow();
     showToast(
       ok
-        ? 'Wallpaper Layar Kunci sedang dipasang di perangkat Android'
+        ? 'Wallpaper Layar Kunci sedang dipasang & dilindungi dari reset otomatis'
         : 'Gunakan tombol Unduh PNG di browser web'
     );
   }, [customLockscreenPhoto, lockscreenWallpaper, showToast]);
@@ -3410,6 +3444,7 @@ export default function App() {
                     onOpenWisdomSurah={handleOpenWisdomSurah}
                     lockscreenWallpaper={lockscreenWallpaper}
                     customLockscreenPhoto={customLockscreenPhoto}
+                    wallpaperStatus={wallpaperStatus}
                     onUpdateLockscreenWallpaper={handleUpdateLockscreenWallpaper}
                     onChangeCustomLockscreenPhoto={handleChangeCustomLockscreenPhoto}
                     onApplyLockscreenWallpaperNow={handleApplyLockscreenWallpaperNow}

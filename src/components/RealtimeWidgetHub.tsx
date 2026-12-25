@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   BellRing,
@@ -18,10 +20,12 @@ import {
   ImageDown,
   ImagePlus,
   LayoutGrid,
+  Loader2,
   Minus,
   Pin,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
@@ -36,6 +40,8 @@ import type {
   LockscreenWallpaperConfig,
   LockscreenWallpaperLayout,
   LockscreenWallpaperScene,
+  LockscreenWallpaperStatus,
+  LockscreenWallpaperTarget,
   LockscreenWisdomConfig,
   PrayerTimings,
   QadhaPuasaTracker,
@@ -79,6 +85,7 @@ interface RealtimeWidgetHubProps {
   onOpenWisdomSurah: (surahNum: number, ayatNum?: number) => void;
   lockscreenWallpaper: LockscreenWallpaperConfig;
   customLockscreenPhoto: string;
+  wallpaperStatus?: LockscreenWallpaperStatus | null;
   onUpdateLockscreenWallpaper: (patch: Partial<LockscreenWallpaperConfig>) => void;
   onChangeCustomLockscreenPhoto: (dataUrl: string) => void;
   onApplyLockscreenWallpaperNow: () => void;
@@ -170,6 +177,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onOpenWisdomSurah,
     lockscreenWallpaper,
     customLockscreenPhoto,
+    wallpaperStatus = null,
     onUpdateLockscreenWallpaper,
     onChangeCustomLockscreenPhoto,
     onApplyLockscreenWallpaperNow,
@@ -183,7 +191,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [pinFeedback, setPinFeedback] = useState<string | null>(null);
     const [simulateSystemClock, setSimulateSystemClock] = useState(true);
     const [downloadingWallpaper, setDownloadingWallpaper] = useState(false);
+    const [applyingState, setApplyingState] = useState<'idle' | 'applying' | 'done'>('idle');
     const wallpaperCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const customImgCacheRef = useRef<HTMLImageElement | null>(null);
     const photoInputRef = useRef<HTMLInputElement | null>(null);
     const [monthlyModalOpen, setMonthlyModalOpen] = useState(false);
     const [copiedReport, setCopiedReport] = useState(false);
@@ -258,28 +268,62 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const hijriFullLabel = `${hijriHero.day} ${hijriHero.monthName} ${hijriHero.year} H`;
 
     useEffect(() => {
+      if (!customLockscreenPhoto) {
+        customImgCacheRef.current = null;
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        customImgCacheRef.current = img;
+      };
+      img.src = customLockscreenPhoto;
+    }, [customLockscreenPhoto]);
+
+    useEffect(() => {
       if (!widgetModalOpen || studioTab !== 'wallpaper' || !wallpaperCanvasRef.current) return;
-      let cancelled = false;
       const canvas = wallpaperCanvasRef.current;
-      void renderLockscreenWallpaperCanvas(canvas, {
-        width: 540,
-        height: 1140,
-        config: lockscreenWallpaper,
-        timings,
-        nextPrayerKey: nextPrayer?.key ?? null,
-        wisdom: currentWisdom,
-        hijriLabel: hijriFullLabel,
-        gregorianLabel: shortGregLabel,
-        locationName,
-        ramadhanBadgeText,
-        clockStr: compactClockStr,
-        customPhotoDataUrl: customLockscreenPhoto || undefined,
-        includeSimulatedClock: simulateSystemClock,
-      }).then(() => {
-        if (cancelled) return;
-      });
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      const drawFrame = (animTimeSec: number) => {
+        void renderLockscreenWallpaperCanvas(canvas, {
+          width: 540,
+          height: 1140,
+          config: lockscreenWallpaper,
+          timings,
+          nextPrayerKey: nextPrayer?.key ?? null,
+          wisdom: currentWisdom,
+          hijriLabel: hijriFullLabel,
+          gregorianLabel: shortGregLabel,
+          locationName,
+          ramadhanBadgeText,
+          clockStr: compactClockStr,
+          customPhotoDataUrl: customLockscreenPhoto || undefined,
+          customPhotoImg: customImgCacheRef.current,
+          includeSimulatedClock: simulateSystemClock,
+          animTimeSec,
+        });
+      };
+
+      drawFrame(reducedMotion ? 0 : 0.01);
+      if (reducedMotion) return;
+
+      let rafId = 0;
+      let startMs = performance.now();
+      let lastDrawMs = 0;
+      const tick = (nowMs: number) => {
+        // Throttled ~24fps for smooth ambient animation without heating phone
+        if (nowMs - lastDrawMs >= 40) {
+          lastDrawMs = nowMs;
+          const elapsedSec = (nowMs - startMs) / 1000;
+          drawFrame(elapsedSec);
+        }
+        rafId = window.requestAnimationFrame(tick);
+      };
+      rafId = window.requestAnimationFrame(tick);
       return () => {
-        cancelled = true;
+        window.cancelAnimationFrame(rafId);
       };
     }, [
       widgetModalOpen,
@@ -296,6 +340,30 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
       customLockscreenPhoto,
       simulateSystemClock,
     ]);
+
+    useEffect(() => {
+      if (applyingState !== 'applying') return;
+      if (wallpaperStatus?.status === 'applied' || wallpaperStatus?.status === 'restored') {
+        setApplyingState('done');
+        const id = window.setTimeout(() => setApplyingState('idle'), 2200);
+        return () => window.clearTimeout(id);
+      }
+      if (wallpaperStatus?.status === 'blocked' || wallpaperStatus?.status === 'error') {
+        setApplyingState('idle');
+      }
+    }, [applyingState, wallpaperStatus?.appliedAt, wallpaperStatus?.status]);
+
+    const formatAppliedTime = (ms: number) => {
+      if (!ms || ms <= 0) return 'Belum pernah';
+      try {
+        return new Date(ms).toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      } catch {
+        return '';
+      }
+    };
 
     const handleDownloadWallpaperPng = async () => {
       setDownloadingWallpaper(true);
@@ -781,15 +849,26 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         </div>
 
         {/* Home Screen Widget Suite & Lockscreen Wallpaper Studio Modal */}
+        <AnimatePresence>
         {widgetModalOpen && (
-          <div
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          <motion.div
+            key="studio-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Studio Widget & Wallpaper Layar Kunci"
             onClick={() => setWidgetModalOpen(false)}
           >
-            <div
+            <motion.div
+              key="studio-sheet"
+              initial={{ opacity: 0, y: 36, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 32, scale: 0.98 }}
+              transition={{ type: 'spring', damping: 28, stiffness: 320 }}
               className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
@@ -798,11 +877,18 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
               </div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  {studioTab === 'wallpaper' ? (
-                    <Wallpaper className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  ) : (
-                    <LayoutGrid className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  )}
+                  <motion.div
+                    key={studioTab}
+                    initial={{ rotate: -12, scale: 0.85, opacity: 0 }}
+                    animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                  >
+                    {studioTab === 'wallpaper' ? (
+                      <Wallpaper className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <LayoutGrid className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    )}
+                  </motion.div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                     {studioTab === 'wallpaper'
                       ? 'Wallpaper Layar Kunci Otomatis'
@@ -813,42 +899,64 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   type="button"
                   onClick={() => setWidgetModalOpen(false)}
                   aria-label="Tutup studio widget"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Studio Mode Tabs */}
+              {/* Studio Mode Tabs with sliding indicator */}
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setStudioTab('widgets')}
-                  className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`relative min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                     studioTab === 'widgets'
-                      ? 'bg-emerald-600 text-white'
+                      ? 'text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>Widget Layar Utama</span>
+                  {studioTab === 'widgets' && (
+                    <motion.span
+                      layoutId="studio-tab-active"
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-emerald-600 shadow-xs"
+                    />
+                  )}
+                  <LayoutGrid className="w-3.5 h-3.5 relative z-10" />
+                  <span className="relative z-10">Widget Layar Utama</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setStudioTab('wallpaper')}
-                  className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`relative min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                     studioTab === 'wallpaper'
-                      ? 'bg-emerald-600 text-white'
+                      ? 'text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  <Wallpaper className="w-3.5 h-3.5" />
-                  <span>Wallpaper Layar Kunci</span>
+                  {studioTab === 'wallpaper' && (
+                    <motion.span
+                      layoutId="studio-tab-active"
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-emerald-600 shadow-xs"
+                    />
+                  )}
+                  <Wallpaper className="w-3.5 h-3.5 relative z-10" />
+                  <span className="relative z-10">Wallpaper Layar Kunci</span>
                 </button>
               </div>
 
+              <AnimatePresence mode="wait">
               {studioTab === 'widgets' ? (
-                <>
+                <motion.div
+                  key="studio-widgets-tab"
+                  initial={{ opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 12 }}
+                  transition={{ duration: 0.18 }}
+                  className="space-y-4"
+                >
                   {/* 7-Preset Selector Grid */}
                   <div className="space-y-2.5">
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
@@ -1357,20 +1465,39 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       </span>
                     </button>
                   </div>
-                </>
+                </motion.div>
               ) : (
                 /* Lockscreen Wallpaper Studio */
-                <div className="space-y-4">
-                  {/* Live 9:19 Phone Lockscreen Canvas Preview */}
-                  <div className="flex flex-col items-center gap-2">
-                    <div className="w-[215px] sm:w-[235px] aspect-[9/19] rounded-[28px] border-[3px] border-slate-800 dark:border-slate-700 bg-slate-950 overflow-hidden shadow-2xl">
-                      <canvas
-                        ref={wallpaperCanvasRef}
-                        width={540}
-                        height={1140}
-                        className="w-full h-full object-cover block"
-                      />
-                    </div>
+                <motion.div
+                  key="studio-wallpaper-tab"
+                  initial={{ opacity: 0, x: 12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -12 }}
+                  transition={{ duration: 0.2 }}
+                  className="space-y-4"
+                >
+                  {/* Animated 9:19 Phone Lockscreen Canvas Preview */}
+                  <div className="flex flex-col items-center gap-2.5">
+                    <motion.div
+                      key={`${lockscreenWallpaper.scene}-${customLockscreenPhoto ? 'custom' : 'scene'}`}
+                      initial={{ scale: 0.96, opacity: 0.8 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ type: 'spring', stiffness: 340, damping: 24 }}
+                      className="relative p-[3px] rounded-[31px] bg-gradient-to-b from-emerald-400/55 via-slate-700 to-amber-300/40 shadow-[0_18px_45px_-12px_rgba(16,185,129,0.42)]"
+                    >
+                      <div className="w-[215px] sm:w-[235px] aspect-[9/19] rounded-[28px] border-[2px] border-slate-900 bg-slate-950 overflow-hidden relative">
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-2.5 left-1/2 -translate-x-1/2 w-16 h-4 rounded-full bg-black/80 z-10 pointer-events-none"
+                        />
+                        <canvas
+                          ref={wallpaperCanvasRef}
+                          width={540}
+                          height={1140}
+                          className="w-full h-full object-cover block"
+                        />
+                      </div>
+                    </motion.div>
                     <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1382,23 +1509,123 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     </label>
                   </div>
 
-                  {/* Auto Apply Lockscreen Switch (Android APK) */}
-                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 cursor-pointer">
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        Wallpaper Layar Kunci Otomatis
+                  {/* Real Android Status & Drift Auto-Restore Banner */}
+                  {inApk && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`rounded-xl border p-3 flex items-start gap-2.5 text-xs ${
+                        wallpaperStatus?.status === 'blocked' || wallpaperStatus?.status === 'error'
+                          ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200'
+                          : wallpaperStatus?.status === 'applied' || wallpaperStatus?.status === 'restored'
+                            ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {wallpaperStatus?.status === 'blocked' || wallpaperStatus?.status === 'error' ? (
+                        <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-bold flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {wallpaperStatus?.status === 'restored'
+                              ? 'Dipulihkan Otomatis'
+                              : wallpaperStatus?.status === 'applied'
+                                ? 'Terpasang & Terlindungi'
+                                : wallpaperStatus?.status === 'blocked'
+                                  ? 'Dibatasi Sistem/OEM'
+                                  : wallpaperStatus?.status === 'error'
+                                    ? 'Gagal Memasang Wallpaper'
+                                    : 'Siap Dipasang'}
+                          </span>
+                          {wallpaperStatus && wallpaperStatus.appliedAt > 0 && (
+                            <span className="font-medium opacity-80">
+                              · {formatAppliedTime(wallpaperStatus.appliedAt)}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] opacity-85 leading-snug">
+                          {wallpaperStatus?.error
+                            ? wallpaperStatus.error
+                            : wallpaperStatus && wallpaperStatus.restoreCount > 0
+                              ? `Terdeteksi terhapus oleh sistem dan dipulihkan otomatis (${wallpaperStatus.restoreCount}x).`
+                              : 'Cadangan wallpaper tersimpan lokal agar cepat pulih bila terhapus sistem.'}
+                        </p>
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                        Perbarui wallpaper Lock Screen saat pergantian sholat &amp; ayat (APK Android)
+                    </motion.div>
+                  )}
+
+                  {/* Auto Apply & Auto Restore Switches */}
+                  <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 p-3.5 space-y-3">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          Wallpaper Layar Kunci Otomatis
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                          Perbarui saat pergantian sholat, ayat &amp; setelah HP dinyalakan ulang
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.enabled}
+                        onChange={(e) => onUpdateLockscreenWallpaper({ enabled: e.target.checked })}
+                        className="w-5 h-5 accent-emerald-600 shrink-0"
+                      />
+                    </label>
+
+                    <div className="pt-2.5 border-t border-emerald-200/70 dark:border-emerald-800/50 space-y-2.5">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer text-xs text-slate-800 dark:text-slate-200">
+                        <div className="min-w-0">
+                          <span className="font-semibold">Otomatis Pulihkan Jika Hilang Sendiri</span>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                            Cek &amp; pasang ulang otomatis bila One UI / MIUI / ColorOS mereset layar kunci
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={lockscreenWallpaper.autoRestore !== false}
+                          onChange={(e) =>
+                            onUpdateLockscreenWallpaper({ autoRestore: e.target.checked })
+                          }
+                          className="w-4 h-4 accent-emerald-600 shrink-0"
+                        />
+                      </label>
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Target Pemasangan (solusi jika sering hilang di HP tertentu):
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(
+                            [
+                              { id: 'lock' as LockscreenWallpaperTarget, label: 'Layar Kunci Saja' },
+                              { id: 'both' as LockscreenWallpaperTarget, label: 'Kunci + Beranda' },
+                            ] as const
+                          ).map((opt) => {
+                            const active = (lockscreenWallpaper.applyTarget || 'lock') === opt.id;
+                            return (
+                              <motion.button
+                                key={opt.id}
+                                whileTap={{ scale: 0.97 }}
+                                type="button"
+                                onClick={() => onUpdateLockscreenWallpaper({ applyTarget: opt.id })}
+                                className={`min-h-[36px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                                  active
+                                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {opt.label}
+                              </motion.button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={lockscreenWallpaper.enabled}
-                      onChange={(e) => onUpdateLockscreenWallpaper({ enabled: e.target.checked })}
-                      className="w-5 h-5 accent-emerald-600 shrink-0"
-                    />
-                  </label>
+                  </div>
 
                   {/* Quick Lockscreen Presets */}
                   <div className="space-y-1.5">
@@ -1707,20 +1934,47 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   {/* Apply / Download Buttons */}
                   <div className="flex flex-col sm:flex-row gap-2">
                     {inApk && (
-                      <button
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
                         type="button"
-                        onClick={onApplyLockscreenWallpaperNow}
-                        className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                        disabled={applyingState === 'applying'}
+                        onClick={() => {
+                          setApplyingState('applying');
+                          onApplyLockscreenWallpaperNow();
+                          window.setTimeout(() => {
+                            setApplyingState((prev) => (prev === 'applying' ? 'idle' : prev));
+                          }, 5000);
+                        }}
+                        className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-80 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                       >
-                        <Smartphone className="w-4 h-4" />
-                        <span>Pasang ke Layar Kunci</span>
-                      </button>
+                        {applyingState === 'applying' ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Memasang Wallpaper...</span>
+                          </>
+                        ) : applyingState === 'done' ? (
+                          <>
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Berhasil Terpasang!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Smartphone className="w-4 h-4" />
+                            <span>
+                              {lockscreenWallpaper.applyTarget === 'both'
+                                ? 'Pasang Kunci + Beranda'
+                                : 'Pasang ke Layar Kunci'}
+                            </span>
+                          </>
+                        )}
+                      </motion.button>
                     )}
-                    <button
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
                       type="button"
                       disabled={downloadingWallpaper}
                       onClick={() => void handleDownloadWallpaperPng()}
-                      className={`flex-1 min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${
+                      className={`flex-1 min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
                         inApk
                           ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
                           : 'bg-emerald-600 hover:bg-emerald-700 text-white'
@@ -1730,17 +1984,19 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       <span>
                         {downloadingWallpaper ? 'Membuat Gambar...' : 'Unduh Wallpaper (PNG)'}
                       </span>
-                    </button>
+                    </motion.button>
                   </div>
 
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    File PNG diunduh tanpa jam simulasi agar pas langsung dengan jam bawaan layar kunci HP Anda. Di APK Android, wallpaper dapat diperbarui otomatis setiap berganti waktu sholat.
+                    File PNG diunduh tanpa jam simulasi agar pas langsung dengan jam bawaan layar kunci HP Anda. Bila layar kunci sering kembali bawaan di Xiaomi/Samsung/OPPO, pilih opsi <strong>Kunci + Beranda</strong> di atas.
                   </p>
-                </div>
+                </motion.div>
               )}
-            </div>
-          </div>
+              </AnimatePresence>
+            </motion.div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         {/* Monthly Ibadah Consistency Report Modal */}
         {monthlyModalOpen && monthlyStats && (

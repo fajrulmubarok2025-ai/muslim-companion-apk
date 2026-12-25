@@ -20,7 +20,10 @@ export interface RenderLockscreenWallpaperOptions {
   ramadhanBadgeText?: string;
   clockStr: string;
   customPhotoDataUrl?: string;
+  customPhotoImg?: HTMLImageElement | null;
   includeSimulatedClock?: boolean;
+  /** Optional animation time in seconds for smooth live preview rendering. */
+  animTimeSec?: number;
 }
 
 export function resolveEffectiveScene(
@@ -79,13 +82,42 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function drawEightPointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  rotationRad = 0
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (rotationRad !== 0) ctx.rotate(rotationRad);
+  ctx.strokeRect(-radius, -radius, radius * 2, radius * 2);
+  ctx.rotate(Math.PI / 4);
+  ctx.strokeRect(-radius, -radius, radius * 2, radius * 2);
+  ctx.restore();
+}
+
 function drawCleanCrescent(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   radius: number,
-  color: string
+  color: string,
+  haloRgb: string,
+  pulse = 1
 ): void {
+  // Soft radiant halo behind crescent
+  const haloR = radius * 3.5 * pulse;
+  const halo = ctx.createRadialGradient(cx, cy, radius * 0.25, cx, cy, haloR);
+  halo.addColorStop(0, `rgba(${haloRgb}, ${(0.38 * pulse).toFixed(3)})`);
+  halo.addColorStop(0.45, `rgba(${haloRgb}, 0.12)`);
+  halo.addColorStop(1, `rgba(${haloRgb}, 0)`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+  ctx.fill();
+
   const size = Math.ceil(radius * 3);
   const off = document.createElement('canvas');
   off.width = size;
@@ -107,72 +139,102 @@ function drawCleanCrescent(
   ctx.drawImage(off, cx - mid, cy - mid);
 }
 
-function drawLanterns(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+function drawLanterns(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number
+): void {
   const specs = [
-    { x: w * 0.14, len: h * 0.13, size: w * 0.022 },
-    { x: w * 0.25, len: h * 0.08, size: w * 0.017 },
-    { x: w * 0.83, len: h * 0.15, size: w * 0.024 },
+    { x: w * 0.13, len: h * 0.13, size: w * 0.023, phase: 0, speed: 1.05 },
+    { x: w * 0.24, len: h * 0.085, size: w * 0.017, phase: 1.8, speed: 1.25 },
+    { x: w * 0.84, len: h * 0.145, size: w * 0.025, phase: 3.1, speed: 0.92 },
   ];
   ctx.save();
   for (const s of specs) {
+    const swayAngle = t > 0 ? Math.sin(t * s.speed + s.phase) * 0.042 : 0;
+    const glowPulse = t > 0 ? 0.92 + Math.sin(t * 2.1 + s.phase) * 0.14 : 1;
+
+    ctx.save();
+    ctx.translate(s.x, 0);
+    ctx.rotate(swayAngle);
+
     // Cord
-    ctx.strokeStyle = 'rgba(253, 230, 138, 0.52)';
+    ctx.strokeStyle = 'rgba(253, 230, 138, 0.58)';
     ctx.lineWidth = Math.max(1.5, w * 0.0022);
     ctx.beginPath();
-    ctx.moveTo(s.x, 0);
-    ctx.lineTo(s.x, s.len);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, s.len);
     ctx.stroke();
 
     // Soft halo
+    const glowR = s.size * 4.8 * glowPulse;
     const glow = ctx.createRadialGradient(
-      s.x,
+      0,
       s.len + s.size * 1.15,
       s.size * 0.2,
-      s.x,
+      0,
       s.len + s.size * 1.15,
-      s.size * 4.2
+      glowR
     );
-    glow.addColorStop(0, 'rgba(253, 224, 71, 0.36)');
-    glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.12)');
+    glow.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
+    glow.addColorStop(0.48, 'rgba(245, 158, 11, 0.15)');
     glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(s.x, s.len + s.size * 1.15, s.size * 4.2, 0, Math.PI * 2);
+    ctx.arc(0, s.len + s.size * 1.15, glowR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Lantern cap & body
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.92)';
-    drawRoundedRectPath(ctx, s.x - s.size * 0.62, s.len, s.size * 1.24, s.size * 0.38, s.size * 0.15);
+    // Cap
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.95)';
+    drawRoundedRectPath(ctx, -s.size * 0.62, s.len, s.size * 1.24, s.size * 0.36, s.size * 0.16);
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(254, 240, 138, 0.88)';
+    // Body
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.9)';
     ctx.beginPath();
-    ctx.moveTo(s.x - s.size * 0.72, s.len + s.size * 0.42);
-    ctx.lineTo(s.x + s.size * 0.72, s.len + s.size * 0.42);
-    ctx.lineTo(s.x + s.size * 0.5, s.len + s.size * 1.9);
-    ctx.lineTo(s.x - s.size * 0.5, s.len + s.size * 1.9);
+    ctx.moveTo(-s.size * 0.72, s.len + s.size * 0.4);
+    ctx.lineTo(s.size * 0.72, s.len + s.size * 0.4);
+    ctx.lineTo(s.size * 0.5, s.len + s.size * 1.88);
+    ctx.lineTo(-s.size * 0.5, s.len + s.size * 1.88);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(180, 83, 9, 0.7)';
-    ctx.fillRect(s.x - s.size * 0.58, s.len + s.size * 1.9, s.size * 1.16, s.size * 0.2);
+    // Warm flame core
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.beginPath();
+    ctx.arc(0, s.len + s.size * 1.12, s.size * 0.28 * glowPulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Base
+    ctx.fillStyle = 'rgba(180, 83, 9, 0.78)';
+    ctx.fillRect(-s.size * 0.6, s.len + s.size * 1.88, s.size * 1.2, s.size * 0.22);
+
+    ctx.restore();
   }
   ctx.restore();
 }
 
-function drawOledGeometry(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+function drawOledGeometry(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number
+): void {
   ctx.save();
-  ctx.strokeStyle = 'rgba(52, 211, 153, 0.12)';
-  ctx.lineWidth = Math.max(1.5, w * 0.0025);
 
-  // Subtle pointed Islamic arch frame
-  const archW = w * 0.78;
+  // Outer & inner pointed Islamic mihrab arches
+  const archW = w * 0.80;
   const left = (w - archW) / 2;
   const right = left + archW;
   const baseY = h * 0.94;
-  const shoulderY = h * 0.42;
-  const apexY = h * 0.30;
+  const shoulderY = h * 0.40;
+  const apexY = h * 0.27;
 
+  const breath = t > 0 ? 0.9 + Math.sin(t * 1.1) * 0.1 : 1;
+
+  ctx.strokeStyle = `rgba(52, 211, 153, ${(0.18 * breath).toFixed(3)})`;
+  ctx.lineWidth = Math.max(1.6, w * 0.0026);
   ctx.beginPath();
   ctx.moveTo(left, baseY);
   ctx.lineTo(left, shoulderY);
@@ -181,17 +243,60 @@ function drawOledGeometry(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.lineTo(right, baseY);
   ctx.stroke();
 
-  // Tiny centered eight-point geometric star near apex
-  const sy = h * 0.36;
-  const sr = w * 0.022;
-  ctx.strokeStyle = 'rgba(253, 230, 138, 0.22)';
-  ctx.save();
-  ctx.translate(w / 2, sy);
-  ctx.strokeRect(-sr, -sr, sr * 2, sr * 2);
-  ctx.rotate(Math.PI / 4);
-  ctx.strokeRect(-sr, -sr, sr * 2, sr * 2);
-  ctx.restore();
+  const inset = w * 0.03;
+  ctx.strokeStyle = `rgba(253, 230, 138, ${(0.11 * breath).toFixed(3)})`;
+  ctx.lineWidth = Math.max(1, w * 0.0016);
+  ctx.beginPath();
+  ctx.moveTo(left + inset, baseY);
+  ctx.lineTo(left + inset, shoulderY + inset * 0.6);
+  ctx.quadraticCurveTo(left + inset, apexY + inset + (shoulderY - apexY) * 0.2, w / 2, apexY + inset);
+  ctx.quadraticCurveTo(right - inset, apexY + inset + (shoulderY - apexY) * 0.2, right - inset, shoulderY + inset * 0.6);
+  ctx.lineTo(right - inset, baseY);
+  ctx.stroke();
 
+  // Subtle crest glow & slowly rotating 8-point star
+  const sy = h * 0.34;
+  const glow = ctx.createRadialGradient(w / 2, sy, 0, w / 2, sy, w * 0.16 * breath);
+  glow.addColorStop(0, 'rgba(16, 185, 129, 0.16)');
+  glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(w / 2, sy, w * 0.16 * breath, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(253, 230, 138, 0.34)';
+  ctx.lineWidth = Math.max(1.5, w * 0.0024);
+  drawEightPointStar(ctx, w / 2, sy, w * 0.025, t > 0 ? t * 0.12 : 0);
+
+  ctx.restore();
+}
+
+function drawFloatingMotes(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number,
+  rgb: string
+): void {
+  if (t <= 0) return;
+  const motes = [
+    { x: 0.18, y: 0.56, r: 0.0032, spd: 0.018, ph: 0.4 },
+    { x: 0.33, y: 0.48, r: 0.0026, spd: 0.013, ph: 1.7 },
+    { x: 0.52, y: 0.58, r: 0.0030, spd: 0.020, ph: 2.9 },
+    { x: 0.72, y: 0.49, r: 0.0024, spd: 0.015, ph: 4.1 },
+    { x: 0.85, y: 0.55, r: 0.0028, spd: 0.012, ph: 5.3 },
+    { x: 0.25, y: 0.38, r: 0.0022, spd: 0.010, ph: 3.6 },
+  ];
+  ctx.save();
+  for (const m of motes) {
+    const yy = ((m.y - t * m.spd) % 0.55 + 0.55) % 0.55 + 0.08;
+    const xx = m.x + Math.sin(t * 0.9 + m.ph) * 0.018;
+    const alpha = 0.22 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.8 + m.ph));
+    ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(w * xx, h * yy, w * m.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -199,28 +304,57 @@ function drawMosqueSilhouette(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  effectiveScene: Exclude<LockscreenWallpaperScene, 'auto' | 'oled'>
+  effectiveScene: Exclude<LockscreenWallpaperScene, 'auto' | 'oled'>,
+  t: number
 ): void {
-  const baseColor =
-    effectiveScene === 'night'
-      ? '#050b16'
-      : effectiveScene === 'ramadhan'
-        ? '#0a081c'
-        : effectiveScene === 'emerald'
-          ? '#03201b'
-          : effectiveScene === 'dawn'
-            ? '#0c162a'
-            : '#0e131f';
-
-  const horizonY = h * 0.62;
+  const horizonY = h * 0.61;
   ctx.save();
-  ctx.fillStyle = baseColor;
 
+  // Distant misty hills layer
+  ctx.fillStyle =
+    effectiveScene === 'night'
+      ? 'rgba(12, 24, 52, 0.48)'
+      : effectiveScene === 'ramadhan'
+        ? 'rgba(28, 16, 62, 0.48)'
+        : effectiveScene === 'emerald'
+          ? 'rgba(6, 62, 52, 0.46)'
+          : effectiveScene === 'dawn'
+            ? 'rgba(36, 44, 74, 0.46)'
+            : 'rgba(42, 34, 56, 0.46)';
   ctx.beginPath();
   ctx.moveTo(0, h);
-  ctx.lineTo(0, horizonY + h * 0.045);
+  ctx.lineTo(0, horizonY + h * 0.01);
+  ctx.quadraticCurveTo(w * 0.22, horizonY - h * 0.06, w * 0.48, horizonY + h * 0.005);
+  ctx.quadraticCurveTo(w * 0.78, horizonY - h * 0.07, w, horizonY + h * 0.015);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Atmospheric horizon mist band
+  const mist = ctx.createLinearGradient(0, horizonY - h * 0.05, 0, horizonY + h * 0.08);
+  mist.addColorStop(0, 'rgba(255, 248, 224, 0)');
+  mist.addColorStop(0.5, 'rgba(255, 248, 224, 0.14)');
+  mist.addColorStop(1, 'rgba(255, 248, 224, 0)');
+  ctx.fillStyle = mist;
+  ctx.fillRect(0, horizonY - h * 0.05, w, h * 0.13);
+
+  const baseColor =
+    effectiveScene === 'night'
+      ? '#040a15'
+      : effectiveScene === 'ramadhan'
+        ? '#09061b'
+        : effectiveScene === 'emerald'
+          ? '#031c18'
+          : effectiveScene === 'dawn'
+            ? '#0b1427'
+            : '#0d121e';
+
+  ctx.fillStyle = baseColor;
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(0, horizonY + h * 0.044);
   ctx.lineTo(w * 0.09, horizonY + h * 0.032);
-  ctx.lineTo(w * 0.16, horizonY + h * 0.052);
+  ctx.lineTo(w * 0.16, horizonY + h * 0.05);
   ctx.lineTo(w * 0.24, horizonY + h * 0.025);
   ctx.lineTo(w * 0.34, horizonY + h * 0.015);
   ctx.lineTo(w * 0.66, horizonY + h * 0.015);
@@ -231,15 +365,17 @@ function drawMosqueSilhouette(
   ctx.closePath();
   ctx.fill();
 
-  const cx = w * 0.44;
-  const domeR = w * 0.165;
+  // Main Dome
+  const cx = w * 0.45;
+  const domeR = w * 0.168;
   ctx.beginPath();
   ctx.arc(cx, horizonY + h * 0.015, domeR, Math.PI, 0, false);
-  ctx.quadraticCurveTo(cx + domeR * 0.65, horizonY - domeR * 0.9, cx, horizonY - domeR * 1.15);
-  ctx.quadraticCurveTo(cx - domeR * 0.65, horizonY - domeR * 0.9, cx - domeR, horizonY + h * 0.015);
+  ctx.quadraticCurveTo(cx + domeR * 0.65, horizonY - domeR * 0.92, cx, horizonY - domeR * 1.18);
+  ctx.quadraticCurveTo(cx - domeR * 0.65, horizonY - domeR * 0.92, cx - domeR, horizonY + h * 0.015);
   ctx.closePath();
   ctx.fill();
 
+  // Secondary dome
   const lx = w * 0.25;
   const lR = w * 0.075;
   ctx.beginPath();
@@ -247,9 +383,10 @@ function drawMosqueSilhouette(
   ctx.closePath();
   ctx.fill();
 
-  const mx = w * 0.635;
-  const mw = w * 0.034;
-  const mTop = horizonY - h * 0.22;
+  // Right minaret
+  const mx = w * 0.655;
+  const mw = w * 0.032;
+  const mTop = horizonY - h * 0.225;
   ctx.beginPath();
   ctx.moveTo(mx - mw * 0.75, horizonY + h * 0.02);
   ctx.lineTo(mx - mw * 0.5, mTop + h * 0.045);
@@ -258,29 +395,68 @@ function drawMosqueSilhouette(
   ctx.lineTo(mx + mw * 0.75, horizonY + h * 0.02);
   ctx.closePath();
   ctx.fill();
+  ctx.fillRect(mx - mw * 0.88, mTop + h * 0.068, mw * 1.76, h * 0.008);
 
-  ctx.fillRect(mx - mw * 0.85, mTop + h * 0.068, mw * 1.7, h * 0.008);
-  ctx.fillRect(mx - 2, mTop - h * 0.018, 4, h * 0.02);
-
+  // Left minaret
+  const mx2 = w * 0.165;
+  const mw2 = w * 0.024;
+  const mTop2 = horizonY - h * 0.16;
   ctx.beginPath();
-  ctx.arc(cx, horizonY - domeR * 1.24, w * 0.012, 0, Math.PI * 2);
+  ctx.moveTo(mx2 - mw2 * 0.72, horizonY + h * 0.045);
+  ctx.lineTo(mx2 - mw2 * 0.48, mTop2 + h * 0.036);
+  ctx.lineTo(mx2, mTop2);
+  ctx.lineTo(mx2 + mw2 * 0.48, mTop2 + h * 0.036);
+  ctx.lineTo(mx2 + mw2 * 0.72, horizonY + h * 0.045);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(mx2 - mw2 * 0.86, mTop2 + h * 0.052, mw2 * 1.72, h * 0.006);
+
+  // Golden finials
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.84)';
+  ctx.fillRect(cx - 1.5, horizonY - domeR * 1.3, 3, domeR * 0.16);
+  ctx.beginPath();
+  ctx.arc(cx, horizonY - domeR * 1.32, w * 0.0085, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(mx - 1.5, mTop - h * 0.018, 3, h * 0.02);
+  ctx.fillRect(mx2 - 1, mTop2 - h * 0.014, 2, h * 0.016);
+
+  // Warm illuminated arched mosque windows (with gentle flicker during live preview)
+  const winGlow = t > 0 ? 0.65 + 0.18 * Math.sin(t * 2.2) : 0.7;
+  ctx.fillStyle = `rgba(253, 224, 125, ${winGlow.toFixed(3)})`;
+  for (const wxFrac of [0.36, 0.405, 0.45, 0.495, 0.54]) {
+    const wx = w * wxFrac;
+    const wy = horizonY + h * 0.034;
+    const ww = w * 0.015;
+    const wh = h * 0.018;
+    drawRoundedRectPath(ctx, wx - ww / 2, wy, ww, wh, ww / 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(mx, mTop + h * 0.06, w * 0.0045, 0, Math.PI * 2);
+  ctx.arc(mx2, mTop2 + h * 0.045, w * 0.0038, 0, Math.PI * 2);
   ctx.fill();
 
+  // Soaring silhouette birds with subtle glide in live preview
   ctx.strokeStyle = baseColor;
-  ctx.lineWidth = Math.max(2, w * 0.003);
+  ctx.lineWidth = Math.max(2, w * 0.0028);
   ctx.lineCap = 'round';
   const birds = [
-    { x: w * 0.16, y: h * 0.44, s: w * 0.014 },
-    { x: w * 0.22, y: h * 0.40, s: w * 0.012 },
-    { x: w * 0.28, y: h * 0.43, s: w * 0.011 },
-    { x: w * 0.51, y: h * 0.37, s: w * 0.013 },
-    { x: w * 0.74, y: h * 0.42, s: w * 0.011 },
+    { x: 0.16, y: 0.44, s: 0.014, ph: 0 },
+    { x: 0.22, y: 0.40, s: 0.012, ph: 1.2 },
+    { x: 0.28, y: 0.43, s: 0.011, ph: 2.4 },
+    { x: 0.52, y: 0.37, s: 0.013, ph: 0.7 },
+    { x: 0.76, y: 0.42, s: 0.011, ph: 3.1 },
   ];
   for (const b of birds) {
+    const driftX = t > 0 ? Math.sin(t * 0.22 + b.ph) * 0.025 : 0;
+    const flap = t > 0 ? Math.sin(t * 3.8 + b.ph) * 0.18 : 0;
+    const bx = w * (b.x + driftX);
+    const by = h * b.y;
+    const bs = w * b.s;
     ctx.beginPath();
-    ctx.moveTo(b.x - b.s, b.y + b.s * 0.25);
-    ctx.quadraticCurveTo(b.x - b.s * 0.45, b.y - b.s * 0.35, b.x, b.y);
-    ctx.quadraticCurveTo(b.x + b.s * 0.45, b.y - b.s * 0.35, b.x + b.s, b.y + b.s * 0.25);
+    ctx.moveTo(bx - bs, by + bs * (0.25 + flap));
+    ctx.quadraticCurveTo(bx - bs * 0.45, by - bs * (0.35 - flap * 0.5), bx, by);
+    ctx.quadraticCurveTo(bx + bs * 0.45, by - bs * (0.35 - flap * 0.5), bx + bs, by + bs * (0.25 + flap));
     ctx.stroke();
   }
   ctx.restore();
@@ -292,17 +468,25 @@ export async function renderLockscreenWallpaperCanvas(
 ): Promise<void> {
   const w = opts.width || 1080;
   const h = opts.height || 2340;
-  canvas.width = w;
-  canvas.height = h;
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  const tSec = opts.animTimeSec || 0;
   const scene = resolveEffectiveScene(opts.config.scene);
   const layoutLeft = opts.config.layoutStyle === 'left';
   ctx.clearRect(0, 0, w, h);
 
   let drewCustomPhoto = false;
-  if (opts.customPhotoDataUrl) {
+  if (opts.customPhotoImg && opts.customPhotoImg.complete && opts.customPhotoImg.naturalWidth > 0) {
+    const img = opts.customPhotoImg;
+    const scale = Math.max(w / img.width, h / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    drewCustomPhoto = true;
+  } else if (opts.customPhotoDataUrl) {
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
@@ -324,85 +508,140 @@ export async function renderLockscreenWallpaperCanvas(
     if (scene === 'oled') {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, w, h);
-      drawOledGeometry(ctx, w, h);
+      drawOledGeometry(ctx, w, h, tSec);
+      drawFloatingMotes(ctx, w, h, tSec, '110, 231, 183');
     } else {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       if (scene === 'sunset') {
-        grad.addColorStop(0, '#5a6fa8');
-        grad.addColorStop(0.28, '#9b7b9e');
-        grad.addColorStop(0.46, '#ef8d54');
-        grad.addColorStop(0.62, '#f4b56a');
-        grad.addColorStop(0.75, '#1e2432');
-        grad.addColorStop(1, '#090d16');
+        grad.addColorStop(0, '#3e4f88');
+        grad.addColorStop(0.26, '#8a5b8d');
+        grad.addColorStop(0.46, '#e87a4e');
+        grad.addColorStop(0.60, '#f5bc73');
+        grad.addColorStop(0.74, '#1b2133');
+        grad.addColorStop(1, '#070b14');
       } else if (scene === 'dawn') {
-        grad.addColorStop(0, '#0f1c3f');
-        grad.addColorStop(0.32, '#2d4776');
-        grad.addColorStop(0.55, '#c97b84');
-        grad.addColorStop(0.68, '#f0b885');
-        grad.addColorStop(1, '#0b1120');
+        grad.addColorStop(0, '#0c1638');
+        grad.addColorStop(0.30, '#284378');
+        grad.addColorStop(0.54, '#be6e82');
+        grad.addColorStop(0.66, '#f3c292');
+        grad.addColorStop(1, '#090f1e');
       } else if (scene === 'emerald') {
-        grad.addColorStop(0, '#0f4c43');
-        grad.addColorStop(0.38, '#13796a');
-        grad.addColorStop(0.60, '#2ea48f');
-        grad.addColorStop(0.76, '#092e28');
-        grad.addColorStop(1, '#041412');
+        grad.addColorStop(0, '#0b3e37');
+        grad.addColorStop(0.36, '#116f61');
+        grad.addColorStop(0.58, '#2ba58e');
+        grad.addColorStop(0.76, '#082923');
+        grad.addColorStop(1, '#031210');
       } else if (scene === 'ramadhan') {
-        grad.addColorStop(0, '#0f0c29');
-        grad.addColorStop(0.36, '#1e1b4b');
-        grad.addColorStop(0.58, '#4c1d95');
-        grad.addColorStop(0.72, '#1e1b3a');
-        grad.addColorStop(1, '#070614');
+        grad.addColorStop(0, '#0b0824');
+        grad.addColorStop(0.34, '#1e1a52');
+        grad.addColorStop(0.56, '#54219f');
+        grad.addColorStop(0.72, '#1d183b');
+        grad.addColorStop(1, '#060512');
       } else {
-        grad.addColorStop(0, '#050b1a');
-        grad.addColorStop(0.38, '#0d1b3a');
-        grad.addColorStop(0.60, '#1c335e');
-        grad.addColorStop(0.78, '#0b1428');
-        grad.addColorStop(1, '#040812');
+        grad.addColorStop(0, '#040917');
+        grad.addColorStop(0.36, '#0c1b3e');
+        grad.addColorStop(0.58, '#1d396a');
+        grad.addColorStop(0.76, '#091226');
+        grad.addColorStop(1, '#030711');
       }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
+      // Subtle Islamic 8-point crest watermark
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.lineWidth = Math.max(1.2, w * 0.002);
+      drawEightPointStar(ctx, w * 0.5, h * 0.34, w * 0.14, tSec > 0 ? tSec * 0.04 : 0);
+      ctx.restore();
+
+      const sunPulse = tSec > 0 ? 0.94 + Math.sin(tSec * 0.9) * 0.08 : 1;
       if (scene === 'sunset' || scene === 'dawn') {
-        const sunGrad = ctx.createRadialGradient(w * 0.56, h * 0.56, 0, w * 0.56, h * 0.56, w * 0.52);
-        sunGrad.addColorStop(0, 'rgba(255, 226, 158, 0.55)');
-        sunGrad.addColorStop(0.45, 'rgba(249, 148, 86, 0.25)');
+        const sunGrad = ctx.createRadialGradient(
+          w * 0.52,
+          h * 0.56,
+          0,
+          w * 0.52,
+          h * 0.56,
+          w * 0.58 * sunPulse
+        );
+        sunGrad.addColorStop(0, 'rgba(255, 232, 168, 0.62)');
+        sunGrad.addColorStop(0.44, 'rgba(249, 148, 86, 0.28)');
         sunGrad.addColorStop(1, 'rgba(249, 148, 86, 0)');
         ctx.fillStyle = sunGrad;
-        ctx.fillRect(0, h * 0.25, w, h * 0.5);
-      } else if (scene === 'night' || scene === 'ramadhan') {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-        const starSeeds = [
-          [0.12, 0.14], [0.28, 0.08], [0.46, 0.19], [0.71, 0.11], [0.85, 0.22],
-          [0.19, 0.29], [0.64, 0.28], [0.79, 0.34], [0.35, 0.35], [0.91, 0.14],
-          [0.52, 0.12], [0.08, 0.24], [0.74, 0.24],
+        ctx.fillRect(0, h * 0.22, w, h * 0.56);
+      } else if (scene === 'emerald') {
+        const aura = ctx.createRadialGradient(
+          w * 0.5,
+          h * 0.52,
+          0,
+          w * 0.5,
+          h * 0.52,
+          w * 0.56 * sunPulse
+        );
+        aura.addColorStop(0, 'rgba(110, 231, 183, 0.34)');
+        aura.addColorStop(0.5, 'rgba(16, 185, 129, 0.12)');
+        aura.addColorStop(1, 'rgba(16, 185, 129, 0)');
+        ctx.fillStyle = aura;
+        ctx.fillRect(0, h * 0.22, w, h * 0.56);
+      }
+
+      if (scene === 'night' || scene === 'ramadhan' || scene === 'dawn') {
+        const starSpecs: Array<[number, number, number, number]> = [
+          [0.11, 0.13, 0.0032, 0.2], [0.27, 0.08, 0.0024, 1.5],
+          [0.45, 0.17, 0.0036, 2.7], [0.70, 0.10, 0.0028, 3.8],
+          [0.86, 0.21, 0.0034, 0.9], [0.18, 0.28, 0.0026, 2.1],
+          [0.63, 0.27, 0.0022, 4.3], [0.79, 0.34, 0.0030, 5.1],
+          [0.35, 0.33, 0.0025, 1.1], [0.91, 0.13, 0.0024, 3.4],
+          [0.52, 0.11, 0.0029, 4.8], [0.08, 0.23, 0.0023, 2.4],
+          [0.74, 0.23, 0.0022, 0.5], [0.39, 0.24, 0.0020, 3.9],
+          [0.58, 0.36, 0.0026, 1.8], [0.15, 0.38, 0.0020, 5.6],
         ];
-        for (const [sx, sy] of starSeeds) {
+        for (const [sx, sy, sr, ph] of starSpecs) {
+          const twinkle = tSec > 0 ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(tSec * 2.1 + ph)) : 0.85;
+          const px = w * sx;
+          const py = h * sy;
+          const pr = w * sr * (0.85 + twinkle * 0.3);
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.24 * twinkle).toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(w * sx, h * sy, w * 0.0028, 0, Math.PI * 2);
+          ctx.arc(px, py, pr * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.92 * twinkle).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
           ctx.fill();
         }
         if (scene === 'ramadhan') {
-          drawLanterns(ctx, w, h);
-          drawCleanCrescent(ctx, w * 0.72, h * 0.24, w * 0.044, 'rgba(253, 224, 71, 0.94)');
-        } else {
-          drawCleanCrescent(ctx, w * 0.78, h * 0.22, w * 0.036, 'rgba(253, 230, 138, 0.92)');
+          drawLanterns(ctx, w, h, tSec);
+          drawCleanCrescent(ctx, w * 0.72, h * 0.23, w * 0.044, 'rgba(253, 224, 71, 0.96)', '253, 224, 71', sunPulse);
+        } else if (scene === 'night') {
+          drawCleanCrescent(ctx, w * 0.78, h * 0.21, w * 0.036, 'rgba(253, 230, 138, 0.94)', '253, 230, 138', sunPulse);
         }
       }
 
-      drawMosqueSilhouette(ctx, w, h, scene);
+      drawFloatingMotes(
+        ctx,
+        w,
+        h,
+        tSec,
+        scene === 'sunset' || scene === 'ramadhan' || scene === 'dawn'
+          ? '253, 230, 138'
+          : '167, 243, 208'
+      );
+
+      drawMosqueSilhouette(ctx, w, h, scene, tSec);
     }
   }
 
-  // Contrast scrim across lower half (lighter for pure OLED black)
+  // Contrast scrim across lower half
   if (scene !== 'oled' || drewCustomPhoto) {
-    const scrimAlpha = Math.min(0.85, Math.max(0.25, opts.config.overlayDim + 0.25));
-    const scrim = ctx.createLinearGradient(0, h * 0.46, 0, h);
-    scrim.addColorStop(0, 'rgba(5, 9, 18, 0)');
-    scrim.addColorStop(0.28, `rgba(5, 9, 18, ${(scrimAlpha * 0.55).toFixed(2)})`);
-    scrim.addColorStop(0.65, `rgba(5, 9, 18, ${(scrimAlpha * 0.92).toFixed(2)})`);
-    scrim.addColorStop(1, `rgba(4, 7, 15, ${Math.min(0.95, scrimAlpha + 0.18).toFixed(2)})`);
+    const scrimAlpha = Math.min(0.86, Math.max(0.24, opts.config.overlayDim + 0.24));
+    const scrim = ctx.createLinearGradient(0, h * 0.44, 0, h);
+    scrim.addColorStop(0, 'rgba(4, 8, 18, 0)');
+    scrim.addColorStop(0.30, `rgba(4, 8, 18, ${(scrimAlpha * 0.48).toFixed(2)})`);
+    scrim.addColorStop(0.68, `rgba(4, 8, 18, ${(scrimAlpha * 0.88).toFixed(2)})`);
+    scrim.addColorStop(1, `rgba(3, 6, 14, ${Math.min(0.96, scrimAlpha + 0.2).toFixed(2)})`);
     ctx.fillStyle = scrim;
-    ctx.fillRect(0, h * 0.46, w, h * 0.54);
+    ctx.fillRect(0, h * 0.44, w, h * 0.56);
   }
 
   // Optional simulated lockscreen clock for preview clarity
@@ -412,7 +651,7 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.font = `600 ${Math.round(w * 0.036)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillText(`☾ ${opts.hijriLabel}`, w * 0.08, h * 0.085);
 
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
     ctx.font = `700 ${Math.round(w * 0.21)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillText(opts.clockStr, w * 0.075, h * 0.195);
 
@@ -422,24 +661,25 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.restore();
   }
 
-  // Optional Ramadhan & Location/Hijri pills above content block
-  let cursorY = h * (opts.config.showWisdom ? 0.655 : 0.77);
+  // Bottom safe margin matching native Android lockscreen
+  const bottomSafeY = h * 0.905;
+  let cursorY = h * (opts.config.showWisdom ? 0.60 : 0.74);
   const anchorX = layoutLeft ? w * 0.08 : w * 0.5;
   const textAlign: CanvasTextAlign = layoutLeft ? 'left' : 'center';
 
   if (opts.config.showRamadhanBadge && opts.ramadhanBadgeText) {
     ctx.save();
-    ctx.font = `700 ${Math.round(w * 0.0245)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = `700 ${Math.round(w * 0.024)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     const badgeText = opts.ramadhanBadgeText;
     const tw = ctx.measureText(badgeText).width;
-    const padX = w * 0.03;
-    const pillW = tw + padX * 2;
+    const padX = w * 0.032;
+    const pillW = Math.min(w * 0.84, tw + padX * 2);
     const pillH = w * 0.056;
     const pillX = layoutLeft ? anchorX : w * 0.5 - pillW / 2;
     const pillY = cursorY - pillH;
-    ctx.fillStyle = scene === 'oled' ? 'rgba(245, 158, 11, 0.14)' : 'rgba(245, 158, 11, 0.24)';
-    ctx.strokeStyle = 'rgba(253, 224, 71, 0.5)';
-    ctx.lineWidth = Math.max(1, w * 0.002);
+    ctx.fillStyle = scene === 'oled' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.26)';
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.57)';
+    ctx.lineWidth = Math.max(1.2, w * 0.002);
     drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fill();
     ctx.stroke();
@@ -449,28 +689,28 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeText, pillX + pillW / 2, pillY + pillH / 2 + 1);
     ctx.restore();
-    cursorY += w * 0.025;
+    cursorY += w * 0.022;
   }
 
   if (opts.config.showLocationBadge && (opts.locationName || opts.hijriLabel)) {
     const city = (opts.locationName || '').split(',')[0]?.trim();
     const label = city ? `${city} · ${opts.hijriLabel}` : opts.hijriLabel;
     ctx.save();
-    ctx.font = `600 ${Math.round(w * 0.024)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = `700 ${Math.round(w * 0.0235)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     const tw = ctx.measureText(label).width;
-    const padX = w * 0.026;
+    const padX = w * 0.028;
     const pillW = Math.min(w * 0.84, tw + padX * 2);
     const pillH = w * 0.05;
     const pillX = layoutLeft ? anchorX : w * 0.5 - pillW / 2;
     const pillY = cursorY;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.fillStyle = 'rgba(10, 18, 34, 0.59)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
     ctx.lineWidth = Math.max(1, w * 0.0018);
     drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.94)';
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.95)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const clipped =
@@ -479,49 +719,60 @@ export async function renderLockscreenWallpaperCanvas(
         : label;
     ctx.fillText(clipped, pillX + pillW / 2, pillY + pillH / 2 + 1);
     ctx.restore();
-    cursorY += pillH + w * 0.048;
+    cursorY += pillH + w * 0.044;
   } else {
-    cursorY += w * 0.036;
+    cursorY += w * 0.032;
   }
 
   if (opts.config.showWisdom) {
     ctx.save();
     ctx.textAlign = textAlign;
-    ctx.shadowColor = 'rgba(0,0,0,0.65)';
+    ctx.shadowColor = 'rgba(0,0,0,0.72)';
     ctx.shadowBlur = 14;
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.round(w * 0.054)}px "Amiri", serif`;
+    ctx.font = `700 ${Math.round(w * 0.051)}px "Amiri", serif`;
     const arabLines = wrapTextLines(ctx, opts.wisdom.arabic, w * 0.84, 2);
     for (const line of arabLines) {
       ctx.fillText(line, anchorX, cursorY);
-      cursorY += w * 0.07;
+      cursorY += w * 0.068;
     }
 
     cursorY += w * 0.008;
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
-    ctx.font = `500 ${Math.round(w * 0.033)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+    ctx.font = `500 ${Math.round(w * 0.0315)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     const transLines = wrapTextLines(ctx, opts.wisdom.translation, w * 0.84, 3);
     for (const line of transLines) {
       ctx.fillText(line, anchorX, cursorY);
-      cursorY += w * 0.043;
+      cursorY += w * 0.042;
     }
 
-    cursorY += w * 0.006;
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
-    ctx.font = `500 ${Math.round(w * 0.0265)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    cursorY += w * 0.008;
+    ctx.fillStyle = 'rgba(167, 243, 208, 0.88)';
+    ctx.font = `700 ${Math.round(w * 0.0255)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillText(opts.wisdom.source, anchorX, cursorY);
-    cursorY += w * 0.052;
+    cursorY += w * 0.048;
     ctx.restore();
   } else {
-    cursorY = Math.max(cursorY, h * 0.81);
+    cursorY = Math.max(cursorY, h * 0.76);
   }
 
+  // Frosted Glass Prayer Schedule Card (6 times)
   if (opts.config.showSchedule) {
     ctx.save();
-    ctx.textAlign = 'center';
-    ctx.shadowColor = 'rgba(0,0,0,0.75)';
-    ctx.shadowBlur = 8;
+    const cardW = w * 0.88;
+    const cardLeft = (w - cardW) / 2;
+    const cardH = w * 0.145;
+    const cardTop = Math.min(cursorY - w * 0.014, bottomSafeY - cardH - w * 0.055);
+    const cornerR = w * 0.032;
+
+    ctx.fillStyle = scene === 'oled' ? 'rgba(10, 18, 16, 0.55)' : 'rgba(7, 14, 28, 0.52)';
+    ctx.strokeStyle = scene === 'oled' ? 'rgba(52, 211, 153, 0.28)' : 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = Math.max(1.2, w * 0.002);
+    drawRoundedRectPath(ctx, cardLeft, cardTop, cardW, cardH, cornerR);
+    ctx.fill();
+    ctx.stroke();
+
     const t = opts.timings;
     const gridItems: Array<{ key: WajibPrayerKey | 'Sunrise'; label: string; time: string }> = [
       { key: 'Fajr', label: 'Subuh', time: t?.Fajr || '--:--' },
@@ -531,31 +782,40 @@ export async function renderLockscreenWallpaperCanvas(
       { key: 'Maghrib', label: 'Maghrib', time: t?.Maghrib || '--:--' },
       { key: 'Isha', label: 'Isya', time: t?.Isha || '--:--' },
     ];
-    const cols = [w * 0.21, w * 0.5, w * 0.79];
-    const rowsY = [cursorY, cursorY + w * 0.056];
+    const colW = cardW / 3;
+    const rowH = cardH / 2;
+    const pillPulse = tSec > 0 ? 0.65 + 0.35 * Math.sin(tSec * 2.4) : 1;
 
     gridItems.forEach((item, idx) => {
-      const colX = cols[idx % 3];
-      const rowY = rowsY[Math.floor(idx / 3)];
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const cellCx = cardLeft + colW * (col + 0.5);
+      const cellCy = cardTop + rowH * (row + 0.5);
       const isNext = item.key === opts.nextPrayerKey;
+
       if (isNext) {
-        ctx.save();
-        ctx.shadowBlur = 0;
-        const bw = w * 0.26;
-        const bh = w * 0.044;
-        ctx.fillStyle = scene === 'oled' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.34)';
-        ctx.strokeStyle = 'rgba(110, 231, 183, 0.55)';
-        ctx.lineWidth = Math.max(1, w * 0.0018);
-        drawRoundedRectPath(ctx, colX - bw / 2, rowY - bh * 0.68, bw, bh, bh * 0.45);
+        const bw = colW * 0.88;
+        const bh = rowH * 0.78;
+        ctx.fillStyle = `rgba(16, 185, 129, ${(0.36 + 0.1 * pillPulse).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(110, 231, 183, ${(0.62 + 0.25 * pillPulse).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, w * 0.002);
+        drawRoundedRectPath(ctx, cellCx - bw / 2, cellCy - bh / 2, bw, bh, bh * 0.42);
         ctx.fill();
         ctx.stroke();
-        ctx.restore();
       }
-      ctx.fillStyle = isNext ? '#FFFFFF' : 'rgba(226, 232, 240, 0.8)';
-      ctx.font = `${isNext ? '800' : '500'} ${Math.round(w * 0.03)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      ctx.fillText(`${item.label} ${item.time}`, colX, rowY);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isNext ? '#A7F3D0' : 'rgba(203, 213, 225, 0.74)';
+      ctx.font = `${isNext ? '700' : '500'} ${Math.round(w * 0.021)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.fillText(item.label, cellCx, cellCy - w * 0.013);
+
+      ctx.fillStyle = isNext ? '#FFFFFF' : 'rgba(241, 245, 249, 0.94)';
+      ctx.font = `700 ${Math.round(w * 0.029)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.fillText(item.time, cellCx, cellCy + w * 0.015);
     });
-    cursorY = rowsY[1] + w * 0.048;
+
+    cursorY = cardTop + cardH + w * 0.036;
     ctx.restore();
   }
 
@@ -564,9 +824,9 @@ export async function renderLockscreenWallpaperCanvas(
     if (win) {
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.82)';
-      ctx.font = `500 ${Math.round(w * 0.025)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      ctx.fillText(win.summaryText, w * 0.5, cursorY);
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
+      ctx.font = `500 ${Math.round(w * 0.023)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.fillText(win.summaryText, w * 0.5, Math.min(cursorY, bottomSafeY));
       ctx.restore();
     }
   }

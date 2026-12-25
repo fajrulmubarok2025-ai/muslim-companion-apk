@@ -1,6 +1,7 @@
 import type {
   ExtraReminderSettings,
   LockscreenWallpaperConfig,
+  LockscreenWallpaperStatus,
   PrayerSoundOverrides,
   PrayerTimings,
   PushNotificationEntry,
@@ -60,6 +61,7 @@ interface AndroidBridgeApi {
   openExternalUrl?: (url: string) => boolean;
   syncLockscreenWallpaper?: (configJson: string, customPhotoBase64: string) => boolean;
   applyLockscreenWallpaperNow?: () => boolean;
+  getLockscreenWallpaperStatus?: () => string;
   clearCustomLockscreenWallpaperPhoto?: () => void;
   pinAppWidget?: (preset: string) => boolean;
   consumeWidgetTasbihDelta?: () => number;
@@ -76,6 +78,8 @@ interface AndroidBridgeApi {
   ) => boolean;
   stopSpeech?: () => void;
   syncAutoGpsPreference?: (enabled: boolean) => void;
+  hasBackgroundLocationPermission?: () => boolean;
+  openAppLocationSettings?: () => void;
   saveNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number, base64Data: string) => boolean;
   hasNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number) => boolean;
   hasNotificationPolicyAccess?: () => boolean;
@@ -472,6 +476,33 @@ export function applyNativeLockscreenWallpaperNow(): boolean {
     // ignore
   }
   return false;
+}
+
+export function getNativeLockscreenWallpaperStatus(): LockscreenWallpaperStatus | null {
+  try {
+    const raw = window.AndroidBridge?.getLockscreenWallpaperStatus?.();
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<LockscreenWallpaperStatus>;
+    return {
+      enabled: Boolean(p.enabled),
+      applyTarget: p.applyTarget === 'both' ? 'both' : 'lock',
+      autoRestore: p.autoRestore !== false,
+      status:
+        p.status === 'applied' ||
+        p.status === 'restored' ||
+        p.status === 'blocked' ||
+        p.status === 'error'
+          ? p.status
+          : 'idle',
+      error: typeof p.error === 'string' ? p.error : '',
+      appliedAt: typeof p.appliedAt === 'number' ? p.appliedAt : 0,
+      restoreCount: typeof p.restoreCount === 'number' ? p.restoreCount : 0,
+      lastLockId: typeof p.lastLockId === 'number' ? p.lastLockId : -1,
+      hasRenderedBackup: Boolean(p.hasRenderedBackup),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function clearNativeLockscreenWallpaperPhoto(): void {
@@ -1194,6 +1225,25 @@ export function syncNativeAutoGpsPreference(enabled: boolean): void {
     if (typeof window !== 'undefined') {
       window.AndroidBridge?.syncAutoGpsPreference?.(enabled);
     }
+  } catch {
+    // ignore
+  }
+}
+
+export function hasNativeBackgroundLocationPermission(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.hasBackgroundLocationPermission) {
+      return Boolean(window.AndroidBridge.hasBackgroundLocationPermission());
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function openNativeLocationSettings(): void {
+  try {
+    window.AndroidBridge?.openAppLocationSettings?.();
   } catch {
     // ignore
   }

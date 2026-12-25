@@ -88,7 +88,9 @@ data class LockscreenWallpaperPrefs(
     val overlayDim: Float,
     val showLocationBadge: Boolean = true,
     val showRamadhanBadge: Boolean = true,
-    val layoutStyle: String = "centered"
+    val layoutStyle: String = "centered",
+    val applyTarget: String = "lock",
+    val autoRestore: Boolean = true
 )
 
 object PrayerStorage {
@@ -100,15 +102,24 @@ object PrayerStorage {
     private const val FILE_CUSTOM_ADZAN = "custom_adzan_audio"
     private const val FILE_SUBUH_ADZAN = "custom_adzan_subuh_audio"
     private const val FILE_CUSTOM_WALLPAPER = "custom_lockscreen_wallpaper.jpg"
+    private const val FILE_RENDERED_WALLPAPER = "rendered_lockscreen_wallpaper.png"
     private const val KEY_WISDOM_ENABLED = "lockscreen_wisdom_enabled"
     private const val KEY_WISDOM_FILTER = "lockscreen_wisdom_filter"
     private const val KEY_WISDOM_INTERVAL = "lockscreen_wisdom_interval_hours"
     private const val KEY_WISDOM_OFFSET = "lockscreen_wisdom_offset"
     private const val KEY_WISDOM_THEME = "lockscreen_wisdom_theme"
     private const val KEY_WALLPAPER_CONFIG = "lockscreen_wallpaper_config_json"
+    private const val KEY_WALLPAPER_LAST_LOCK_ID = "lockscreen_wallpaper_last_lock_id"
+    private const val KEY_WALLPAPER_LAST_SYS_ID = "lockscreen_wallpaper_last_sys_id"
+    private const val KEY_WALLPAPER_LAST_SIG = "lockscreen_wallpaper_last_sig"
+    private const val KEY_WALLPAPER_LAST_APPLIED_AT = "lockscreen_wallpaper_last_applied_at"
+    private const val KEY_WALLPAPER_LAST_STATUS = "lockscreen_wallpaper_last_status"
+    private const val KEY_WALLPAPER_LAST_ERROR = "lockscreen_wallpaper_last_error"
+    private const val KEY_WALLPAPER_RESTORE_COUNT = "lockscreen_wallpaper_restore_count"
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
     private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
+    private const val KEY_LAST_BG_LOC_SYNC_AT = "last_bg_loc_sync_at"
     private const val KEY_PREV_RINGER_MODE = "auto_silent_prev_ringer_mode"
     private const val DIR_MUROTTAL_OFFLINE = "murottal_offline"
 
@@ -250,12 +261,24 @@ object PrayerStorage {
             .apply()
     }
 
+    fun getLastBgLocationSyncAt(context: Context): Long =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_BG_LOC_SYNC_AT, 0L)
+
+    fun setLastBgLocationSyncAt(context: Context, timestampMs: Long) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_BG_LOC_SYNC_AT, timestampMs)
+            .apply()
+    }
+
     fun updateSyncedLocationTimings(
         context: Context,
         locationName: String,
         lat: Double,
         lon: Double,
-        timingsObj: JSONObject
+        timingsObj: JSONObject,
+        timezoneLabel: String? = null
     ): Boolean {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_JSON, null) ?: return false
@@ -264,6 +287,9 @@ object PrayerStorage {
             obj.put("locationName", locationName)
             obj.put("lat", lat)
             obj.put("lon", lon)
+            if (!timezoneLabel.isNullOrBlank()) {
+                obj.put("timezoneLabel", timezoneLabel)
+            }
             obj.put("timings", timingsObj)
             val dateKey = todayDateKey()
             val monthly = JSONObject()
@@ -271,6 +297,7 @@ object PrayerStorage {
             obj.put("monthlyDays", monthly)
             prefs.edit()
                 .putString(KEY_JSON, obj.toString())
+                .putLong(KEY_LAST_BG_LOC_SYNC_AT, System.currentTimeMillis())
                 .remove(KEY_WEATHER_OVERRIDE)
                 .apply()
             true
@@ -281,19 +308,30 @@ object PrayerStorage {
 
     fun getCustomWallpaperFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_WALLPAPER)
 
+    fun getRenderedWallpaperFile(context: Context): File = File(context.filesDir, FILE_RENDERED_WALLPAPER)
+
     fun saveWallpaperConfig(context: Context, configJson: String, customPhotoBase64: String) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_WALLPAPER_CONFIG, configJson)
-            .apply()
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val prevConfig = prefs.getString(KEY_WALLPAPER_CONFIG, "")
+        val editor = prefs.edit().putString(KEY_WALLPAPER_CONFIG, configJson)
+        if (prevConfig != configJson || customPhotoBase64.isNotBlank()) {
+            editor.remove(KEY_WALLPAPER_LAST_SIG)
+        }
+        editor.apply()
         if (customPhotoBase64.isNotBlank()) {
             try {
                 val clean = customPhotoBase64.substringAfter("base64,", customPhotoBase64)
                 val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
                 if (bytes.isNotEmpty()) {
-                    getCustomWallpaperFile(context).writeBytes(bytes)
+                    val target = getCustomWallpaperFile(context)
+                    val tmp = File(context.filesDir, "${FILE_CUSTOM_WALLPAPER}.tmp")
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(target)) {
+                        target.writeBytes(bytes)
+                        tmp.delete()
+                    }
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // ignore bad image payload
             }
         }
@@ -306,6 +344,72 @@ object PrayerStorage {
         } catch (_: Exception) {
             // ignore
         }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_WALLPAPER_LAST_SIG)
+            .apply()
+    }
+
+    fun recordWallpaperStatus(
+        context: Context,
+        status: String,
+        error: String = "",
+        lockId: Int? = null,
+        sysId: Int? = null,
+        signature: String? = null,
+        incrementRestore: Boolean = false
+    ) {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .putString(KEY_WALLPAPER_LAST_STATUS, status)
+            .putString(KEY_WALLPAPER_LAST_ERROR, error)
+        if (status == "applied" || status == "restored") {
+            editor.putLong(KEY_WALLPAPER_LAST_APPLIED_AT, System.currentTimeMillis())
+        }
+        if (lockId != null && lockId > 0) {
+            editor.putInt(KEY_WALLPAPER_LAST_LOCK_ID, lockId)
+        }
+        if (sysId != null && sysId > 0) {
+            editor.putInt(KEY_WALLPAPER_LAST_SYS_ID, sysId)
+        }
+        if (!signature.isNullOrBlank()) {
+            editor.putString(KEY_WALLPAPER_LAST_SIG, signature)
+        }
+        if (incrementRestore) {
+            editor.putInt(
+                KEY_WALLPAPER_RESTORE_COUNT,
+                prefs.getInt(KEY_WALLPAPER_RESTORE_COUNT, 0) + 1
+            )
+        }
+        editor.apply()
+    }
+
+    fun getLastWallpaperLockId(context: Context): Int =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_WALLPAPER_LAST_LOCK_ID, -1)
+
+    fun getLastWallpaperSysId(context: Context): Int =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_WALLPAPER_LAST_SYS_ID, -1)
+
+    fun getLastWallpaperSignature(context: Context): String =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_WALLPAPER_LAST_SIG, "") ?: ""
+
+    fun getWallpaperStatusJson(context: Context): String {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val cfg = loadWallpaperConfig(context)
+        return JSONObject().apply {
+            put("enabled", cfg.enabled)
+            put("applyTarget", cfg.applyTarget)
+            put("autoRestore", cfg.autoRestore)
+            put("status", prefs.getString(KEY_WALLPAPER_LAST_STATUS, "idle") ?: "idle")
+            put("error", prefs.getString(KEY_WALLPAPER_LAST_ERROR, "") ?: "")
+            put("appliedAt", prefs.getLong(KEY_WALLPAPER_LAST_APPLIED_AT, 0L))
+            put("restoreCount", prefs.getInt(KEY_WALLPAPER_RESTORE_COUNT, 0))
+            put("lastLockId", prefs.getInt(KEY_WALLPAPER_LAST_LOCK_ID, -1))
+            put("hasRenderedBackup", getRenderedWallpaperFile(context).let { it.exists() && it.length() > 0L })
+        }.toString()
     }
 
     fun loadWallpaperConfig(context: Context): LockscreenWallpaperPrefs {
@@ -327,7 +431,9 @@ object PrayerStorage {
                 overlayDim = o.optDouble("overlayDim", 0.45).toFloat().coerceIn(0.15f, 0.7f),
                 showLocationBadge = o.optBoolean("showLocationBadge", true),
                 showRamadhanBadge = o.optBoolean("showRamadhanBadge", true),
-                layoutStyle = if (o.optString("layoutStyle", "centered") == "left") "left" else "centered"
+                layoutStyle = if (o.optString("layoutStyle", "centered") == "left") "left" else "centered",
+                applyTarget = if (o.optString("applyTarget", "lock") == "both") "both" else "lock",
+                autoRestore = o.optBoolean("autoRestore", true)
             )
         } catch (_: Exception) {
             LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)

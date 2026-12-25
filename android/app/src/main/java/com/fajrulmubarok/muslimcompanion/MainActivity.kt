@@ -145,6 +145,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private val wallpaperStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::webView.isInitialized || intent == null) return
+            val json = intent.getStringExtra("statusJson") ?: return
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeWallpaperStatus',{detail:$json}));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun resolveDisplayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -231,6 +244,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             pendingGeoCallback?.invoke(pendingGeoOrigin, granted, granted)
             pendingGeoOrigin = null
             pendingGeoCallback = null
+            if (granted) {
+                NotificationHelper.schedulePeriodicLocationSync(this@MainActivity)
+            }
             if (granted && ::webView.isInitialized) {
                 webView.post {
                     webView.evaluateJavascript(
@@ -598,6 +614,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            wallpaperStatusReceiver,
+            IntentFilter(LockscreenWallpaperHelper.ACTION_WALLPAPER_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
         NotificationHelper.syncLockscreenWisdom(this)
 
         val prefs = getSharedPreferences("MuslimCompanionPrefs", Context.MODE_PRIVATE)
@@ -630,6 +653,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         WisdomHomeWidgetProvider.updateAllWidgets(this)
         NotificationHelper.syncLockscreenWisdom(this)
         LockscreenWallpaperHelper.syncIfEnabled(this)
+        NotificationHelper.schedulePeriodicLocationSync(this)
         if (compassActive) {
             registerCompassListeners()
         }
@@ -761,6 +785,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         try {
             unregisterReceiver(tasbihDeltaReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            unregisterReceiver(wallpaperStatusReceiver)
         } catch (_: Exception) {
             // ignore
         }
@@ -980,20 +1009,30 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
-        fun syncLockscreenWallpaper(configJson: String, customPhotoBase64: String) {
-            PrayerStorage.saveWallpaperConfig(this@MainActivity, configJson, customPhotoBase64)
-            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+        fun syncLockscreenWallpaper(configJson: String, customPhotoBase64: String): Boolean {
+            return try {
+                PrayerStorage.saveWallpaperConfig(this@MainActivity, configJson, customPhotoBase64)
+                LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity, force = false)
+                true
+            } catch (_: Exception) {
+                false
+            }
         }
 
         @JavascriptInterface
         fun applyLockscreenWallpaperNow(): Boolean {
-            return LockscreenWallpaperHelper.applyAsync(this@MainActivity)
+            return LockscreenWallpaperHelper.applyAsync(this@MainActivity, force = true)
+        }
+
+        @JavascriptInterface
+        fun getLockscreenWallpaperStatus(): String {
+            return LockscreenWallpaperHelper.getStatusJson(this@MainActivity)
         }
 
         @JavascriptInterface
         fun clearCustomLockscreenWallpaperPhoto() {
             PrayerStorage.clearCustomWallpaper(this@MainActivity)
-            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity, force = true)
         }
 
         @JavascriptInterface
@@ -1402,6 +1441,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun syncAutoGpsPreference(enabled: Boolean) {
             PrayerStorage.setAutoGpsEnabled(this@MainActivity, enabled)
             NotificationHelper.schedulePeriodicLocationSync(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun hasBackgroundLocationPermission(): Boolean {
+            return LocationSyncReceiver.hasBackgroundLocationPermission(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun openAppLocationSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }
         }
 
         @JavascriptInterface

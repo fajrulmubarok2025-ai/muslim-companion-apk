@@ -15,6 +15,7 @@ class BootReceiver : BroadcastReceiver() {
                 NotificationHelper.schedulePeriodicWidgetSync(context)
                 NotificationHelper.schedulePeriodicLocationSync(context)
                 NotificationHelper.syncLockscreenWisdom(context)
+                LockscreenWallpaperHelper.syncIfEnabled(context)
                 context.sendBroadcast(
                     Intent(context, PrayerHomeWidgetProvider::class.java).apply {
                         action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
