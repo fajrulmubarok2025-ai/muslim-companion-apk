@@ -158,6 +158,33 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private val bgLocationDiagnosticsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::webView.isInitialized) return
+            val json = buildBgLocationDiagnosticsJson()
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('androidBgLocationDiagnostics',{detail:$json}));",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun buildBgLocationDiagnosticsJson(): String {
+        return try {
+            val base = PrayerStorage.getBgLocationStatusJson(this@MainActivity)
+            base.put("hasFg", LocationSyncReceiver.hasForegroundLocationPermission(this@MainActivity))
+            base.put("hasBg", LocationSyncReceiver.hasBackgroundLocationPermission(this@MainActivity))
+            base.put("deviceGpsOn", LocationSyncReceiver.isDeviceLocationEnabled(this@MainActivity))
+            base.put("ignoringBattery", NotificationHelper.isIgnoringBatteryOptimizations(this@MainActivity))
+            base.put("sdkInt", Build.VERSION.SDK_INT)
+            base.toString()
+        } catch (_: Throwable) {
+            "{}"
+        }
+    }
+
     private fun resolveDisplayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -251,6 +278,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 webView.post {
                     webView.evaluateJavascript(
                         "window.dispatchEvent(new Event('androidLocationGranted'));",
+                        null
+                    )
+                }
+            }
+        }
+
+    private val requestBackgroundLocationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                NotificationHelper.schedulePeriodicLocationSync(this@MainActivity)
+                LocationSyncReceiver.checkNowInBackground(
+                    this@MainActivity,
+                    forceFreshFix = true,
+                    source = "perm_granted"
+                )
+            }
+            if (::webView.isInitialized) {
+                val json = buildBgLocationDiagnosticsJson()
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new Event('androidLocationGranted'));" +
+                            "window.dispatchEvent(new CustomEvent('androidBgLocationDiagnostics',{detail:$json}));",
                         null
                     )
                 }
@@ -621,6 +670,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            bgLocationDiagnosticsReceiver,
+            IntentFilter(LocationSyncJobService.ACTION_BG_LOCATION_DIAGNOSTICS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        NotificationHelper.schedulePeriodicLocationSync(this)
         NotificationHelper.syncLockscreenWisdom(this)
 
         val prefs = getSharedPreferences("MuslimCompanionPrefs", Context.MODE_PRIVATE)
@@ -790,6 +847,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         try {
             unregisterReceiver(wallpaperStatusReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            unregisterReceiver(bgLocationDiagnosticsReceiver)
         } catch (_: Exception) {
             // ignore
         }
@@ -1446,6 +1508,49 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         @JavascriptInterface
         fun hasBackgroundLocationPermission(): Boolean {
             return LocationSyncReceiver.hasBackgroundLocationPermission(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun requestBackgroundLocationPermission() {
+            runOnUiThread {
+                try {
+                    if (!LocationSyncReceiver.hasForegroundLocationPermission(this@MainActivity)) {
+                        requestLocationPermission.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                        return@runOnUiThread
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        !LocationSyncReceiver.hasBackgroundLocationPermission(this@MainActivity)
+                    ) {
+                        requestBackgroundLocationPermissionLauncher.launch(
+                            Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                        )
+                    } else {
+                        openAppLocationSettings()
+                    }
+                } catch (_: Exception) {
+                    openAppLocationSettings()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getBgLocationDiagnosticsJson(): String {
+            return buildBgLocationDiagnosticsJson()
+        }
+
+        @JavascriptInterface
+        fun triggerBackgroundLocationSyncNow(): Boolean {
+            return LocationSyncJobService.enqueueImmediate(
+                this@MainActivity,
+                forceFreshFix = true,
+                source = "manual_test",
+                forceIgnoreDistance = true
+            )
         }
 
         @JavascriptInterface

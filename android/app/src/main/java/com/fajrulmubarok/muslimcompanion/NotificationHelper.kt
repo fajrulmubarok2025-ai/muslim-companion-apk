@@ -663,21 +663,26 @@ object NotificationHelper {
                 existingPi.cancel()
             }
             LocationSyncReceiver.unregisterBackgroundLocationUpdates(context)
+            LocationSyncJobService.cancelAll(context)
             return
         }
 
-        // Register passive (zero-battery) & background network location listeners
+        // 1. System-managed persisted JobScheduler (15-min periodic, Doze-friendly, full execution window)
+        LocationSyncJobService.schedulePeriodic(context)
+
+        // 2. Register passive (zero-battery) & background network location listeners
         if (registerListeners) {
             LocationSyncReceiver.registerBackgroundLocationUpdates(context)
         }
 
+        // 3. Backup RTC_WAKEUP alarm every 20 minutes
         val locPi = PendingIntent.getBroadcast(
             context,
             133,
             locIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val nextAt = System.currentTimeMillis() + 30L * 60_000L
+        val nextAt = System.currentTimeMillis() + 20L * 60_000L
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, locPi)

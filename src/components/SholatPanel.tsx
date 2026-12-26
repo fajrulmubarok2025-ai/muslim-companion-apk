@@ -52,12 +52,17 @@ import { computeGeoDistanceKm, searchIndonesiaLocations } from '../utils/indones
 import {
   copyTextSafe,
   getNativeAppVersionInfo,
+  getNativeBgLocationDiagnostics,
   hasNativeBackgroundLocationPermission,
   isNativeAndroidApk,
+  openAndroidBatterySettings,
   openExternalUrlSafe,
   openNativeLocationSettings,
+  requestNativeBackgroundLocationPermission,
   setNativeAdzanPickTarget,
   speakArabicOrIndo,
+  triggerNativeBgLocationSyncNow,
+  type BgLocationDiagnostics,
 } from '../utils/notifications';
 import { PRAYER_LABELS as SHARED_PRAYER_LABELS } from '../utils/prayerClock';
 import type { WeatherInfo } from '../utils/weather';
@@ -259,16 +264,35 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   const [bgLocationGranted, setBgLocationGranted] = useState(() =>
     hasNativeBackgroundLocationPermission()
   );
+  const [bgDiagnostics, setBgDiagnostics] = useState<BgLocationDiagnostics | null>(() =>
+    getNativeBgLocationDiagnostics()
+  );
+  const [bgTesting, setBgTesting] = useState(false);
 
   useEffect(() => {
     if (!isNativeAndroidApk()) return;
-    const syncBgPerm = () => setBgLocationGranted(hasNativeBackgroundLocationPermission());
-    syncBgPerm();
-    window.addEventListener('androidAppResumed', syncBgPerm);
-    window.addEventListener('androidLocationGranted', syncBgPerm);
+    const syncBgState = () => {
+      setBgLocationGranted(hasNativeBackgroundLocationPermission());
+      setBgDiagnostics(getNativeBgLocationDiagnostics());
+    };
+    const onBgDiag = (e: Event) => {
+      const detail = (e as CustomEvent<Partial<BgLocationDiagnostics>>).detail;
+      setBgTesting(false);
+      if (detail && typeof detail === 'object') {
+        setBgLocationGranted(Boolean(detail.hasBg));
+        setBgDiagnostics(getNativeBgLocationDiagnostics());
+      } else {
+        syncBgState();
+      }
+    };
+    syncBgState();
+    window.addEventListener('androidAppResumed', syncBgState);
+    window.addEventListener('androidLocationGranted', syncBgState);
+    window.addEventListener('androidBgLocationDiagnostics', onBgDiag);
     return () => {
-      window.removeEventListener('androidAppResumed', syncBgPerm);
-      window.removeEventListener('androidLocationGranted', syncBgPerm);
+      window.removeEventListener('androidAppResumed', syncBgState);
+      window.removeEventListener('androidLocationGranted', syncBgState);
+      window.removeEventListener('androidBgLocationDiagnostics', onBgDiag);
     };
   }, []);
   const [searching, setSearching] = useState(false);
@@ -644,46 +668,134 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
               </div>
             </label>
           )}
-          {isNativeAndroidApk() && autoGpsEnabled && (
-            <div
-              className={`p-2.5 rounded-xl border flex items-start justify-between gap-2.5 text-[11px] ${
-                bgLocationGranted
-                  ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
-                  : 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
-              }`}
-            >
-              <div className="flex items-start gap-2 min-w-0">
-                <ShieldCheck
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    bgLocationGranted
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-amber-600 dark:text-amber-400'
-                  }`}
-                />
-                <div className="min-w-0">
-                  <div className="font-bold">
-                    {bgLocationGranted
-                      ? 'Lokasi Latar Aktif'
-                      : 'Perlu Izin "Sepanjang Waktu"'}
+          {isNativeAndroidApk() && autoGpsEnabled && (() => {
+            const hasBg = bgDiagnostics?.hasBg ?? bgLocationGranted;
+            const batteryOk = bgDiagnostics?.ignoringBattery ?? true;
+            const gpsOn = bgDiagnostics?.deviceGpsOn ?? true;
+            const allReady = hasBg && batteryOk && gpsOn;
+            const lastSyncText = bgDiagnostics?.lastSyncAt
+              ? new Date(bgDiagnostics.lastSyncAt).toLocaleTimeString('id-ID', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : null;
+            return (
+              <div
+                className={`p-3 rounded-xl border space-y-2 text-[11px] ${
+                  allReady
+                    ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/60 text-emerald-950 dark:text-emerald-100'
+                    : 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800/70 text-amber-950 dark:text-amber-100'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ShieldCheck
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        allReady
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-bold">
+                        {allReady ? 'Lokasi Latar Siap Otomatis' : 'Pengaturan Lokasi Latar Belum Lengkap'}
+                      </div>
+                      <p className="opacity-85 leading-snug">
+                        {allReady
+                          ? 'Widget akan memperbarui kota & jadwal sholat otomatis di latar belakang.'
+                          : 'Agar lokasi widget berubah tanpa membuka APK, aktifkan kedua izin di bawah ini.'}
+                      </p>
+                    </div>
                   </div>
-                  <p className="opacity-85 leading-snug">
-                    {bgLocationGranted
-                      ? 'Jadwal sholat di widget ikut berubah otomatis saat bepergian tanpa perlu membuka APK.'
-                      : 'Agar widget otomatis ganti kota tanpa membuka APK, buka Izin Aplikasi → Lokasi → pilih "Izinkan sepanjang waktu".'}
-                  </p>
+                </div>
+
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-black/5 dark:border-white/10">
+                    <span className="truncate">
+                      Izin Lokasi:{' '}
+                      <strong className={hasBg ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                        {hasBg ? 'Sepanjang waktu' : 'Belum sepanjang waktu'}
+                      </strong>
+                    </span>
+                    {!hasBg && (
+                      <button
+                        type="button"
+                        onClick={requestNativeBackgroundLocationPermission}
+                        className="min-h-[28px] px-2.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0"
+                      >
+                        Atur Izin
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-black/5 dark:border-white/10">
+                    <span className="truncate">
+                      Baterai:{' '}
+                      <strong className={batteryOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                        {batteryOk ? 'Tidak dibatasi' : 'Dibatasi (hemat daya)'}
+                      </strong>
+                    </span>
+                    {!batteryOk && (
+                      <button
+                        type="button"
+                        onClick={openAndroidBatterySettings}
+                        className="min-h-[28px] px-2.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0"
+                      >
+                        Buka
+                      </button>
+                    )}
+                  </div>
+
+                  {!gpsOn && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-red-800 dark:text-red-200 font-medium">
+                      GPS/Lokasi sistem HP sedang mati. Nyalakan Lokasi di panel cepat HP.
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="min-w-0 opacity-80 leading-snug truncate">
+                    {bgDiagnostics?.detail
+                      ? `${lastSyncText ? `[${lastSyncText}] ` : ''}${bgDiagnostics.detail}`
+                      : lastSyncText
+                        ? `Terakhir sinkron latar: ${lastSyncText}`
+                        : 'Menunggu sinkronisasi latar pertama'}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={bgTesting}
+                      onClick={() => {
+                        setBgTesting(true);
+                        const ok = triggerNativeBgLocationSyncNow();
+                        if (!ok) {
+                          setBgTesting(false);
+                          onToast('Sinkronisasi latar belum tersedia di perangkat ini.');
+                        } else {
+                          window.setTimeout(() => {
+                            setBgTesting(false);
+                            setBgDiagnostics(getNativeBgLocationDiagnostics());
+                          }, 7000);
+                        }
+                      }}
+                      className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold whitespace-nowrap"
+                    >
+                      {bgTesting ? 'Mengecek...' : 'Tes Sinkron'}
+                    </button>
+                    {!hasBg && (
+                      <button
+                        type="button"
+                        onClick={openNativeLocationSettings}
+                        className="min-h-[30px] px-2 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold whitespace-nowrap"
+                      >
+                        Info
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
-              {!bgLocationGranted && (
-                <button
-                  type="button"
-                  onClick={openNativeLocationSettings}
-                  className="min-h-[34px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0"
-                >
-                  Atur Izin
-                </button>
-              )}
-            </div>
-          )}
+            );
+          })()}
           <select
             value={selectedPresetValue}
             onChange={(e) => {

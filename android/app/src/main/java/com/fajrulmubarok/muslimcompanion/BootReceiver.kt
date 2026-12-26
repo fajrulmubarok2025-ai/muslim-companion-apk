@@ -14,11 +14,13 @@ class BootReceiver : BroadcastReceiver() {
                 NotificationHelper.scheduleAllPrayerAlarms(context)
                 NotificationHelper.schedulePeriodicWidgetSync(context)
                 NotificationHelper.schedulePeriodicLocationSync(context)
+                LocationSyncReceiver.checkNowInBackground(context, forceFreshFix = true, source = "boot")
                 NotificationHelper.syncLockscreenWisdom(context)
                 LockscreenWallpaperHelper.syncIfEnabled(context)
                 context.sendBroadcast(
                     Intent(context, PrayerHomeWidgetProvider::class.java).apply {
                         action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+                        putExtra("skipLocationCheck", true)
                     }
                 )
             }

@@ -72,12 +72,13 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         context.sendBroadcast(
             Intent(context, PrayerHomeWidgetProvider::class.java).apply {
                 action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
+                putExtra("skipLocationCheck", true)
             }
         )
         WisdomHomeWidgetProvider.updateAllWidgets(context)
         NotificationHelper.scheduleAllPrayerAlarms(context)
         NotificationHelper.syncLockscreenWisdom(context)
         LockscreenWallpaperHelper.syncIfEnabled(context)
-        LocationSyncReceiver.checkNowInBackground(context)
+        LocationSyncReceiver.checkNowInBackground(context, forceFreshFix = true, source = "alarm")
     }
 }

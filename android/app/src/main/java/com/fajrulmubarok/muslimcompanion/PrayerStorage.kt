@@ -120,6 +120,9 @@ object PrayerStorage {
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
     private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
     private const val KEY_LAST_BG_LOC_SYNC_AT = "last_bg_loc_sync_at"
+    private const val KEY_LAST_BG_LOC_STATUS = "last_bg_loc_status"
+    private const val KEY_LAST_BG_LOC_DETAIL = "last_bg_loc_detail"
+    private const val KEY_LAST_BG_LOC_SOURCE = "last_bg_loc_source"
     private const val KEY_PREV_RINGER_MODE = "auto_silent_prev_ringer_mode"
     private const val DIR_MUROTTAL_OFFLINE = "murottal_offline"
 
@@ -270,6 +273,117 @@ object PrayerStorage {
             .edit()
             .putLong(KEY_LAST_BG_LOC_SYNC_AT, timestampMs)
             .apply()
+    }
+
+    fun recordBgLocationStatus(
+        context: Context,
+        status: String,
+        detail: String,
+        source: String,
+        updateSyncTimestamp: Boolean = false
+    ) {
+        val editor = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_BG_LOC_STATUS, status)
+            .putString(KEY_LAST_BG_LOC_DETAIL, detail)
+            .putString(KEY_LAST_BG_LOC_SOURCE, source)
+        if (updateSyncTimestamp) {
+            editor.putLong(KEY_LAST_BG_LOC_SYNC_AT, System.currentTimeMillis())
+        }
+        editor.apply()
+    }
+
+    fun getBgLocationStatusJson(context: Context): JSONObject {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val stored = load(context)
+        return JSONObject().apply {
+            put("status", prefs.getString(KEY_LAST_BG_LOC_STATUS, "idle") ?: "idle")
+            put("detail", prefs.getString(KEY_LAST_BG_LOC_DETAIL, "") ?: "")
+            put("source", prefs.getString(KEY_LAST_BG_LOC_SOURCE, "") ?: "")
+            put("lastSyncAt", prefs.getLong(KEY_LAST_BG_LOC_SYNC_AT, 0L))
+            put("storedLocation", stored?.locationName ?: "")
+            put("storedLat", stored?.lat ?: JSONObject.NULL)
+            put("storedLon", stored?.lon ?: JSONObject.NULL)
+        }
+    }
+
+    fun calculateOfflineKemenagTimings(
+        latDeg: Double,
+        lonDeg: Double,
+        nowMillis: Long = System.currentTimeMillis()
+    ): JSONObject {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val inIndonesia = latDeg in -11.5..6.5 && lonDeg in 94.5..141.5
+        val tzOffsetHours = if (inIndonesia) {
+            when {
+                lonDeg >= 125.6 -> 9.0
+                lonDeg >= 114.45 -> 8.0
+                else -> 7.0
+            }
+        } else {
+            cal.timeZone.getOffset(nowMillis) / 3_600_000.0
+        }
+
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val rad = Math.PI / 180.0
+        val deg = 180.0 / Math.PI
+        val gamma = ((2.0 * Math.PI) / 365.0) * (dayOfYear - 1)
+        val eqTime = 229.18 * (
+            0.000075 +
+                0.001868 * Math.cos(gamma) -
+                0.032077 * Math.sin(gamma) -
+                0.014615 * Math.cos(2.0 * gamma) -
+                0.040849 * Math.sin(2.0 * gamma)
+            )
+        val decl = 0.006918 -
+            0.399912 * Math.cos(gamma) +
+            0.070257 * Math.sin(gamma) -
+            0.006758 * Math.cos(2.0 * gamma) +
+            0.000907 * Math.sin(2.0 * gamma) -
+            0.002697 * Math.cos(3.0 * gamma) +
+            0.00148 * Math.sin(3.0 * gamma)
+
+        val latRad = latDeg * rad
+        val noonMin = 720.0 - 4.0 * lonDeg - eqTime + tzOffsetHours * 60.0
+
+        fun hourAngleMinutes(altDeg: Double): Double {
+            val cosH = (Math.sin(altDeg * rad) - Math.sin(latRad) * Math.sin(decl)) /
+                (Math.cos(latRad) * Math.cos(decl))
+            val clamped = cosH.coerceIn(-1.0, 1.0)
+            return Math.acos(clamped) * deg * 4.0
+        }
+
+        fun formatMinutes(totalMin: Double): String {
+            val wrapped = ((Math.round(totalMin).toInt() % 1440) + 1440) % 1440
+            return String.format(Locale.US, "%02d:%02d", wrapped / 60, wrapped % 60)
+        }
+
+        val asrAltDeg = Math.atan(1.0 / (1.0 + Math.tan(Math.abs(latRad - decl)))) * deg
+        val fajrHa = hourAngleMinutes(-20.0)
+        val sunsetHa = hourAngleMinutes(-0.833)
+        val asrHa = hourAngleMinutes(asrAltDeg)
+        val ishaHa = hourAngleMinutes(-18.0)
+
+        val ihtiyat = if (inIndonesia) 2.0 else 0.0
+        val fajrMin = noonMin - fajrHa + ihtiyat
+        val imsakMin = fajrMin - 10.0
+        val sunriseMin = noonMin - sunsetHa - ihtiyat
+        val dhuhaMin = sunriseMin + 23.0
+        val dhuhrMin = noonMin + ihtiyat
+        val asrMin = noonMin + asrHa + ihtiyat
+        val maghribMin = noonMin + sunsetHa + ihtiyat
+        val ishaMin = noonMin + ishaHa + ihtiyat
+
+        return JSONObject().apply {
+            put("Imsak", formatMinutes(imsakMin))
+            put("Fajr", formatMinutes(fajrMin))
+            put("Sunrise", formatMinutes(sunriseMin))
+            put("Dhuha", formatMinutes(dhuhaMin))
+            put("Dhuhr", formatMinutes(dhuhrMin))
+            put("Asr", formatMinutes(asrMin))
+            put("Maghrib", formatMinutes(maghribMin))
+            put("Isha", formatMinutes(ishaMin))
+        }
     }
 
     fun updateSyncedLocationTimings(

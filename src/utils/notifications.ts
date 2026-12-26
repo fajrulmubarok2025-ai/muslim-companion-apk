@@ -79,6 +79,9 @@ interface AndroidBridgeApi {
   stopSpeech?: () => void;
   syncAutoGpsPreference?: (enabled: boolean) => void;
   hasBackgroundLocationPermission?: () => boolean;
+  requestBackgroundLocationPermission?: () => void;
+  getBgLocationDiagnosticsJson?: () => string;
+  triggerBackgroundLocationSyncNow?: () => boolean;
   openAppLocationSettings?: () => void;
   saveNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number, base64Data: string) => boolean;
   hasNativeMurottalAudio?: (qari: string, surahNum: number, ayatNum: number) => boolean;
@@ -1239,6 +1242,62 @@ export function hasNativeBackgroundLocationPermission(): boolean {
     // ignore
   }
   return false;
+}
+
+export interface BgLocationDiagnostics {
+  hasFg: boolean;
+  hasBg: boolean;
+  deviceGpsOn: boolean;
+  ignoringBattery: boolean;
+  status: string;
+  detail: string;
+  source: string;
+  lastSyncAt: number;
+  storedLocation: string;
+}
+
+export function requestNativeBackgroundLocationPermission(): void {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.requestBackgroundLocationPermission) {
+      window.AndroidBridge.requestBackgroundLocationPermission();
+      return;
+    }
+    window.AndroidBridge?.openAppLocationSettings?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function getNativeBgLocationDiagnostics(): BgLocationDiagnostics | null {
+  try {
+    if (typeof window === 'undefined' || !window.AndroidBridge?.getBgLocationDiagnosticsJson) {
+      return null;
+    }
+    const raw = window.AndroidBridge.getBgLocationDiagnosticsJson();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<BgLocationDiagnostics>;
+    return {
+      hasFg: Boolean(parsed.hasFg),
+      hasBg: Boolean(parsed.hasBg),
+      deviceGpsOn: Boolean(parsed.deviceGpsOn),
+      ignoringBattery: Boolean(parsed.ignoringBattery),
+      status: typeof parsed.status === 'string' ? parsed.status : 'idle',
+      detail: typeof parsed.detail === 'string' ? parsed.detail : '',
+      source: typeof parsed.source === 'string' ? parsed.source : '',
+      lastSyncAt: typeof parsed.lastSyncAt === 'number' ? parsed.lastSyncAt : 0,
+      storedLocation: typeof parsed.storedLocation === 'string' ? parsed.storedLocation : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function triggerNativeBgLocationSyncNow(): boolean {
+  try {
+    return Boolean(window.AndroidBridge?.triggerBackgroundLocationSyncNow?.());
+  } catch {
+    return false;
+  }
 }
 
 export function openNativeLocationSettings(): void {

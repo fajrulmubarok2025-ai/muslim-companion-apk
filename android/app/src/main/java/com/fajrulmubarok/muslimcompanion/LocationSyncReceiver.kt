@@ -15,16 +15,17 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 class LocationSyncReceiver : BroadcastReceiver() {
 
@@ -38,8 +39,8 @@ class LocationSyncReceiver : BroadcastReceiver() {
 
         private const val REQ_PASSIVE_LOC = 134
         private const val REQ_NETWORK_LOC = 135
-        private const val MIN_DISTANCE_METERS = 1500f
-        private const val MAX_CACHE_AGE_MS = 12 * 60_000L
+        private const val MIN_DISTANCE_METERS = 1000f
+        private const val MAX_CACHE_AGE_MS = 8 * 60_000L
 
         private val syncExecutor = Executors.newSingleThreadExecutor()
         private val callbackExecutor = Executors.newSingleThreadExecutor()
@@ -64,6 +65,21 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 context,
                 Manifest.permission.ACCESS_BACKGROUND_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
+        }
+
+        fun isDeviceLocationEnabled(context: Context): Boolean {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return false
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    lm.isLocationEnabled
+                } else {
+                    lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                        lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                }
+            } catch (_: Throwable) {
+                false
+            }
         }
 
         private fun buildLocationPendingIntent(context: Context, requestCode: Int): PendingIntent {
@@ -91,7 +107,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
             }
             val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
 
-            // 1. PASSIVE_PROVIDER: zero extra battery — fires when ANY app updates location (>= 1.5 km)
+            // 1. PASSIVE_PROVIDER: zero extra battery — fires whenever ANY app gets a location fix
             try {
                 if (lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
                     val passivePi = buildLocationPendingIntent(appCtx, REQ_PASSIVE_LOC)
@@ -99,7 +115,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     @Suppress("MissingPermission")
                     lm.requestLocationUpdates(
                         LocationManager.PASSIVE_PROVIDER,
-                        10 * 60_000L,
+                        5 * 60_000L,
                         MIN_DISTANCE_METERS,
                         passivePi
                     )
@@ -117,7 +133,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                         @Suppress("MissingPermission")
                         lm.requestLocationUpdates(
                             LocationManager.NETWORK_PROVIDER,
-                            20 * 60_000L,
+                            15 * 60_000L,
                             MIN_DISTANCE_METERS,
                             netPi
                         )
@@ -141,18 +157,74 @@ class LocationSyncReceiver : BroadcastReceiver() {
             }
         }
 
-        fun checkNowInBackground(context: Context, forceFreshFix: Boolean = false) {
+        fun checkNowInBackground(
+            context: Context,
+            forceFreshFix: Boolean = false,
+            source: String = "bg"
+        ) {
             val appCtx = context.applicationContext
-            if (!PrayerStorage.isAutoGpsEnabled(appCtx) || !hasForegroundLocationPermission(appCtx)) return
-            if (!running.compareAndSet(false, true)) return
-            syncExecutor.execute {
-                try {
-                    runSyncInternal(appCtx, deliveredLocation = null, forceFreshFix = forceFreshFix)
-                } catch (_: Throwable) {
-                    // ignore background sync failures cleanly
-                } finally {
-                    running.set(false)
+            if (!PrayerStorage.isAutoGpsEnabled(appCtx)) return
+            if (!hasForegroundLocationPermission(appCtx)) {
+                PrayerStorage.recordBgLocationStatus(
+                    appCtx,
+                    status = "no_fg_perm",
+                    detail = "Izin lokasi belum diberikan",
+                    source = source
+                )
+                return
+            }
+            // Prefer JobScheduler so Android gives a full execution window and doesn't kill the sync
+            val scheduled = LocationSyncJobService.enqueueImmediate(
+                context = appCtx,
+                forceFreshFix = forceFreshFix,
+                source = source
+            )
+            if (!scheduled) {
+                if (!running.compareAndSet(false, true)) return
+                syncExecutor.execute {
+                    try {
+                        runSyncInternal(
+                            appCtx,
+                            deliveredLocation = null,
+                            forceFreshFix = forceFreshFix,
+                            source = source,
+                            forceIgnoreDistance = false
+                        )
+                    } catch (_: Throwable) {
+                        // ignore
+                    } finally {
+                        running.set(false)
+                    }
                 }
+            }
+        }
+
+        fun runSyncBlocking(
+            context: Context,
+            deliveredLocation: Location?,
+            forceFreshFix: Boolean,
+            source: String,
+            forceIgnoreDistance: Boolean = false
+        ) {
+            val appCtx = context.applicationContext
+            if (!running.compareAndSet(false, true)) return
+            try {
+                runSyncInternal(
+                    appCtx,
+                    deliveredLocation = deliveredLocation,
+                    forceFreshFix = forceFreshFix,
+                    source = source,
+                    forceIgnoreDistance = forceIgnoreDistance
+                )
+            } catch (t: Throwable) {
+                PrayerStorage.recordBgLocationStatus(
+                    appCtx,
+                    status = "error",
+                    detail = t.message?.take(80) ?: "Gagal memperbarui lokasi latar",
+                    source = source
+                )
+            } finally {
+                running.set(false)
             }
         }
 
@@ -170,21 +242,17 @@ class LocationSyncReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun fetchFreshLocationOnce(context: Context, lm: LocationManager, fine: Boolean): Location? {
-            val candidates = mutableListOf<String>()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                candidates.add(LocationManager.FUSED_PROVIDER)
+        private fun fetchSingleProviderLocation(
+            lm: LocationManager,
+            provider: String,
+            timeoutMs: Long
+        ): Location? {
+            val enabled = try {
+                lm.isProviderEnabled(provider)
+            } catch (_: Throwable) {
+                false
             }
-            candidates.add(LocationManager.NETWORK_PROVIDER)
-            if (fine) candidates.add(LocationManager.GPS_PROVIDER)
-
-            val enabledProvider = candidates.firstOrNull { p ->
-                try {
-                    lm.isProviderEnabled(p)
-                } catch (_: Throwable) {
-                    false
-                }
-            } ?: return null
+            if (!enabled) return null
 
             val ref = AtomicReference<Location?>(null)
             val latch = CountDownLatch(1)
@@ -193,13 +261,13 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 val signal = CancellationSignal()
                 try {
                     @Suppress("MissingPermission")
-                    lm.getCurrentLocation(enabledProvider, signal, callbackExecutor) { loc ->
+                    lm.getCurrentLocation(provider, signal, callbackExecutor) { loc ->
                         ref.set(loc)
                         latch.countDown()
                     }
-                    latch.await(4500L, TimeUnit.MILLISECONDS)
+                    latch.await(timeoutMs, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
-                    // ignore
+                    // ignore provider failure
                 } finally {
                     try {
                         signal.cancel()
@@ -224,10 +292,10 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     }
                     listenerRef = listener
                     @Suppress("DEPRECATION", "MissingPermission")
-                    lm.requestSingleUpdate(enabledProvider, listener, Looper.getMainLooper())
-                    latch.await(4500L, TimeUnit.MILLISECONDS)
+                    lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    latch.await(timeoutMs, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
-                    // ignore
+                    // ignore provider failure
                 } finally {
                     val toRemove = listenerRef
                     if (toRemove != null) {
@@ -240,6 +308,24 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 }
                 ref.get()
             }
+        }
+
+        private fun fetchFreshLocationOnce(lm: LocationManager, fine: Boolean): Location? {
+            val candidates = mutableListOf<Pair<String, Long>>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                candidates.add(Pair(LocationManager.FUSED_PROVIDER, 4000L))
+            }
+            candidates.add(Pair(LocationManager.NETWORK_PROVIDER, 4500L))
+            if (fine) {
+                candidates.add(Pair(LocationManager.GPS_PROVIDER, 5500L))
+            }
+
+            // Try each enabled provider sequentially instead of stopping if FUSED_PROVIDER returns null
+            for ((provider, timeoutMs) in candidates) {
+                val loc = fetchSingleProviderLocation(lm, provider, timeoutMs)
+                if (loc != null) return loc
+            }
+            return null
         }
 
         private fun resolveBestLocation(
@@ -282,7 +368,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
             val canRequestActive = hasBackgroundLocationPermission(context) || forceFreshFix
 
             if (cacheIsStale && canRequestActive) {
-                val fresh = fetchFreshLocationOnce(context, lm, fine)
+                val fresh = fetchFreshLocationOnce(lm, fine)
                 if (fresh != null) return fresh
             }
             return cached
@@ -301,9 +387,11 @@ class LocationSyncReceiver : BroadcastReceiver() {
         private fun runSyncInternal(
             context: Context,
             deliveredLocation: Location?,
-            forceFreshFix: Boolean
+            forceFreshFix: Boolean,
+            source: String,
+            forceIgnoreDistance: Boolean
         ) {
-            if (!PrayerStorage.isAutoGpsEnabled(context)) return
+            if (!PrayerStorage.isAutoGpsEnabled(context) && !forceIgnoreDistance) return
             val fine = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.ACCESS_FINE_LOCATION
@@ -312,32 +400,80 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 context,
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
-            if (!fine && !coarse) return
+            if (!fine && !coarse) {
+                PrayerStorage.recordBgLocationStatus(
+                    context,
+                    status = "no_fg_perm",
+                    detail = "Izin lokasi belum diberikan",
+                    source = source
+                )
+                return
+            }
+
+            if (!isDeviceLocationEnabled(context)) {
+                PrayerStorage.recordBgLocationStatus(
+                    context,
+                    status = "gps_off",
+                    detail = "GPS/Lokasi sistem HP sedang mati",
+                    source = source
+                )
+                return
+            }
 
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
             val bestLoc = resolveBestLocation(context, lm, fine, deliveredLocation, forceFreshFix)
-                ?: return
+            if (bestLoc == null) {
+                val hasBg = hasBackgroundLocationPermission(context)
+                PrayerStorage.recordBgLocationStatus(
+                    context,
+                    status = if (!hasBg) "no_bg_perm" else "no_fix",
+                    detail = if (!hasBg) {
+                        "Izin lokasi latar belum \"Sepanjang waktu\""
+                    } else {
+                        "Belum mendapat sinyal lokasi di latar belakang"
+                    },
+                    source = source
+                )
+                return
+            }
 
             val stored = PrayerStorage.load(context)
             val isCoarseStored = stored?.locationName?.let {
                 it.contains("(GPS)") && !it.contains("Kec.", ignoreCase = true)
             } ?: false
-            if (!isCoarseStored && stored?.lat != null && stored.lon != null) {
+            var movedMeters = -1f
+            val storedLat = stored?.lat
+            val storedLon = stored?.lon
+            if (!forceIgnoreDistance && !isCoarseStored && storedLat != null && storedLon != null) {
                 val results = FloatArray(1)
                 Location.distanceBetween(
-                    stored.lat,
-                    stored.lon,
+                    storedLat,
+                    storedLon,
                     bestLoc.latitude,
                     bestLoc.longitude,
                     results
                 )
-                // Trigger sync when device moves >= 1.5 km (adjacent kecamatan)
-                if (results[0] < MIN_DISTANCE_METERS) return
+                movedMeters = results[0]
+                // Trigger sync when device moves >= 1.0 km
+                if (movedMeters < MIN_DISTANCE_METERS) {
+                    PrayerStorage.recordBgLocationStatus(
+                        context,
+                        status = "unchanged",
+                        detail = "Lokasi tetap (${movedMeters.roundToInt()} m dari titik tersimpan)",
+                        source = source
+                    )
+                    return
+                }
             }
 
-            val placeName = resolvePlaceName(context, bestLoc.latitude, bestLoc.longitude)
-            val timings = fetchAladhanTimings(bestLoc.latitude, bestLoc.longitude) ?: return
+            val placeName = resolvePlaceNameFast(context, bestLoc.latitude, bestLoc.longitude)
+            val onlineTimings = fetchAladhanTimings(bestLoc.latitude, bestLoc.longitude)
+            val timings = onlineTimings ?: PrayerStorage.calculateOfflineKemenagTimings(
+                bestLoc.latitude,
+                bestLoc.longitude
+            )
             val tzLabel = resolveIndonesianTimezoneLabel(bestLoc.latitude, bestLoc.longitude)
+            val usedOffline = onlineTimings == null
 
             if (PrayerStorage.updateSyncedLocationTimings(
                     context = context,
@@ -348,11 +484,24 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     timezoneLabel = tzLabel
                 )
             ) {
+                val modeNote = if (usedOffline) " (offline Kemenag)" else ""
+                val distNote = if (movedMeters >= 0f) {
+                    " · pindah ${String.format(Locale.US, "%.1f", movedMeters / 1000f)} km"
+                } else {
+                    ""
+                }
+                PrayerStorage.recordBgLocationStatus(
+                    context,
+                    status = "synced",
+                    detail = "$placeName$distNote$modeNote",
+                    source = source,
+                    updateSyncTimestamp = true
+                )
                 NotificationHelper.scheduleAllPrayerAlarms(context)
                 PrayerHomeWidgetProvider.updateAllWidgets(context)
                 WisdomHomeWidgetProvider.updateAllWidgets(context)
                 LockscreenWallpaperHelper.syncIfEnabled(context)
-                // Also pull fresh weather for the newly entered city without re-triggering location sync
+                // Pull fresh weather for the newly entered city without re-triggering location sync
                 context.sendBroadcast(
                     Intent(context, PrayerHomeWidgetProvider::class.java).apply {
                         action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
@@ -362,11 +511,13 @@ class LocationSyncReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun resolvePlaceName(context: Context, lat: Double, lon: Double): String {
+        private fun resolvePlaceNameFast(context: Context, lat: Double, lon: Double): String {
+            // 1. Fast single-call Nominatim (3s timeout) for clean Indonesian Kecamatan/Kab/Kota naming
             val nomResult = resolvePlaceViaNominatim(lat, lon)
             if (!nomResult.isNullOrBlank()) return nomResult
 
-            return try {
+            // 2. Built-in Android Geocoder fallback (often works even from cache)
+            val geoResult = try {
                 @Suppress("DEPRECATION")
                 val list = Geocoder(context, Locale("id", "ID")).getFromLocation(lat, lon, 1)
                 val addr = list?.firstOrNull()
@@ -374,43 +525,44 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 val locality = addr?.locality?.takeIf { it.isNotBlank() }?.let { cleanDistrict(it) }
                 val regency = addr?.subAdminArea?.takeIf { it.isNotBlank() }?.let { formatRegency(it) }
                 val state = addr?.adminArea?.takeIf { it.isNotBlank() }
-                if (!subLoc.isNullOrBlank() && !regency.isNullOrBlank() && !state.isNullOrBlank()) {
-                    val kec = resolveKecamatanFromEmsifa(state, regency, listOfNotNull(subLoc, locality))
-                    if (!kec.isNullOrBlank()) return "Kec. $kec, $regency (GPS)"
-                }
                 val local = subLoc ?: locality
                 when {
                     !local.isNullOrBlank() && !regency.isNullOrBlank() &&
                         !regency.contains(local, ignoreCase = true) -> "$local, $regency (GPS)"
                     !regency.isNullOrBlank() -> "$regency (GPS)"
                     !state.isNullOrBlank() -> "$state (GPS)"
-                    else -> "Lokasi GPS Terkini"
+                    else -> null
                 }
-            } catch (_: Exception) {
-                "Lokasi GPS Terkini"
+            } catch (_: Throwable) {
+                null
             }
+            if (!geoResult.isNullOrBlank()) return geoResult
+
+            // 3. Offline coordinate fallback so widget visibly reflects the moved location immediately
+            return String.format(Locale.US, "%.2f, %.2f (GPS)", lat, lon)
         }
 
         private fun resolvePlaceViaNominatim(lat: Double, lon: Double): String? {
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=id&zoom=14")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
+                val httpConn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "MuslimCompanionAndroid/1.0")
                 }
-                if (conn.responseCode !in 200..299) return null
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn = httpConn
+                if (httpConn.responseCode !in 200..299) return null
+                val body = httpConn.inputStream.bufferedReader().use { it.readText() }
                 val addr = JSONObject(body).optJSONObject("address") ?: return null
-                val state = addr.optString("state", "")
                 val regencyRaw = addr.optString("county", "")
                     .ifBlank { addr.optString("city", "") }
                     .ifBlank { addr.optString("state_district", "") }
                 val regency = if (regencyRaw.isNotBlank()) formatRegency(regencyRaw) else ""
                 val explicitKec = cleanDistrict(
-                    addr.optString("city_district", "").ifBlank { addr.optString("district", "") }
+                    addr.optString("city_district", "")
+                        .ifBlank { addr.optString("district", "") }
                         .ifBlank { addr.optString("municipality", "") }
                 )
                 val village = cleanDistrict(
@@ -418,119 +570,45 @@ class LocationSyncReceiver : BroadcastReceiver() {
                         .ifBlank { addr.optString("town", "") }
                         .ifBlank { addr.optString("suburb", "") }
                 )
-                val kec = if (explicitKec.isNotBlank() && !regency.contains(explicitKec, ignoreCase = true)) {
-                    toTitleCase(explicitKec)
-                } else if (state.isNotBlank() && regencyRaw.isNotBlank() && village.isNotBlank()) {
-                    resolveKecamatanFromEmsifa(state, regencyRaw, listOf(village))
-                } else {
-                    ""
-                }
                 when {
-                    kec.isNotBlank() && regency.isNotBlank() -> "Kec. $kec, $regency (GPS)"
+                    explicitKec.isNotBlank() && regency.isNotBlank() &&
+                        !regency.contains(explicitKec, ignoreCase = true) ->
+                        "Kec. ${toTitleCase(explicitKec)}, $regency (GPS)"
                     village.isNotBlank() && regency.isNotBlank() &&
-                        !regency.contains(village, ignoreCase = true) -> "${toTitleCase(village)}, $regency (GPS)"
+                        !regency.contains(village, ignoreCase = true) ->
+                        "${toTitleCase(village)}, $regency (GPS)"
                     regency.isNotBlank() -> "$regency (GPS)"
                     else -> null
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
             } finally {
                 conn?.disconnect()
             }
-        }
-
-        private fun resolveKecamatanFromEmsifa(
-            stateName: String,
-            regencyName: String,
-            candidates: List<String>
-        ): String {
-            return try {
-                val provs = fetchJsonArray("https://www.emsifa.com/api-wilayah-indonesia/api/provinces.json") ?: return ""
-                val provId = findMatchingId(provs, stateName) ?: return ""
-                val regs = fetchJsonArray("https://www.emsifa.com/api-wilayah-indonesia/api/regencies/$provId.json") ?: return ""
-                val regId = findMatchingId(regs, regencyName) ?: return ""
-                val dists = fetchJsonArray("https://www.emsifa.com/api-wilayah-indonesia/api/districts/$regId.json") ?: return ""
-                val normCandidates = candidates.map { normalizeAdmin(it) }.filter { it.length >= 3 }
-                for (i in 0 until dists.length()) {
-                    val dObj = dists.optJSONObject(i) ?: continue
-                    val dName = dObj.optString("name", "")
-                    val dNorm = normalizeAdmin(dName)
-                    if (normCandidates.any { it == dNorm }) return toTitleCase(dName)
-                }
-                val limit = minOf(dists.length(), 18)
-                for (i in 0 until limit) {
-                    val dObj = dists.optJSONObject(i) ?: continue
-                    val dId = dObj.optString("id", "")
-                    val dName = dObj.optString("name", "")
-                    val villages = fetchJsonArray("https://www.emsifa.com/api-wilayah-indonesia/api/villages/$dId.json") ?: continue
-                    for (j in 0 until villages.length()) {
-                        val vName = villages.optJSONObject(j)?.optString("name", "") ?: continue
-                        val vNorm = normalizeAdmin(vName)
-                        if (vNorm.isNotBlank() && normCandidates.any { it == vNorm || (it.length >= 5 && vNorm.contains(it)) }) {
-                            return toTitleCase(dName)
-                        }
-                    }
-                }
-                ""
-            } catch (_: Exception) {
-                ""
-            }
-        }
-
-        private fun fetchJsonArray(urlStr: String): JSONArray? {
-            var conn: HttpURLConnection? = null
-            return try {
-                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3500
-                    readTimeout = 3500
-                    requestMethod = "GET"
-                }
-                if (conn.responseCode !in 200..299) null
-                else JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
-            } catch (_: Exception) {
-                null
-            } finally {
-                conn?.disconnect()
-            }
-        }
-
-        private fun findMatchingId(arr: JSONArray, rawName: String): String? {
-            val target = normalizeAdmin(rawName)
-            if (target.length < 3) return null
-            var fallback: String? = null
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val norm = normalizeAdmin(o.optString("name", ""))
-                if (norm == target) return o.optString("id", "").takeIf { it.isNotBlank() }
-                if (fallback == null && norm.contains(target)) {
-                    fallback = o.optString("id", "").takeIf { it.isNotBlank() }
-                }
-            }
-            return fallback
-        }
-
-        private fun normalizeAdmin(raw: String): String {
-            return raw.uppercase(Locale.US)
-                .replace(Regex("\\b(PROVINSI|KABUPATEN|KAB\\.?|KOTA|KECAMATAN|KEC\\.?|DESA|KELURAHAN|KEL\\.?|PERSIAPAN|DISTRIK)\\b"), " ")
-                .replace(Regex("[^A-Z0-9\\s]"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
         }
 
         private fun cleanDistrict(raw: String): String {
-            return raw.replace(Regex("^(Kecamatan|Kec\\.?|Distrik|Persiapan|Desa|Kelurahan|Kel\\.?)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            return raw.replace(
+                Regex("^(Kecamatan|Kec\\.?|Distrik|Persiapan|Desa|Kelurahan|Kel\\.?)\\s+", RegexOption.IGNORE_CASE),
+                ""
+            ).trim()
         }
 
         private fun formatRegency(raw: String): String {
             val isKota = Regex("^KOTA\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw.trim())
-            val core = raw.replace(Regex("^(KABUPATEN|KAB\\.?|KOTA ADMINISTRASI|KOTA ADM\\.?|KOTA)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            val core = raw.replace(
+                Regex("^(KABUPATEN|KAB\\.?|KOTA ADMINISTRASI|KOTA ADM\\.?|KOTA)\\s+", RegexOption.IGNORE_CASE),
+                ""
+            ).trim()
             if (core.isBlank()) return toTitleCase(raw)
             return "${if (isKota) "Kota" else "Kab."} ${toTitleCase(core)}"
         }
 
         private fun toTitleCase(raw: String): String {
             return raw.lowercase(Locale.US).split(" ").filter { it.isNotBlank() }
-                .joinToString(" ") { w -> w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() } }
+                .joinToString(" ") { w ->
+                    w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+                }
         }
 
         private fun fetchAladhanTimings(lat: Double, lon: Double): JSONObject? {
@@ -542,19 +620,20 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     lon >= 114.45 -> "Asia/Makassar"
                     else -> "Asia/Jakarta"
                 }
-                "&timezonestring=${java.net.URLEncoder.encode(tz, "UTF-8")}"
+                "&timezonestring=${URLEncoder.encode(tz, "UTF-8")}"
             } else {
                 ""
             }
             return try {
                 val url = URL("https://api.aladhan.com/v1/timings?latitude=$lat&longitude=$lon&method=20$tzParam")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
+                val httpConn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
                     requestMethod = "GET"
                 }
-                if (conn.responseCode !in 200..299) return null
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn = httpConn
+                if (httpConn.responseCode !in 200..299) return null
+                val body = httpConn.inputStream.bufferedReader().use { it.readText() }
                 val root = JSONObject(body)
                 val rawTimings = root.optJSONObject("data")?.optJSONObject("timings") ?: return null
                 val rawSunrise = cleanHHMM(rawTimings.optString("Sunrise", "--:--"))
@@ -574,7 +653,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     put("Maghrib", adj("Maghrib"))
                     put("Isha", adj("Isha"))
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
             } finally {
                 conn?.disconnect()
@@ -590,32 +669,65 @@ class LocationSyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!PrayerStorage.isAutoGpsEnabled(context)) {
             unregisterBackgroundLocationUpdates(context)
+            LocationSyncJobService.cancelAll(context)
             return
         }
 
-        // Keep periodic 30-min RTC_WAKEUP alarm alive across Doze mode without churning passive listeners
+        val action = intent.action ?: ""
+        // Keep periodic JobScheduler & AlarmManager alive without churning passive listeners
         NotificationHelper.schedulePeriodicLocationSync(
             context,
-            registerListeners = intent.action != ACTION_PASSIVE_LOCATION_CHANGED
+            registerListeners = action != ACTION_PASSIVE_LOCATION_CHANGED
         )
 
-        if (!hasForegroundLocationPermission(context)) return
+        if (!hasForegroundLocationPermission(context)) {
+            PrayerStorage.recordBgLocationStatus(
+                context,
+                status = "no_fg_perm",
+                detail = "Izin lokasi belum diberikan",
+                source = action.substringAfterLast('.')
+            )
+            return
+        }
 
         val delivered = extractDeliveredLocation(intent)
-        val forceFresh = intent.action == ACTION_WIDGET_FORCE_LOCATION_SYNC
-        if (!running.compareAndSet(false, true)) return
+        val forceFresh = action == ACTION_WIDGET_FORCE_LOCATION_SYNC || action == ACTION_PERIODIC_LOCATION_SYNC
+        val source = when (action) {
+            ACTION_PASSIVE_LOCATION_CHANGED -> "passive_net"
+            ACTION_PERIODIC_LOCATION_SYNC -> "alarm"
+            ACTION_WIDGET_FORCE_LOCATION_SYNC -> "widget_force"
+            else -> "receiver"
+        }
 
-        val appCtx = context.applicationContext
-        val pendingResult = goAsync()
-        syncExecutor.execute {
-            try {
-                runSyncInternal(appCtx, deliveredLocation = delivered, forceFreshFix = forceFresh)
-            } catch (_: Throwable) {
-                // ignore background sync failures cleanly
-            } finally {
-                running.set(false)
-                pendingResult.finish()
+        // If Android handed us a fresh delivered location, process fast with goAsync;
+        // otherwise delegate to JobService so Android gives a full reliable execution window
+        if (delivered != null) {
+            if (!running.compareAndSet(false, true)) return
+            val appCtx = context.applicationContext
+            val pendingResult = goAsync()
+            syncExecutor.execute {
+                try {
+                    runSyncInternal(
+                        appCtx,
+                        deliveredLocation = delivered,
+                        forceFreshFix = false,
+                        source = source,
+                        forceIgnoreDistance = false
+                    )
+                    appCtx.sendBroadcast(
+                        Intent(LocationSyncJobService.ACTION_BG_LOCATION_DIAGNOSTICS).apply {
+                            setPackage(appCtx.packageName)
+                        }
+                    )
+                } catch (_: Throwable) {
+                    // ignore
+                } finally {
+                    running.set(false)
+                    pendingResult.finish()
+                }
             }
+        } else {
+            checkNowInBackground(context, forceFreshFix = forceFresh, source = source)
         }
     }
 }
