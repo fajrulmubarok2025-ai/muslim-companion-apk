@@ -22,10 +22,13 @@ import {
   LayoutGrid,
   Loader2,
   Minus,
+  Moon,
+  Navigation,
   Pin,
   Plus,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Trash2,
@@ -37,6 +40,7 @@ import type { DailyWisdomEntry } from '../data/dailyWisdom';
 import { ASMAUL_HUSNA_LIST } from '../data/extraGuides';
 import type {
   DailyIbadahState,
+  LockscreenSafeZonePreset,
   LockscreenWallpaperConfig,
   LockscreenWallpaperLayout,
   LockscreenWallpaperScene,
@@ -47,14 +51,26 @@ import type {
   QadhaPuasaTracker,
   SunnahIbadahKey,
   WajibPrayerKey,
+  WidgetDisplayPrefs,
+  WidgetFontScale,
   WidgetStylePreset,
   WidgetThemeMode,
 } from '../types/app';
-import { DAYS_ID, getDaysUntilRamadhan, getHijriDate, getPasaran } from '../utils/hijriCalendar';
+import {
+  DAYS_ID,
+  getDaysUntilRamadhan,
+  getFastingAndIslamicStatus,
+  getHijriDate,
+  getPasaran,
+} from '../utils/hijriCalendar';
 import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
 import { copyTextSafe, isNativeAndroidApk, pinNativeAndroidWidget } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
-import { getMonthlyIbadahStats, getWeeklyIbadahStats } from '../utils/storage';
+import {
+  DEFAULT_WIDGET_DISPLAY_PREFS,
+  getMonthlyIbadahStats,
+  getWeeklyIbadahStats,
+} from '../utils/storage';
 import { useLiveClock } from '../utils/useLiveClock';
 import type { WeatherInfo } from '../utils/weather';
 import { WeatherIcon } from './WeatherIcon';
@@ -90,6 +106,15 @@ interface RealtimeWidgetHubProps {
   onChangeCustomLockscreenPhoto: (dataUrl: string) => void;
   onApplyLockscreenWallpaperNow: () => void;
   openWallpaperToken?: number;
+  widgetDisplayPrefs?: WidgetDisplayPrefs;
+  onChangeWidgetDisplayPrefs?: (patch: Partial<WidgetDisplayPrefs>) => void;
+  qiblaDistanceKm?: number;
+  isSafar?: boolean;
+  lastSurahName?: string;
+  lockscreenSlideshowPhotos?: string[];
+  onChangeLockscreenSlideshowPhotos?: (photos: string[]) => void;
+  onUpdateWisdomConfig?: (patch: Partial<LockscreenWisdomConfig>) => void;
+  onOpenQuickAction?: (action: 'tasbih' | 'dzikir' | 'quran' | 'masjid') => void;
 }
 
 const WAJIB_LIST: Array<{ key: WajibPrayerKey; label: string }> = [
@@ -146,6 +171,16 @@ const WIDGET_THEME_OPTIONS: Array<{
     accentTextClass: 'text-amber-200',
     subTextClass: 'text-white/80',
   },
+  {
+    id: 'dynamic',
+    label: 'Material You',
+    containerClass:
+      'bg-gradient-to-br from-teal-900 via-cyan-900 to-slate-900 border-cyan-300/35 text-cyan-50',
+    cellActiveClass: 'bg-cyan-400/30 border-cyan-200 text-white',
+    cellIdleClass: 'bg-white/10 border-cyan-200/20 text-cyan-50',
+    accentTextClass: 'text-cyan-200',
+    subTextClass: 'text-cyan-100/80',
+  },
 ];
 
 const CAL_DAY_HEADERS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
@@ -182,6 +217,15 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onChangeCustomLockscreenPhoto,
     onApplyLockscreenWallpaperNow,
     openWallpaperToken = 0,
+    widgetDisplayPrefs,
+    onChangeWidgetDisplayPrefs,
+    qiblaDistanceKm = 0,
+    isSafar = false,
+    lastSurahName = 'Al-Fatihah',
+    lockscreenSlideshowPhotos = [],
+    onChangeLockscreenSlideshowPhotos,
+    onUpdateWisdomConfig,
+    onOpenQuickAction,
   }) => {
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
     const [studioTab, setStudioTab] = useState<'widgets' | 'wallpaper'>('widgets');
@@ -195,12 +239,17 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const wallpaperCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const customImgCacheRef = useRef<HTMLImageElement | null>(null);
     const photoInputRef = useRef<HTMLInputElement | null>(null);
+    const slideshowInputRef = useRef<HTMLInputElement | null>(null);
     const [monthlyModalOpen, setMonthlyModalOpen] = useState(false);
     const [copiedReport, setCopiedReport] = useState(false);
     const [reportCursor, setReportCursor] = useState(() => {
       const d = new Date();
       return { year: d.getFullYear(), month: d.getMonth() };
     });
+
+    const displayPrefs: WidgetDisplayPrefs = widgetDisplayPrefs || DEFAULT_WIDGET_DISPLAY_PREFS;
+    const fontScaleMultiplier =
+      displayPrefs.fontScale === 'xlarge' ? 1.15 : displayPrefs.fontScale === 'large' ? 1.07 : 1;
 
     const now = useLiveClock(true);
 
@@ -238,12 +287,33 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         afterMaghrib = true;
       }
     }
+    let afterIsya = false;
+    if (isValidHHMM(timings?.Isha)) {
+      const [ih, im] = timings.Isha.split(':').map(Number);
+      if (now.getHours() * 60 + now.getMinutes() >= ih * 60 + im) {
+        afterIsya = true;
+      }
+    }
     const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
-    const { hijriHero, pasaranLabel, shortGregLabel, ramadhanBadgeText } = useMemo(() => {
+    const {
+      hijriHero,
+      pasaranLabel,
+      shortGregLabel,
+      ramadhanBadgeText,
+      todayFastingLabel,
+      tomorrowFastingLabel,
+      ramadhanInfo,
+    } = useMemo(() => {
       const refDate = afterMaghrib
         ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
         : now;
+      const tmrDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
       const ram = getDaysUntilRamadhan(now, hijriOffset);
+      const todayFast = getFastingAndIslamicStatus(now, getHijriDate(now, hijriOffset)).items;
+      const tmrFast = getFastingAndIslamicStatus(
+        tmrDate,
+        getHijriDate(tmrDate, hijriOffset)
+      ).items.filter((x) => x.type !== 'haram');
       return {
         hijriHero: getHijriDate(now, hijriOffset, afterMaghrib ? 1 : 0),
         pasaranLabel: `${DAYS_ID[refDate.getDay()]} ${getPasaran(refDate)}`,
@@ -255,10 +325,51 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         ramadhanBadgeText: ram.isRamadhan
           ? `Ramadhan · Hari ke-${ram.dayOfRamadhan ?? 1}${ram.isLastTenNights ? ' ★' : ''}`
           : `${ram.daysUntil} hari menuju Ramadhan`,
+        todayFastingLabel:
+          todayFast.length > 0 ? todayFast[0].label : ram.isRamadhan ? 'Puasa Ramadhan' : 'Jadwal Puasa',
+        tomorrowFastingLabel: tmrFast.length > 0 ? tmrFast[0].label : '',
+        ramadhanInfo: ram,
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [dayKey, afterMaghrib, hijriOffset]);
 
+    const fastingCountdown = useMemo(() => {
+      const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+      const parseSec = (hhmm?: string): number | null => {
+        if (!isValidHHMM(hhmm)) return null;
+        const [h, m] = hhmm.split(':').map(Number);
+        return h * 3600 + m * 60;
+      };
+      const imsakSec = parseSec(timings?.Imsak);
+      const maghribSec = parseSec(timings?.Maghrib);
+      if (imsakSec !== null && maghribSec !== null) {
+        let targetLabel = 'Buka Puasa (Maghrib)';
+        let rem = 0;
+        let prog = 0;
+        if (nowSec >= imsakSec && nowSec < maghribSec) {
+          targetLabel = 'Menuju Buka (Maghrib)';
+          rem = maghribSec - nowSec;
+          prog = Math.round(((nowSec - imsakSec) / Math.max(1, maghribSec - imsakSec)) * 100);
+        } else {
+          targetLabel = 'Menuju Imsak';
+          const totalNight = 86400 - maghribSec + imsakSec;
+          rem = nowSec >= maghribSec ? 86400 - nowSec + imsakSec : imsakSec - nowSec;
+          const elapsed = nowSec >= maghribSec ? nowSec - maghribSec : 86400 - maghribSec + nowSec;
+          prog = Math.round((elapsed / Math.max(1, totalNight)) * 100);
+        }
+        const h = Math.floor(rem / 3600);
+        const m = Math.floor((rem % 3600) / 60);
+        const s = rem % 60;
+        return {
+          targetLabel,
+          countdown: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`,
+          progress: Math.min(100, Math.max(0, prog)),
+        };
+      }
+      return { targetLabel: 'Menuju Imsak / Buka', countdown: '--:--:--', progress: 0 };
+    }, [now, timings?.Imsak, timings?.Maghrib]);
+
+    const weatherTextForCanvas = weather ? `${weather.tempC}°C ${weather.description}` : '';
     const tzLabel = regionTimezoneLabel || getTimezoneLabel();
     const hh = String(now.getHours()).padStart(2, '0');
     const mn = String(now.getMinutes()).padStart(2, '0');
@@ -303,6 +414,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           customPhotoImg: customImgCacheRef.current,
           includeSimulatedClock: simulateSystemClock,
           animTimeSec,
+          weatherText: weatherTextForCanvas,
+          isAfterIsya: afterIsya,
+          tomorrowFastingLabel,
         });
       };
 
@@ -339,6 +453,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
       compactClockStr,
       customLockscreenPhoto,
       simulateSystemClock,
+      weatherTextForCanvas,
+      afterIsya,
+      tomorrowFastingLabel,
     ]);
 
     useEffect(() => {
@@ -383,6 +500,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           clockStr: compactClockStr,
           customPhotoDataUrl: customLockscreenPhoto || undefined,
           includeSimulatedClock: false,
+          weatherText: weatherTextForCanvas,
+          isAfterIsya: afterIsya,
+          tomorrowFastingLabel,
         });
         await new Promise<void>((resolve) => {
           exportCanvas.toBlob((blob) => {
@@ -428,6 +548,50 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         img.src = srcUrl;
       };
       reader.readAsDataURL(file);
+    };
+
+    const handleSlideshowUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length || !onChangeLockscreenSlideshowPhotos) return;
+      const remainingSlots = Math.max(0, 5 - lockscreenSlideshowPhotos.length);
+      const selected = files.slice(0, remainingSlots);
+      if (!selected.length) return;
+      void Promise.all(
+        selected.map(
+          (file) =>
+            new Promise<string | null>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const srcUrl = typeof reader.result === 'string' ? reader.result : '';
+                if (!srcUrl) return resolve(null);
+                const img = new Image();
+                img.onload = () => {
+                  const maxSide = 960;
+                  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                  const cw = Math.max(1, Math.round(img.width * scale));
+                  const ch = Math.max(1, Math.round(img.height * scale));
+                  const c = document.createElement('canvas');
+                  c.width = cw;
+                  c.height = ch;
+                  const ctx = c.getContext('2d');
+                  if (!ctx) return resolve(null);
+                  ctx.drawImage(img, 0, 0, cw, ch);
+                  resolve(c.toDataURL('image/jpeg', 0.72));
+                };
+                img.onerror = () => resolve(null);
+                img.src = srcUrl;
+              };
+              reader.onerror = () => resolve(null);
+              reader.readAsDataURL(file);
+            })
+        )
+      ).then((results) => {
+        const valid = results.filter((u): u is string => Boolean(u));
+        if (valid.length) {
+          onChangeLockscreenSlideshowPhotos([...lockscreenSlideshowPhotos, ...valid].slice(0, 5));
+        }
+      });
     };
 
     const shiftReportMonth = (delta: number) => {
@@ -957,58 +1121,152 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   transition={{ duration: 0.18 }}
                   className="space-y-4"
                 >
-                  {/* 7-Preset Selector Grid */}
+                  {/* 10-Preset Selector Grid */}
                   <div className="space-y-2.5">
-                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                       {(
                         [
                           { id: '4x3', label: 'Lengkap 4x3' },
                           { id: '4x1', label: 'Ringkas 4x1' },
                           { id: 'timeline', label: 'Timeline 4x2' },
                           { id: 'horizon', label: 'Horizon 2x2' },
+                          { id: 'ramadhan', label: 'Ramadhan' },
+                          { id: 'qibla', label: 'Kiblat/Safar' },
+                          { id: 'quick', label: 'Pintasan' },
                           { id: 'asmaul', label: 'Asmaul 2x2' },
                           { id: 'streak', label: 'Streak +1' },
                           { id: 'wisdom', label: 'Ayat/Hadits' },
                         ] as Array<{ id: WidgetStylePreset; label: string }>
-                      ).map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            setWidgetSizePreview(preset.id);
-                            setPinFeedback(null);
-                          }}
-                          className={`min-h-[36px] px-2 rounded-lg text-[11px] font-bold transition-colors truncate ${
-                            widgetSizePreview === preset.id
-                              ? 'bg-emerald-600 text-white shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700/60'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
+                      ).map((preset) => {
+                        const active = widgetSizePreview === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setWidgetSizePreview(preset.id);
+                              setPinFeedback(null);
+                            }}
+                            className={`relative min-h-[34px] px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate whitespace-nowrap ${
+                              active
+                                ? 'text-white'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700/60'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="widget-preset-active"
+                                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                                className="absolute inset-0 rounded-lg bg-emerald-600 shadow-xs"
+                              />
+                            )}
+                            <span className="relative z-10">{preset.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {widgetSizePreview !== 'wisdom' && (
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="space-y-1.5">
                         <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                           Tema Latar Widget:
                         </span>
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                           {WIDGET_THEME_OPTIONS.map((t) => (
-                            <button
+                            <motion.button
                               key={t.id}
+                              whileTap={{ scale: 0.96 }}
                               type="button"
                               onClick={() => onChangeWidgetTheme(t.id)}
-                              className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold transition-all ${
+                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                 widgetTheme === t.id
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                                   : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                               }`}
                             >
                               {t.label}
-                            </button>
+                            </motion.button>
                           ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Display Customization Controls */}
+                    {onChangeWidgetDisplayPrefs && widgetSizePreview !== 'wisdom' && (
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-3 space-y-2.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>Kustomisasi Tampilan Widget</span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+                            <span>Transparansi Latar</span>
+                            <span className="tabular-nums font-semibold">
+                              {Math.round(displayPrefs.opacity * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.4}
+                            max={1}
+                            step={0.05}
+                            value={displayPrefs.opacity}
+                            onChange={(e) =>
+                              onChangeWidgetDisplayPrefs({ opacity: Number(e.target.value) })
+                            }
+                            className="w-full accent-emerald-600"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                            Ukuran Teks:
+                          </span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                { id: 'normal', label: 'Normal' },
+                                { id: 'large', label: 'Besar' },
+                                { id: 'xlarge', label: 'Ekstra' },
+                              ] as Array<{ id: WidgetFontScale; label: string }>
+                            ).map((sc) => (
+                              <button
+                                key={sc.id}
+                                type="button"
+                                onClick={() => onChangeWidgetDisplayPrefs({ fontScale: sc.id })}
+                                className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  displayPrefs.fontScale === sc.id
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {sc.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 pt-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={displayPrefs.showWeather}
+                              onChange={(e) =>
+                                onChangeWidgetDisplayPrefs({ showWeather: e.target.checked })
+                              }
+                              className="w-4 h-4 accent-emerald-600"
+                            />
+                            <span>Tampilkan Cuaca</span>
+                          </label>
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={displayPrefs.showPasaran}
+                              onChange={(e) =>
+                                onChangeWidgetDisplayPrefs({ showPasaran: e.target.checked })
+                              }
+                              className="w-4 h-4 accent-emerald-600"
+                            />
+                            <span>Pasaran Jawa</span>
+                          </label>
                         </div>
                       </div>
                     )}
@@ -1017,11 +1275,20 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   {/* Interactive Realistic Preview Frame */}
                   <div
                     className={
-                      widgetTheme === 'glass'
+                      widgetTheme === 'glass' || widgetTheme === 'dynamic'
                         ? 'p-2.5 rounded-2xl bg-gradient-to-br from-sky-700 via-teal-700 to-amber-700'
                         : ''
                     }
                   >
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={widgetSizePreview}
+                        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        style={{ opacity: widgetSizePreview === 'wisdom' ? 1 : displayPrefs.opacity }}
+                      >
                     {widgetSizePreview === '4x3' && (
                       <div
                         className={`rounded-2xl border p-4 space-y-2.5 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
@@ -1029,7 +1296,10 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-baseline gap-1.5">
-                              <span className="text-2xl font-extrabold tabular-nums tracking-tight leading-none">
+                              <span
+                                className="text-2xl font-extrabold tabular-nums tracking-tight leading-none"
+                                style={{ fontSize: `${Math.round(24 * fontScaleMultiplier)}px` }}
+                              >
                                 {clockStr}
                               </span>
                               {tzLabel && (
@@ -1047,7 +1317,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                               })}
                             </div>
                             <div className={`text-[10px] truncate ${activeThemeMeta.subTextClass}`}>
-                              {locationName}
+                              {locationName} · Sinkron {compactClockStr}
                             </div>
                           </div>
 
@@ -1058,35 +1328,52 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                             <div className={`text-xs font-extrabold tabular-nums ${activeThemeMeta.accentTextClass}`}>
                               {hijriFullLabel}
                             </div>
-                            <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
-                              {pasaranLabel}
-                            </div>
+                            {displayPrefs.showPasaran && (
+                              <div className={`text-[10px] ${activeThemeMeta.subTextClass}`}>
+                                {pasaranLabel}
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        <div className="border-t border-white/15 pt-2 flex items-center justify-between gap-2 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={onRefreshWeather}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/20 border border-white/20 text-[11px] font-semibold transition-colors max-w-[175px]"
-                          >
-                            {weather ? (
-                              <>
-                                <WeatherIcon kind={weather.kind} className="w-3.5 h-3.5 shrink-0" />
-                                <span className="font-bold tabular-nums shrink-0">{weather.tempC}°C</span>
-                                <span className="truncate">{weather.description}</span>
-                              </>
+                        <div className="border-t border-white/15 pt-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            {displayPrefs.showWeather ? (
+                              <button
+                                type="button"
+                                onClick={onRefreshWeather}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/20 border border-white/20 text-[11px] font-semibold transition-colors max-w-[175px]"
+                              >
+                                {weather ? (
+                                  <>
+                                    <WeatherIcon kind={weather.kind} className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="font-bold tabular-nums shrink-0">{weather.tempC}°C</span>
+                                    <span className="truncate">{weather.description}</span>
+                                  </>
+                                ) : (
+                                  <span>Cuaca · Segarkan</span>
+                                )}
+                                <RefreshCw
+                                  className={`w-3 h-3 shrink-0 ${weatherLoading ? 'animate-spin' : ''}`}
+                                />
+                              </button>
                             ) : (
-                              <span>Cuaca · Segarkan</span>
+                              <span className={`text-[10px] font-medium ${activeThemeMeta.subTextClass}`}>
+                                {nextPrayer ? `Hitung mundur aktif` : 'Hari Ini'}
+                              </span>
                             )}
-                            <RefreshCw
-                              className={`w-3 h-3 shrink-0 ${weatherLoading ? 'animate-spin' : ''}`}
-                            />
-                          </button>
 
-                          <span className={`font-bold tabular-nums shrink-0 ${activeThemeMeta.accentTextClass}`}>
-                            {nextPrayer ? `${nextPrayer.label} ${nextPrayer.timeStr}` : 'Hari Ini'}
-                          </span>
+                            <span className={`font-bold tabular-nums shrink-0 ${activeThemeMeta.accentTextClass}`}>
+                              {nextPrayer ? `${nextPrayer.label} · ${nextPrayer.countdown}` : 'Hari Ini'}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                            <motion.div
+                              className="h-full rounded-full bg-amber-300"
+                              animate={{ width: `${Math.round(pct)}%` }}
+                              transition={{ duration: 0.45, ease: 'easeOut' }}
+                            />
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-5 gap-1 pt-0.5">
@@ -1095,12 +1382,15 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                             return (
                               <div
                                 key={w.key}
-                                className={`rounded-lg py-1.5 px-1 text-center border ${
+                                className={`rounded-lg py-1.5 px-1 text-center border transition-colors ${
                                   active ? activeThemeMeta.cellActiveClass : activeThemeMeta.cellIdleClass
                                 }`}
                               >
                                 <div className="text-[10px] opacity-85">{w.label}</div>
-                                <div className="text-[11px] font-bold tabular-nums mt-0.5">
+                                <div
+                                  className="text-[11px] font-bold tabular-nums mt-0.5"
+                                  style={{ fontSize: `${Math.round(11 * fontScaleMultiplier)}px` }}
+                                >
                                   {timings?.[w.key] || '--:--'}
                                 </div>
                               </div>
@@ -1112,40 +1402,53 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
 
                     {widgetSizePreview === '4x1' && (
                       <div
-                        className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
+                        className={`rounded-2xl border px-3.5 py-3 space-y-2 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
                       >
-                        <div className="min-w-0 shrink-0">
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-xl font-extrabold tabular-nums tracking-tight leading-none">
-                              {compactClockStr}
-                            </span>
-                            {tzLabel && (
-                              <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
-                                {tzLabel}
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0 shrink-0">
+                            <div className="flex items-baseline gap-1">
+                              <span
+                                className="text-xl font-extrabold tabular-nums tracking-tight leading-none"
+                                style={{ fontSize: `${Math.round(20 * fontScaleMultiplier)}px` }}
+                              >
+                                {compactClockStr}
                               </span>
-                            )}
+                              {tzLabel && (
+                                <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
+                                  {tzLabel}
+                                </span>
+                              )}
+                            </div>
+                            <div className={`text-[10px] truncate max-w-[115px] mt-1 ${activeThemeMeta.subTextClass}`}>
+                              {locationName}
+                            </div>
                           </div>
-                          <div className={`text-[10px] truncate max-w-[115px] mt-1 ${activeThemeMeta.subTextClass}`}>
-                            {locationName}
-                          </div>
-                        </div>
 
-                        <div className="flex-1 min-w-0 border-l border-white/15 pl-3">
-                          <div className={`text-[11px] font-extrabold tabular-nums truncate ${activeThemeMeta.accentTextClass}`}>
-                            {nextPrayer
-                              ? `Berikutnya: ${nextPrayer.label} ${nextPrayer.timeStr}`
-                              : 'Jadwal Sholat'}
+                          <div className="flex-1 min-w-0 border-l border-white/15 pl-3">
+                            <div className={`text-[11px] font-extrabold tabular-nums truncate ${activeThemeMeta.accentTextClass}`}>
+                              {nextPrayer
+                                ? `${nextPrayer.label} ${nextPrayer.timeStr} · ${nextPrayer.countdown}`
+                                : 'Jadwal Sholat'}
+                            </div>
+                            <div className={`text-[10px] truncate mt-0.5 ${activeThemeMeta.subTextClass}`}>
+                              {hijriFullLabel}
+                              {displayPrefs.showPasaran ? ` · ${pasaranLabel}` : ''}
+                            </div>
                           </div>
-                          <div className={`text-[10px] truncate mt-0.5 ${activeThemeMeta.subTextClass}`}>
-                            {hijriFullLabel}
-                          </div>
-                        </div>
 
-                        {weather && (
-                          <div className="shrink-0 text-right">
-                            <div className="text-xs font-extrabold tabular-nums">{weather.tempC}°C</div>
-                          </div>
-                        )}
+                          {displayPrefs.showWeather && weather && (
+                            <div className="shrink-0 text-right">
+                              <div className="text-xs font-extrabold tabular-nums">{weather.tempC}°C</div>
+                            </div>
+                          )}
+                        </div>
+                        <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
+                          <motion.div
+                            className="h-full rounded-full bg-amber-300"
+                            animate={{ width: `${Math.round(pct)}%` }}
+                            transition={{ duration: 0.45, ease: 'easeOut' }}
+                          />
+                        </div>
                       </div>
                     )}
 
@@ -1359,6 +1662,120 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       </div>
                     )}
 
+                    {widgetSizePreview === 'ramadhan' && (
+                      <div className="rounded-2xl border border-amber-300/35 bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white p-4 space-y-3 shadow-xl">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-200">
+                              <Moon className="w-3.5 h-3.5" />
+                              <span className="truncate">{todayFastingLabel}</span>
+                            </div>
+                            <div className="text-xs text-purple-100/85 mt-0.5 truncate">
+                              {ramadhanInfo.isRamadhan
+                                ? `Ramadhan Hari ke-${ramadhanInfo.dayOfRamadhan ?? 1}`
+                                : `${ramadhanInfo.daysUntil} hari menuju Ramadhan`}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-bold text-amber-200 tabular-nums whitespace-nowrap">
+                            {hijriFullLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] text-purple-100/80">
+                            {fastingCountdown.targetLabel}
+                          </span>
+                          <span className="font-mono text-2xl font-extrabold text-amber-200 tabular-nums">
+                            {fastingCountdown.countdown}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                          <motion.div
+                            className="h-full rounded-full bg-amber-300"
+                            animate={{ width: `${fastingCountdown.progress}%` }}
+                            transition={{ duration: 0.45, ease: 'easeOut' }}
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 text-center">
+                          {[
+                            { label: 'Imsak', time: timings?.Imsak || '--:--' },
+                            { label: 'Subuh', time: timings?.Fajr || '--:--' },
+                            { label: 'Buka', time: timings?.Maghrib || '--:--' },
+                          ].map((cell) => (
+                            <div key={cell.label} className="rounded-lg bg-white/10 border border-white/15 py-1.5">
+                              <div className="text-[10px] text-purple-100/80">{cell.label}</div>
+                              <div className="text-xs font-extrabold tabular-nums mt-0.5">{cell.time}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {widgetSizePreview === 'qibla' && (
+                      <div className="flex justify-center">
+                        <div className="w-56 rounded-3xl border border-teal-300/35 bg-gradient-to-br from-teal-950 via-emerald-950 to-slate-950 text-white p-4 flex flex-col items-center gap-2.5 shadow-xl">
+                          <div className="w-full flex items-center justify-between text-[10px] font-bold text-teal-200">
+                            <span>Arah Kiblat</span>
+                            <span className={isSafar ? 'text-amber-300' : 'text-emerald-200'}>
+                              {isSafar ? 'Mode Safar' : 'Mukim'}
+                            </span>
+                          </div>
+                          <div className="relative w-20 h-20 rounded-full border-2 border-teal-300/40 bg-white/5 flex items-center justify-center">
+                            <span className="absolute top-1 text-[9px] font-bold text-teal-200/80">U</span>
+                            <motion.div
+                              animate={{ rotate: qiblaBearing }}
+                              transition={{ type: 'spring', stiffness: 120, damping: 16 }}
+                              className="w-full h-full flex items-center justify-center"
+                            >
+                              <Navigation className="w-8 h-8 text-amber-300 fill-amber-300/30" />
+                            </motion.div>
+                          </div>
+                          <div className="text-center space-y-0.5">
+                            <div className="text-2xl font-extrabold tabular-nums leading-none">
+                              {qiblaBearing.toFixed(1)}°
+                            </div>
+                            <div className="text-[11px] text-teal-100/80 tabular-nums">
+                              {qiblaDistanceKm > 0
+                                ? `${Math.round(qiblaDistanceKm).toLocaleString('id-ID')} km ke Ka'bah`
+                                : locationName}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {widgetSizePreview === 'quick' && (
+                      <div className="rounded-2xl border border-slate-700 bg-gradient-to-br from-slate-900 via-emerald-950/60 to-slate-950 text-white p-4 space-y-2.5 shadow-xl">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-bold text-emerald-300">Pintasan Ibadah Cepat</span>
+                          <span className="text-[10px] text-slate-300 truncate max-w-[140px]">
+                            {lastSurahName}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {(
+                            [
+                              { id: 'tasbih', label: 'Tasbih', sub: `${dailyIbadah.dzikirToday}x`, Icon: Sparkles },
+                              { id: 'dzikir', label: 'Dzikir', sub: 'Pagi/Petang', Icon: Moon },
+                              { id: 'quran', label: 'Al-Qur\'an', sub: lastSurahName, Icon: BookOpen },
+                              { id: 'masjid', label: 'Masjid', sub: 'Terdekat', Icon: Compass },
+                            ] as const
+                          ).map(({ id, label, sub, Icon }) => (
+                            <motion.button
+                              key={id}
+                              whileTap={{ scale: 0.94 }}
+                              type="button"
+                              onClick={() => onOpenQuickAction?.(id)}
+                              className="rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 p-2.5 text-center flex flex-col items-center gap-1 transition-colors"
+                            >
+                              <Icon className="w-4 h-4 text-emerald-300" />
+                              <span className="text-[11px] font-bold">{label}</span>
+                              <span className="text-[9px] text-slate-300 truncate max-w-full">{sub}</span>
+                            </motion.button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {widgetSizePreview === 'wisdom' && (() => {
                       const wt = wisdomConfig.theme;
                       const cardCls =
@@ -1409,6 +1826,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         </div>
                       );
                     })()}
+                      </motion.div>
+                    </AnimatePresence>
                   </div>
 
                   {pinFeedback && (
@@ -1425,10 +1844,12 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       <li>Tekan dan tahan area kosong di layar depan (Home Screen) HP Android.</li>
                       <li>Pilih menu <strong>Widget</strong> lalu cari <strong>Muslim Companion</strong>.</li>
                       <li>
-                        Pilih salah satu dari <strong>7 gaya</strong>: <strong>Lengkap (4x3)</strong>,{' '}
+                        Pilih salah satu dari <strong>10 gaya</strong>: <strong>Lengkap (4x3)</strong>,{' '}
                         <strong>Ringkas (4x1)</strong>, <strong>Timeline (4x2)</strong>,{' '}
-                        <strong>Horizon (2x2)</strong>, <strong>Asmaul Husna (2x2)</strong>,{' '}
-                        <strong>Streak &amp; Dzikir +1</strong>, atau <strong>Ayat &amp; Hadits</strong>.
+                        <strong>Horizon (2x2)</strong>, <strong>Ramadhan &amp; Puasa</strong>,{' '}
+                        <strong>Kiblat &amp; Safar</strong>, <strong>Pintasan Cepat</strong>,{' '}
+                        <strong>Asmaul Husna (2x2)</strong>, <strong>Streak &amp; Dzikir +1</strong>,
+                        atau <strong>Ayat &amp; Hadits</strong>.
                       </li>
                     </ol>
                   </div>
@@ -1853,6 +2274,78 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         className="w-4 h-4 accent-emerald-600"
                       />
                     </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Atmosfer Adaptif Cuaca (Hujan · Awan · Cerah)</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(lockscreenWallpaper.weatherAdaptive)}
+                        onChange={(e) => onUpdateLockscreenWallpaper({ weatherAdaptive: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Ringkasan Besok Setelah Isya (Subuh &amp; Tahajud/Puasa)</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.showTomorrowAfterIsha !== false}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ showTomorrowAfterIsha: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+
+                    {/* Device Safe-Zone Preset */}
+                    <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60 space-y-1.5">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Zona Aman Layar Kunci (Anti-Tertutup Jam/Tombol):
+                      </span>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(
+                          [
+                            { id: 'default', label: 'Standar' },
+                            { id: 'samsung', label: 'Samsung' },
+                            { id: 'xiaomi', label: 'Xiaomi' },
+                            { id: 'pixel', label: 'Pixel' },
+                          ] as Array<{ id: LockscreenSafeZonePreset; label: string }>
+                        ).map((zp) => {
+                          const active = (lockscreenWallpaper.safeZonePreset || 'default') === zp.id;
+                          return (
+                            <button
+                              key={zp.id}
+                              type="button"
+                              onClick={() => onUpdateLockscreenWallpaper({ safeZonePreset: zp.id })}
+                              className={`min-h-[32px] px-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                                active
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {zp.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Personal Daily Note */}
+                    <div className="pt-1.5 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+                        <span>Catatan / Target Pribadi di Wallpaper</span>
+                        <span className="tabular-nums">{(lockscreenWallpaper.personalNote || '').length}/80</span>
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        placeholder="Contoh: Target tilawah 1 juz hari ini..."
+                        value={lockscreenWallpaper.personalNote || ''}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ personalNote: e.target.value.slice(0, 80) })
+                        }
+                        className="w-full min-h-[36px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+
                     <div className="pt-1 space-y-1">
                       <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
                         <span>Kegelapan Scrim Bawah</span>
@@ -1874,7 +2367,68 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     </div>
                   </div>
 
-                  {/* Live Android Lockscreen Notification Preview */}
+                  {/* Multi-Photo Slideshow Rotation */}
+                  {onChangeLockscreenSlideshowPhotos && (
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-3.5 space-y-2.5">
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Slideshow Foto Lokal (Maks. 5 Foto)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Berganti otomatis di setiap pergantian waktu sholat
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(lockscreenWallpaper.slideshowEnabled)}
+                          onChange={(e) =>
+                            onUpdateLockscreenWallpaper({ slideshowEnabled: e.target.checked })
+                          }
+                          className="w-4 h-4 accent-emerald-600 shrink-0"
+                        />
+                      </label>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <input
+                          ref={slideshowInputRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={handleSlideshowUpload}
+                          className="hidden"
+                        />
+                        {lockscreenSlideshowPhotos.map((src, idx) => (
+                          <div key={idx} className="relative w-12 h-16 rounded-lg overflow-hidden border border-slate-300 dark:border-slate-600">
+                            <img src={src} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
+                            <button
+                              type="button"
+                              aria-label={`Hapus foto slideshow ${idx + 1}`}
+                              onClick={() =>
+                                onChangeLockscreenSlideshowPhotos(
+                                  lockscreenSlideshowPhotos.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                        {lockscreenSlideshowPhotos.length < 5 && (
+                          <button
+                            type="button"
+                            onClick={() => slideshowInputRef.current?.click()}
+                            className="w-12 h-16 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-emerald-500 flex flex-col items-center justify-center text-[10px] font-semibold text-slate-500 dark:text-slate-400"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>{lockscreenSlideshowPhotos.length}/5</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Live Android Lockscreen Notification Preview + Quiet Hours + Interactive Actions */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -1928,7 +2482,79 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           </button>
                         ) : null}
                       </div>
+                      {wisdomConfig.interactiveActions !== false && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="px-2 py-1 rounded-lg bg-white/15 border border-white/20 text-[10px] font-bold">
+                            ✓ Sudah Sholat
+                          </span>
+                          <span className="px-2 py-1 rounded-lg bg-white/15 border border-white/20 text-[10px] font-bold">
+                            +1 Tasbih
+                          </span>
+                          <span className="px-2 py-1 rounded-lg bg-white/15 border border-white/20 text-[10px] font-bold">
+                            Dzikir
+                          </span>
+                        </div>
+                      )}
                     </div>
+
+                    {onUpdateWisdomConfig && (
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-3 space-y-2 text-xs">
+                        <label className="flex items-center justify-between gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
+                          <span>Tombol Aksi Interaktif (Sudah Sholat, +1 Tasbih, Dzikir)</span>
+                          <input
+                            type="checkbox"
+                            checked={wisdomConfig.interactiveActions !== false}
+                            onChange={(e) =>
+                              onUpdateWisdomConfig({ interactiveActions: e.target.checked })
+                            }
+                            className="w-4 h-4 accent-emerald-600 shrink-0"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
+                          <span>Jam Tenang Notifikasi (Quiet Hours)</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(wisdomConfig.quietHoursEnabled)}
+                            onChange={(e) =>
+                              onUpdateWisdomConfig({ quietHoursEnabled: e.target.checked })
+                            }
+                            className="w-4 h-4 accent-emerald-600 shrink-0"
+                          />
+                        </label>
+                        {wisdomConfig.quietHoursEnabled && (
+                          <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                            <span>Mulai</span>
+                            <select
+                              value={wisdomConfig.quietStartHour ?? 22}
+                              onChange={(e) =>
+                                onUpdateWisdomConfig({ quietStartHour: Number(e.target.value) })
+                              }
+                              className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums"
+                            >
+                              {Array.from({ length: 24 }, (_, h) => (
+                                <option key={h} value={h}>
+                                  {String(h).padStart(2, '0')}:00
+                                </option>
+                              ))}
+                            </select>
+                            <span>sampai</span>
+                            <select
+                              value={wisdomConfig.quietEndHour ?? 4}
+                              onChange={(e) =>
+                                onUpdateWisdomConfig({ quietEndHour: Number(e.target.value) })
+                              }
+                              className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums"
+                            >
+                              {Array.from({ length: 24 }, (_, h) => (
+                                <option key={h} value={h}>
+                                  {String(h).padStart(2, '0')}:00
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Apply / Download Buttons */}

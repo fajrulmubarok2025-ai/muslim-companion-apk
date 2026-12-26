@@ -6,6 +6,8 @@ import type {
   PrayerTimings,
   PushNotificationEntry,
   TasbihSoundStyle,
+  WajibPrayerKey,
+  WidgetFontScale,
   WidgetThemeMode,
   WisdomThemeMode,
 } from '../types/app';
@@ -27,6 +29,17 @@ interface AndroidBridgeApi {
     intervalHours: number,
     offset: number,
     theme: string
+  ) => void;
+  syncLockscreenWisdomExtended?: (
+    enabled: boolean,
+    filter: string,
+    intervalHours: number,
+    offset: number,
+    theme: string,
+    quietEnabled: boolean,
+    quietStartHour: number,
+    quietEndHour: number,
+    interactiveActions: boolean
   ) => void;
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
@@ -63,8 +76,11 @@ interface AndroidBridgeApi {
   applyLockscreenWallpaperNow?: () => boolean;
   getLockscreenWallpaperStatus?: () => string;
   clearCustomLockscreenWallpaperPhoto?: () => void;
+  syncLockscreenSlideshowPhotos?: (photosJson: string) => boolean;
+  clearLockscreenSlideshowPhotos?: () => void;
   pinAppWidget?: (preset: string) => boolean;
   consumeWidgetTasbihDelta?: () => number;
+  consumeWidgetPrayerDoneKeys?: () => string;
   getLastKnownAndroidLocation?: () => string;
   speakText?: (text: string, lang: string) => boolean;
   speakTextWithId?: (text: string, lang: string, utteranceId: string) => boolean;
@@ -399,6 +415,15 @@ export function syncNativeAndroidSchedule(payload: {
   webSoundMode?: 'adzan_file' | 'chime' | 'silent';
   adzanVolume?: number;
   widgetTheme?: WidgetThemeMode;
+  widgetOpacity?: number;
+  widgetFontScale?: WidgetFontScale;
+  widgetShowWeather?: boolean;
+  widgetShowPasaran?: boolean;
+  qiblaBearing?: number;
+  qiblaDistanceKm?: number;
+  isSafar?: boolean;
+  lastSurahNum?: number;
+  lastSurahName?: string;
   extraReminders?: ExtraReminderSettings;
   prayerSoundOverrides?: PrayerSoundOverrides;
   timings: PrayerTimings | null;
@@ -436,9 +461,27 @@ export function syncNativeLockscreenWisdom(config: {
   intervalHours: number;
   offset: number;
   theme: WisdomThemeMode;
+  quietHoursEnabled?: boolean;
+  quietStartHour?: number;
+  quietEndHour?: number;
+  interactiveActions?: boolean;
 }): boolean {
-  if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWisdom) {
-    try {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWisdomExtended) {
+      window.AndroidBridge.syncLockscreenWisdomExtended(
+        config.enabled,
+        config.filter,
+        config.intervalHours,
+        config.offset,
+        config.theme,
+        Boolean(config.quietHoursEnabled),
+        typeof config.quietStartHour === 'number' ? config.quietStartHour : 22,
+        typeof config.quietEndHour === 'number' ? config.quietEndHour : 4,
+        config.interactiveActions !== false
+      );
+      return true;
+    }
+    if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWisdom) {
       window.AndroidBridge.syncLockscreenWisdom(
         config.enabled,
         config.filter,
@@ -447,9 +490,9 @@ export function syncNativeLockscreenWisdom(config: {
         config.theme
       );
       return true;
-    } catch {
-      return false;
     }
+  } catch {
+    return false;
   }
   return false;
 }
@@ -516,6 +559,25 @@ export function clearNativeLockscreenWallpaperPhoto(): void {
   }
 }
 
+export function syncNativeLockscreenSlideshowPhotos(photos: string[]): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenSlideshowPhotos) {
+      return Boolean(window.AndroidBridge.syncLockscreenSlideshowPhotos(JSON.stringify(photos.slice(0, 5))));
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function clearNativeLockscreenSlideshowPhotos(): void {
+  try {
+    window.AndroidBridge?.clearLockscreenSlideshowPhotos?.();
+  } catch {
+    // ignore
+  }
+}
+
 export function pinNativeAndroidWidget(preset: string): boolean {
   try {
     if (typeof window !== 'undefined' && window.AndroidBridge?.pinAppWidget) {
@@ -536,6 +598,22 @@ export function consumeNativeWidgetTasbihDelta(): number {
     // ignore
   }
   return 0;
+}
+
+export function consumeNativeWidgetPrayerDoneKeys(): WajibPrayerKey[] {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.consumeWidgetPrayerDoneKeys) {
+      const raw = window.AndroidBridge.consumeWidgetPrayerDoneKeys();
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const valid = new Set<WajibPrayerKey>(['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']);
+      return parsed.filter((k): k is WajibPrayerKey => typeof k === 'string' && valid.has(k as WajibPrayerKey));
+    }
+  } catch {
+    // ignore
+  }
+  return [];
 }
 
 export function setNativeVolumeDzikir(enabled: boolean): void {

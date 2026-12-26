@@ -13,6 +13,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.PowerManager
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -29,6 +30,9 @@ object NotificationHelper {
     private const val REQ_WISDOM_NEXT = 141
     private const val REQ_WISDOM_COPY = 142
     private const val REQ_WISDOM_SURAH = 143
+    private const val REQ_WISDOM_DONE_PRAYER = 146
+    private const val REQ_WISDOM_TASBIH = 147
+    private const val REQ_WISDOM_DZIKIR = 148
     const val REQ_SILENT_APPLY = 161
     const val REQ_SILENT_RESTORE = 162
 
@@ -194,6 +198,28 @@ object NotificationHelper {
 
         val nowMs = System.currentTimeMillis()
         val (entry, nextRotateAtMs) = DailyWisdomCatalog.selectCurrent(context, nowMs)
+
+        // Quiet hours: hide ongoing notification during rest window, keep auto-rotate alarm alive
+        if (PrayerStorage.isQuietHoursNow(cfg, nowMs)) {
+            nm.cancel(NOTIF_ID_LOCKSCREEN_WISDOM)
+            val rotatePiQuiet = PendingIntent.getBroadcast(
+                context,
+                REQ_WISDOM_ROTATE,
+                rotateIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val wakeAt = (nextRotateAtMs + 2_000L).coerceAtLeast(nowMs + 30 * 60_000L)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wakeAt, rotatePiQuiet)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, wakeAt, rotatePiQuiet)
+                }
+            } catch (_: Exception) {
+                // ignore
+            }
+            return
+        }
         val kindLabel = if (entry.kind == "ayat") "Ayat Pilihan" else "Hadits Pilihan"
         val title = "$kindLabel · ${entry.source}"
         val intervalText = if (cfg.intervalHours >= 24) "Tiap 24 jam" else "Tiap ${cfg.intervalHours} jam"
@@ -261,6 +287,44 @@ object NotificationHelper {
                 else "Muslim Companion · Berganti otomatis di layar terkunci"
             )
             setTextColor(R.id.wisdom_footer, footerColor)
+            setViewVisibility(R.id.wisdom_actions_row, if (cfg.interactiveActions) View.VISIBLE else View.GONE)
+        }
+
+        if (cfg.interactiveActions) {
+            val doneIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                action = LockscreenWisdomReceiver.ACTION_MARK_PRAYER_DONE
+            }
+            val donePending = PendingIntent.getBroadcast(
+                context,
+                REQ_WISDOM_DONE_PRAYER,
+                doneIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val tasbihIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                action = LockscreenWisdomReceiver.ACTION_TAP_TASBIH_NOTIF
+            }
+            val tasbihPending = PendingIntent.getBroadcast(
+                context,
+                REQ_WISDOM_TASBIH,
+                tasbihIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val dzikirIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("openTab", "panduan")
+                putExtra("openQuickAction", "dzikir")
+            }
+            val dzikirPending = PendingIntent.getActivity(
+                context,
+                REQ_WISDOM_DZIKIR,
+                dzikirIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val tasbihTotal = PrayerStorage.load(context)?.tasbihCount ?: PrayerStorage.getWidgetTasbihDelta(context)
+            expandedViews.setTextViewText(R.id.wisdom_btn_tasbih, "+1 Tasbih ($tasbihTotal)")
+            expandedViews.setOnClickPendingIntent(R.id.wisdom_btn_done_prayer, donePending)
+            expandedViews.setOnClickPendingIntent(R.id.wisdom_btn_tasbih, tasbihPending)
+            expandedViews.setOnClickPendingIntent(R.id.wisdom_btn_dzikir, dzikirPending)
         }
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {

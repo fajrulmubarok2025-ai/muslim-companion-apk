@@ -18,6 +18,7 @@ import type {
   SurahDetail,
   TahfidzItem,
   WajibPrayerKey,
+  WidgetDisplayPrefs,
 } from '../types/app';
 import { formatDateKey } from './hijriCalendar';
 
@@ -532,6 +533,7 @@ const BACKUP_KEYS = [
   'hijriOffset',
   'appThemeMode',
   'widgetTheme',
+  'widgetDisplayPrefs',
   'dailyIbadahLog',
   HISTORY_STORAGE_KEY,
   'quranLastRead',
@@ -750,6 +752,44 @@ export function restoreAppBackupJson(rawText: string): { restoredKeys: number } 
   return { restoredKeys };
 }
 
+export const DEFAULT_WIDGET_DISPLAY_PREFS: WidgetDisplayPrefs = {
+  opacity: 1,
+  fontScale: 'normal',
+  showWeather: true,
+  showPasaran: true,
+};
+
+export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
+  try {
+    const raw = localStorage.getItem('widgetDisplayPrefs');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<WidgetDisplayPrefs>;
+      const fs =
+        p.fontScale === 'large' || p.fontScale === 'xlarge' ? p.fontScale : 'normal';
+      return {
+        opacity:
+          typeof p.opacity === 'number' && Number.isFinite(p.opacity)
+            ? Math.min(1, Math.max(0.55, p.opacity))
+            : 1,
+        fontScale: fs,
+        showWeather: typeof p.showWeather === 'boolean' ? p.showWeather : true,
+        showPasaran: typeof p.showPasaran === 'boolean' ? p.showPasaran : true,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_WIDGET_DISPLAY_PREFS };
+}
+
+export function saveWidgetDisplayPrefs(prefs: WidgetDisplayPrefs): void {
+  try {
+    localStorage.setItem('widgetDisplayPrefs', JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
 export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {
   enabled: false,
   scene: 'auto',
@@ -761,6 +801,11 @@ export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {
   layoutStyle: 'centered',
   applyTarget: 'lock',
   autoRestore: true,
+  safeZonePreset: 'default',
+  showTomorrowAfterIsha: true,
+  weatherAdaptive: true,
+  personalNote: '',
+  slideshowEnabled: false,
   overlayDim: 0.45,
 };
 
@@ -770,6 +815,7 @@ export function loadLockscreenWallpaperConfig(): LockscreenWallpaperConfig {
     if (raw) {
       const p = JSON.parse(raw) as Partial<LockscreenWallpaperConfig>;
       const validScenes = new Set(['auto', 'sunset', 'night', 'dawn', 'emerald', 'ramadhan', 'oled']);
+      const validSafeZones = new Set(['default', 'samsung', 'xiaomi', 'pixel']);
       return {
         enabled: typeof p.enabled === 'boolean' ? p.enabled : false,
         scene:
@@ -784,6 +830,15 @@ export function loadLockscreenWallpaperConfig(): LockscreenWallpaperConfig {
         layoutStyle: p.layoutStyle === 'left' ? 'left' : 'centered',
         applyTarget: p.applyTarget === 'both' ? 'both' : 'lock',
         autoRestore: typeof p.autoRestore === 'boolean' ? p.autoRestore : true,
+        safeZonePreset:
+          typeof p.safeZonePreset === 'string' && validSafeZones.has(p.safeZonePreset)
+            ? (p.safeZonePreset as LockscreenWallpaperConfig['safeZonePreset'])
+            : 'default',
+        showTomorrowAfterIsha:
+          typeof p.showTomorrowAfterIsha === 'boolean' ? p.showTomorrowAfterIsha : true,
+        weatherAdaptive: typeof p.weatherAdaptive === 'boolean' ? p.weatherAdaptive : true,
+        personalNote: typeof p.personalNote === 'string' ? p.personalNote.slice(0, 80) : '',
+        slideshowEnabled: typeof p.slideshowEnabled === 'boolean' ? p.slideshowEnabled : false,
         overlayDim:
           typeof p.overlayDim === 'number' && Number.isFinite(p.overlayDim)
             ? Math.min(0.7, Math.max(0.15, p.overlayDim))
@@ -818,6 +873,32 @@ export function saveCustomLockscreenPhoto(dataUrl: string): boolean {
       localStorage.removeItem('lockscreenWallpaperPhoto');
     } else {
       localStorage.setItem('lockscreenWallpaperPhoto', dataUrl);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadLockscreenSlideshowPhotos(): string[] {
+  try {
+    const raw = localStorage.getItem('lockscreenSlideshowPhotos');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLockscreenSlideshowPhotos(photos: string[]): boolean {
+  try {
+    const clean = photos.filter((x) => typeof x === 'string' && x.length > 0).slice(0, 5);
+    if (clean.length === 0) {
+      localStorage.removeItem('lockscreenSlideshowPhotos');
+    } else {
+      localStorage.setItem('lockscreenSlideshowPhotos', JSON.stringify(clean));
     }
     return true;
   } catch {

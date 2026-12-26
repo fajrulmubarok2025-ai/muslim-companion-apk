@@ -1,6 +1,7 @@
 package com.fajrulmubarok.muslimcompanion
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -8,7 +9,13 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class StoredPrayerSchedule(
     val locationName: String,
@@ -46,7 +53,16 @@ data class StoredPrayerSchedule(
     val dzikirToday: Int = 0,
     val tasbihCount: Int = 0,
     val tasbihTarget: Int = 33,
-    val tasbihPhrase: String = "Subhanallah"
+    val tasbihPhrase: String = "Subhanallah",
+    val widgetOpacity: Float = 1.0f,
+    val widgetFontScale: String = "normal",
+    val widgetShowWeather: Boolean = true,
+    val widgetShowPasaran: Boolean = true,
+    val qiblaBearing: Double = 295.0,
+    val qiblaDistanceKm: Int = 0,
+    val isSafar: Boolean = false,
+    val lastSurahNum: Int = 1,
+    val lastSurahName: String = "Al-Fatihah"
 ) {
     fun resolvedSoundModeFor(prayerKey: String): String {
         val override = prayerSoundOverrides[prayerKey]
@@ -76,7 +92,11 @@ data class LockscreenWisdomPrefs(
     val filter: String,
     val intervalHours: Int,
     val offset: Int,
-    val theme: String
+    val theme: String,
+    val quietHoursEnabled: Boolean = false,
+    val quietStartHour: Int = 22,
+    val quietEndHour: Int = 4,
+    val interactiveActions: Boolean = true
 )
 
 data class LockscreenWallpaperPrefs(
@@ -90,7 +110,22 @@ data class LockscreenWallpaperPrefs(
     val showRamadhanBadge: Boolean = true,
     val layoutStyle: String = "centered",
     val applyTarget: String = "lock",
-    val autoRestore: Boolean = true
+    val autoRestore: Boolean = true,
+    val safeZonePreset: String = "default",
+    val showTomorrowAfterIsha: Boolean = true,
+    val weatherAdaptive: Boolean = true,
+    val personalNote: String = "",
+    val slideshowEnabled: Boolean = false
+)
+
+data class FastingCountdownInfo(
+    val isRamadhan: Boolean,
+    val title: String,
+    val subtitle: String,
+    val targetLabel: String,
+    val targetTimeStr: String,
+    val targetMillis: Long,
+    val mustajabText: String
 )
 
 object PrayerStorage {
@@ -108,6 +143,10 @@ object PrayerStorage {
     private const val KEY_WISDOM_INTERVAL = "lockscreen_wisdom_interval_hours"
     private const val KEY_WISDOM_OFFSET = "lockscreen_wisdom_offset"
     private const val KEY_WISDOM_THEME = "lockscreen_wisdom_theme"
+    private const val KEY_WISDOM_QUIET_ENABLED = "lockscreen_wisdom_quiet_enabled"
+    private const val KEY_WISDOM_QUIET_START = "lockscreen_wisdom_quiet_start"
+    private const val KEY_WISDOM_QUIET_END = "lockscreen_wisdom_quiet_end"
+    private const val KEY_WISDOM_INTERACTIVE = "lockscreen_wisdom_interactive"
     private const val KEY_WALLPAPER_CONFIG = "lockscreen_wallpaper_config_json"
     private const val KEY_WALLPAPER_LAST_LOCK_ID = "lockscreen_wallpaper_last_lock_id"
     private const val KEY_WALLPAPER_LAST_SYS_ID = "lockscreen_wallpaper_last_sys_id"
@@ -118,6 +157,7 @@ object PrayerStorage {
     private const val KEY_WALLPAPER_RESTORE_COUNT = "lockscreen_wallpaper_restore_count"
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
+    private const val KEY_WIDGET_PRAYER_DONE_QUEUE = "widget_prayer_done_queue"
     private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
     private const val KEY_LAST_BG_LOC_SYNC_AT = "last_bg_loc_sync_at"
     private const val KEY_LAST_BG_LOC_STATUS = "last_bg_loc_status"
@@ -125,6 +165,7 @@ object PrayerStorage {
     private const val KEY_LAST_BG_LOC_SOURCE = "last_bg_loc_source"
     private const val KEY_PREV_RINGER_MODE = "auto_silent_prev_ringer_mode"
     private const val DIR_MUROTTAL_OFFLINE = "murottal_offline"
+    private const val DIR_WALLPAPER_SLIDESHOW = "lockscreen_slideshow"
 
     private val DAYS_ID = arrayOf("Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu")
     private val MONTHS_ID = arrayOf(
@@ -534,6 +575,9 @@ object PrayerStorage {
         }
         return try {
             val o = JSONObject(raw)
+            val safeZone = o.optString("safeZonePreset", "default").takeIf {
+                it in listOf("default", "samsung", "xiaomi", "pixel")
+            } ?: "default"
             LockscreenWallpaperPrefs(
                 enabled = o.optBoolean("enabled", false),
                 scene = o.optString("scene", "auto").takeIf {
@@ -547,7 +591,12 @@ object PrayerStorage {
                 showRamadhanBadge = o.optBoolean("showRamadhanBadge", true),
                 layoutStyle = if (o.optString("layoutStyle", "centered") == "left") "left" else "centered",
                 applyTarget = if (o.optString("applyTarget", "lock") == "both") "both" else "lock",
-                autoRestore = o.optBoolean("autoRestore", true)
+                autoRestore = o.optBoolean("autoRestore", true),
+                safeZonePreset = safeZone,
+                showTomorrowAfterIsha = o.optBoolean("showTomorrowAfterIsha", true),
+                weatherAdaptive = o.optBoolean("weatherAdaptive", true),
+                personalNote = o.optString("personalNote", "").take(80),
+                slideshowEnabled = o.optBoolean("slideshowEnabled", false)
             )
         } catch (_: Exception) {
             LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)
@@ -596,7 +645,11 @@ object PrayerStorage {
         filter: String,
         intervalHours: Int,
         offset: Int,
-        theme: String = "emerald"
+        theme: String = "emerald",
+        quietHoursEnabled: Boolean? = null,
+        quietStartHour: Int? = null,
+        quietEndHour: Int? = null,
+        interactiveActions: Boolean? = null
     ) {
         val safeFilter = when (filter) {
             "ayat", "hadits" -> filter
@@ -610,14 +663,18 @@ object PrayerStorage {
             "dark", "light" -> theme
             else -> "emerald"
         }
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val editor = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_WISDOM_ENABLED, enabled)
             .putString(KEY_WISDOM_FILTER, safeFilter)
             .putInt(KEY_WISDOM_INTERVAL, safeHours)
             .putInt(KEY_WISDOM_OFFSET, offset.coerceAtLeast(0))
             .putString(KEY_WISDOM_THEME, safeTheme)
-            .apply()
+        if (quietHoursEnabled != null) editor.putBoolean(KEY_WISDOM_QUIET_ENABLED, quietHoursEnabled)
+        if (quietStartHour != null) editor.putInt(KEY_WISDOM_QUIET_START, quietStartHour.coerceIn(0, 23))
+        if (quietEndHour != null) editor.putInt(KEY_WISDOM_QUIET_END, quietEndHour.coerceIn(0, 23))
+        if (interactiveActions != null) editor.putBoolean(KEY_WISDOM_INTERACTIVE, interactiveActions)
+        editor.apply()
     }
 
     fun loadWisdomConfig(context: Context): LockscreenWisdomPrefs {
@@ -639,7 +696,11 @@ object PrayerStorage {
             "dark", "light" -> rawTheme
             else -> "emerald"
         }
-        return LockscreenWisdomPrefs(enabled, filter, hours, offset, theme)
+        val quietEnabled = prefs.getBoolean(KEY_WISDOM_QUIET_ENABLED, false)
+        val quietStart = prefs.getInt(KEY_WISDOM_QUIET_START, 22).coerceIn(0, 23)
+        val quietEnd = prefs.getInt(KEY_WISDOM_QUIET_END, 4).coerceIn(0, 23)
+        val interactive = prefs.getBoolean(KEY_WISDOM_INTERACTIVE, true)
+        return LockscreenWisdomPrefs(enabled, filter, hours, offset, theme, quietEnabled, quietStart, quietEnd, interactive)
     }
 
     fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String {
@@ -730,7 +791,26 @@ object PrayerStorage {
                 dzikirToday = obj.optInt("dzikirToday", 0) + delta,
                 tasbihCount = obj.optInt("tasbihCount", 0) + delta,
                 tasbihTarget = obj.optInt("tasbihTarget", 33).coerceAtLeast(1),
-                tasbihPhrase = obj.optString("tasbihPhrase", "Subhanallah")
+                tasbihPhrase = obj.optString("tasbihPhrase", "Subhanallah"),
+                widgetOpacity = obj.optDouble("widgetOpacity", 1.0).toFloat().coerceIn(0.55f, 1.0f),
+                widgetFontScale = obj.optString("widgetFontScale", "normal").let {
+                    if (it == "large" || it == "xlarge") it else "normal"
+                },
+                widgetShowWeather = obj.optBoolean("widgetShowWeather", true),
+                widgetShowPasaran = obj.optBoolean("widgetShowPasaran", true),
+                qiblaBearing = obj.optDouble("qiblaBearing", Double.NaN).let { saved ->
+                    if (!saved.isNaN()) saved
+                    else if (lat != null && lon != null && !lat.isNaN() && !lon.isNaN()) calculateQiblaFromCoords(lat, lon).first
+                    else 295.0
+                },
+                qiblaDistanceKm = obj.optInt("qiblaDistanceKm", -1).let { saved ->
+                    if (saved >= 0) saved
+                    else if (lat != null && lon != null && !lat.isNaN() && !lon.isNaN()) calculateQiblaFromCoords(lat, lon).second
+                    else 0
+                },
+                isSafar = obj.optBoolean("isSafar", false),
+                lastSurahNum = obj.optInt("lastSurahNum", 1).coerceIn(1, 114),
+                lastSurahName = obj.optString("lastSurahName", "Al-Fatihah").ifBlank { "Al-Fatihah" }
             )
         } catch (_: Exception) {
             null
@@ -925,5 +1005,285 @@ object PrayerStorage {
         if (im == 13) im = 12
         val id = (z - floor(29.5001 * im - 29.0)).toInt().coerceIn(1, 30)
         return Triple(iy, im.coerceIn(1, 12), id)
+    }
+
+    fun calculateQiblaFromCoords(latDeg: Double, lonDeg: Double): Pair<Double, Int> {
+        val kaabaLat = Math.toRadians(21.422487)
+        val kaabaLon = Math.toRadians(39.826206)
+        val uLat = Math.toRadians(latDeg)
+        val uLon = Math.toRadians(lonDeg)
+        val dLon = kaabaLon - uLon
+        val y = sin(dLon) * cos(kaabaLat)
+        val x = cos(uLat) * sin(kaabaLat) - sin(uLat) * cos(kaabaLat) * cos(dLon)
+        val bearing = (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
+        val dLat = kaabaLat - uLat
+        val a = sin(dLat / 2.0) * sin(dLat / 2.0) +
+            cos(uLat) * cos(kaabaLat) * sin(dLon / 2.0) * sin(dLon / 2.0)
+        val c = 2.0 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        val distKm = (6371.0 * c).roundToInt()
+        return Pair(bearing, distKm)
+    }
+
+    fun computePrayerProgressPercent(
+        schedule: StoredPrayerSchedule,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        val slots = listOf(
+            schedule.subuh,
+            schedule.dzuhur,
+            schedule.ashar,
+            schedule.maghrib,
+            schedule.isya
+        )
+        val timesToday = slots.map { parseTimeToday(it, 0) }
+        var prevMs: Long? = null
+        var nextMs: Long? = null
+        for (t in timesToday) {
+            if (t == null) continue
+            if (t <= nowMillis) {
+                prevMs = t
+            } else {
+                nextMs = t
+                break
+            }
+        }
+        val startMs: Long
+        val endMs: Long
+        if (prevMs != null && nextMs != null) {
+            startMs = prevMs
+            endMs = nextMs
+        } else if (prevMs == null && nextMs != null) {
+            val yestIsha = parseTimeToday(schedule.isya, -1) ?: return 0
+            startMs = yestIsha
+            endMs = nextMs
+        } else if (prevMs != null) {
+            val tmrSubuh = parseTimeToday(schedule.subuh, 1) ?: return 0
+            startMs = prevMs
+            endMs = tmrSubuh
+        } else {
+            return 0
+        }
+        val span = (endMs - startMs).coerceAtLeast(1L)
+        return (((nowMillis - startMs).toDouble() / span.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    }
+
+    fun isAfterIsya(
+        schedule: StoredPrayerSchedule?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (schedule == null) return false
+        val ishaMs = parseTimeToday(schedule.isya, 0) ?: return false
+        return nowMillis >= ishaMs
+    }
+
+    fun computeFastingCountdownInfo(
+        schedule: StoredPrayerSchedule?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): FastingCountdownInfo {
+        val offset = schedule?.hijriOffset ?: 0
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, offset)
+        }
+        val (_, hm, hd) = gregorianToHijriTabular(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        val isRamadhan = hm == 9
+        val todayFastLabel = buildTodayFastingLabel(offset, nowMillis)
+        val tmrFastLabel = buildTomorrowFastingLabel(offset, nowMillis)
+
+        val imsakToday = if (schedule != null) parseTimeToday(schedule.imsak, 0) else null
+        val maghribToday = if (schedule != null) parseTimeToday(schedule.maghrib, 0) else null
+        val imsakTomorrow = if (schedule != null) parseTimeToday(schedule.imsak, 1) else null
+
+        val targetLabel: String
+        val targetTimeStr: String
+        val targetMillis: Long
+        if (schedule != null && imsakToday != null && nowMillis < imsakToday) {
+            targetLabel = "Menuju Imsak"
+            targetTimeStr = schedule.imsak
+            targetMillis = imsakToday
+        } else if (schedule != null && maghribToday != null && nowMillis < maghribToday) {
+            targetLabel = if (isRamadhan || todayFastLabel != null) "Menuju Berbuka" else "Menuju Maghrib"
+            targetTimeStr = schedule.maghrib
+            targetMillis = maghribToday
+        } else {
+            targetLabel = "Imsak Besok"
+            targetTimeStr = schedule?.imsak ?: "--:--"
+            targetMillis = imsakTomorrow ?: (nowMillis + 3600_000L * 8L)
+        }
+
+        val title = when {
+            isRamadhan -> "Ramadhan · Hari ke-$hd"
+            todayFastLabel != null -> todayFastLabel
+            tmrFastLabel != null -> "Besok: $tmrFastLabel"
+            else -> buildRamadhanBadgeText(schedule, nowMillis)
+        }
+        val subtitle = when {
+            isRamadhan -> "Jadwal Imsakiyah & Berbuka"
+            todayFastLabel != null -> "Sunnah hari ini · Tetap istiqomah"
+            tmrFastLabel != null -> "Siapkan niat & sahur malam ini"
+            else -> "Pantau puasa sunnah & mustajab"
+        }
+        val mustajabText = if (schedule != null) {
+            val beforeMaghrib = addMinutesToHHMM(schedule.maghrib, -45) ?: schedule.maghrib
+            "Mustajab: $beforeMaghrib–${schedule.maghrib}"
+        } else {
+            "Waktu Mustajab menjelang Maghrib"
+        }
+        return FastingCountdownInfo(isRamadhan, title, subtitle, targetLabel, targetTimeStr, targetMillis, mustajabText)
+    }
+
+    fun buildTodayFastingLabel(hijriOffset: Int, nowMillis: Long = System.currentTimeMillis()): String? {
+        val greg = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val hij = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, hijriOffset)
+        }
+        val (_, hm, hd) = gregorianToHijriTabular(
+            hij.get(Calendar.YEAR),
+            hij.get(Calendar.MONTH) + 1,
+            hij.get(Calendar.DAY_OF_MONTH)
+        )
+        if ((hm == 10 && hd == 1) || (hm == 12 && hd in 10..13) || hm == 9) return null
+        val labels = mutableListOf<String>()
+        if (hm == 1 && hd == 9) labels.add("Puasa Tasu'a")
+        if (hm == 1 && hd == 10) labels.add("Puasa Asyura")
+        if (hm == 10 && hd in 2..7) labels.add("Puasa Syawal")
+        if (hm == 12 && hd in 1..7) labels.add("Awal Dzulhijjah")
+        if (hm == 12 && hd == 8) labels.add("Puasa Tarwiyah")
+        if (hm == 12 && hd == 9) labels.add("Puasa Arafah")
+        if (hd in 13..15) labels.add("Ayyamul Bidh")
+        val dow = greg.get(Calendar.DAY_OF_WEEK)
+        if (dow == Calendar.MONDAY) labels.add("Puasa Senin")
+        if (dow == Calendar.THURSDAY) labels.add("Puasa Kamis")
+        return if (labels.isEmpty()) null else labels.joinToString(" & ")
+    }
+
+    fun getLastSyncTimeLabel(context: Context): String {
+        val ts = getLastBgLocationSyncAt(context)
+        if (ts <= 0L) return "Belum sinkron"
+        val sdf = SimpleDateFormat("HH:mm", Locale.US)
+        return "Sinkron ${sdf.format(Date(ts))}"
+    }
+
+    fun recordWidgetPrayerDone(context: Context, prayerKey: String) {
+        if (prayerKey !in listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")) return
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_WIDGET_PRAYER_DONE_QUEUE, "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        var exists = false
+        for (i in 0 until arr.length()) {
+            if (arr.optString(i) == prayerKey) {
+                exists = true
+                break
+            }
+        }
+        if (!exists) {
+            arr.put(prayerKey)
+            prefs.edit().putString(KEY_WIDGET_PRAYER_DONE_QUEUE, arr.toString()).apply()
+        }
+    }
+
+    fun consumeWidgetPrayerDoneKeys(context: Context): String {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_WIDGET_PRAYER_DONE_QUEUE, "[]") ?: "[]"
+        if (raw != "[]") {
+            prefs.edit().putString(KEY_WIDGET_PRAYER_DONE_QUEUE, "[]").apply()
+        }
+        return raw
+    }
+
+    fun isQuietHoursNow(cfg: LockscreenWisdomPrefs, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!cfg.quietHoursEnabled) return false
+        val hour = Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
+        val start = cfg.quietStartHour.coerceIn(0, 23)
+        val end = cfg.quietEndHour.coerceIn(0, 23)
+        return if (start == end) {
+            false
+        } else if (start < end) {
+            hour in start until end
+        } else {
+            hour >= start || hour < end
+        }
+    }
+
+    fun getSlideshowDir(context: Context): File = File(context.filesDir, DIR_WALLPAPER_SLIDESHOW)
+
+    fun saveSlideshowPhotosJson(context: Context, jsonStr: String): Boolean {
+        return try {
+            val dir = getSlideshowDir(context)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { it.delete() }
+            } else {
+                dir.mkdirs()
+            }
+            val arr = JSONArray(jsonStr)
+            val count = arr.length().coerceAtMost(5)
+            for (i in 0 until count) {
+                val dataUrl = arr.optString(i, "")
+                if (dataUrl.isBlank()) continue
+                val clean = dataUrl.substringAfter("base64,", dataUrl)
+                val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    File(dir, "slide_$i.jpg").writeBytes(bytes)
+                }
+            }
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_WALLPAPER_LAST_SIG)
+                .apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun getSlideshowFiles(context: Context): List<File> {
+        val dir = getSlideshowDir(context)
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.sortedBy { it.name }
+            .orEmpty()
+    }
+
+    fun clearSlideshowPhotos(context: Context) {
+        try {
+            val dir = getSlideshowDir(context)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { it.delete() }
+            }
+        } catch (_: Exception) {
+            // ignore
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_WALLPAPER_LAST_SIG)
+            .apply()
+    }
+
+    fun widgetThemeDrawableRes(theme: String, defaultFallback: Int = R.drawable.widget_bg): Int {
+        return when (theme) {
+            "dark" -> R.drawable.widget_bg_dark
+            "glass" -> R.drawable.widget_bg_glass
+            "dynamic" -> R.drawable.widget_bg_dynamic
+            "emerald" -> R.drawable.widget_bg
+            else -> defaultFallback
+        }
+    }
+
+    fun widgetFontScaleMultiplier(scale: String): Float {
+        return when (scale) {
+            "large" -> 1.10f
+            "xlarge" -> 1.20f
+            else -> 1.0f
+        }
+    }
+
+    fun widgetAlphaInt(opacity: Float): Int {
+        return (opacity.coerceIn(0.55f, 1.0f) * 255f).roundToInt().coerceIn(140, 255)
     }
 }

@@ -19,8 +19,25 @@ export type PrayerKey =
 export type WajibPrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
 export type SunnahIbadahKey = 'dhuha' | 'tahajud' | 'rawatib' | 'sedekah';
 export type AdzanSlotTarget = 'regular' | 'subuh';
-export type WidgetThemeMode = 'emerald' | 'dark' | 'glass';
-export type WidgetStylePreset = '4x3' | '4x1' | 'timeline' | 'horizon' | 'asmaul' | 'streak' | 'wisdom';
+export type WidgetThemeMode = 'emerald' | 'dark' | 'glass' | 'dynamic';
+export type WidgetStylePreset =
+  | '4x3'
+  | '4x1'
+  | 'timeline'
+  | 'horizon'
+  | 'asmaul'
+  | 'streak'
+  | 'wisdom'
+  | 'ramadhan'
+  | 'qibla'
+  | 'quick';
+export type WidgetFontScale = 'normal' | 'large' | 'xlarge';
+export interface WidgetDisplayPrefs {
+  opacity: number;
+  fontScale: WidgetFontScale;
+  showWeather: boolean;
+  showPasaran: boolean;
+}
 export type WisdomFilterMode = 'all' | 'ayat' | 'hadits';
 export type WisdomIntervalHours = 1 | 3 | 6 | 24;
 export type WisdomThemeMode = 'emerald' | 'dark' | 'light';
@@ -34,6 +51,7 @@ export type LockscreenWallpaperScene =
   | 'oled';
 export type LockscreenWallpaperLayout = 'centered' | 'left';
 export type LockscreenWallpaperTarget = 'lock' | 'both';
+export type LockscreenSafeZonePreset = 'default' | 'samsung' | 'xiaomi' | 'pixel';
 export type PrayerSoundChoice = 'default' | 'adzan_file' | 'chime' | 'silent';
 export type PrayerSoundOverrides = Partial<Record<WajibPrayerKey, PrayerSoundChoice>>;
 export type AppFontScale = 'normal' | 'large' | 'xlarge';
@@ -49,6 +67,10 @@ export interface LockscreenWisdomConfig {
   intervalHours: WisdomIntervalHours;
   offset: number;
   theme: WisdomThemeMode;
+  quietHoursEnabled?: boolean;
+  quietStartHour?: number;
+  quietEndHour?: number;
+  interactiveActions?: boolean;
 }
 
 export interface LockscreenWallpaperConfig {
@@ -62,6 +84,11 @@ export interface LockscreenWallpaperConfig {
   layoutStyle?: LockscreenWallpaperLayout;
   applyTarget?: LockscreenWallpaperTarget;
   autoRestore?: boolean;
+  safeZonePreset?: LockscreenSafeZonePreset;
+  showTomorrowAfterIsha?: boolean;
+  weatherAdaptive?: boolean;
+  personalNote?: string;
+  slideshowEnabled?: boolean;
   overlayDim: number;
 }
 

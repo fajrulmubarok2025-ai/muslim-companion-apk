@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mc_dynamic_bg_start">#FF0F3D34</color>
+    <color name="mc_dynamic_bg_end">#FF09231F</color>
+    <color name="mc_dynamic_stroke">#446EE7B7</color>
+    <color name="mc_dynamic_accent">#FF6EE7B7</color>
+</resources>

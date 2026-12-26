@@ -78,7 +78,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         WisdomHomeWidgetProvider.updateAllWidgets(context)
         NotificationHelper.scheduleAllPrayerAlarms(context)
         NotificationHelper.syncLockscreenWisdom(context)
-        LockscreenWallpaperHelper.syncIfEnabled(context)
+        val forceWallpaper = category == "adzan" || category == "refresh_only"
+        LockscreenWallpaperHelper.syncIfEnabled(context, force = forceWallpaper)
         LocationSyncReceiver.checkNowInBackground(context, forceFreshFix = true, source = "alarm")
     }
 }

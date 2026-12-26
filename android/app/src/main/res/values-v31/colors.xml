@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mc_dynamic_bg_start">@android:color/system_accent1_800</color>
+    <color name="mc_dynamic_bg_end">@android:color/system_neutral1_900</color>
+    <color name="mc_dynamic_stroke">@android:color/system_accent1_300</color>
+    <color name="mc_dynamic_accent">@android:color/system_accent1_200</color>
+</resources>

@@ -53,12 +53,10 @@ class AsmaulHusnaWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_asmaul_husna)
             val schedule = PrayerStorage.load(context)
             val theme = schedule?.widgetTheme ?: "emerald"
-            val rootBg = when (theme) {
-                "dark" -> R.drawable.widget_bg_dark
-                "glass" -> R.drawable.widget_bg_glass
-                else -> R.drawable.widget_bg
-            }
+            val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
             views.setInt(R.id.asmaul_widget_root, "setBackgroundResource", rootBg)
+            views.setFloat(R.id.asmaul_widget_root, "setAlpha", opacity)
 
             val entry = AsmaulHusnaCatalog.selectCurrent(context)
             views.setTextViewText(R.id.asmaul_widget_no, "Asmaul Husna #${entry.no}")

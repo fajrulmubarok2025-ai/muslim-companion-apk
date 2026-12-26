@@ -138,6 +138,28 @@ object LockscreenWallpaperHelper {
         return null
     }
 
+    private fun resolveWeatherMood(weatherText: String): String {
+        val lower = weatherText.lowercase()
+        return when {
+            lower.contains("hujan") || lower.contains("gerimis") || lower.contains("petir") || lower.contains("badai") -> "rain"
+            lower.contains("berawan") || lower.contains("kabut") || lower.contains("mendung") -> "cloudy"
+            lower.contains("cerah") -> "clear"
+            else -> "neutral"
+        }
+    }
+
+    private fun pickBackgroundPhotoFile(context: Context, cfg: LockscreenWallpaperPrefs): File? {
+        if (cfg.slideshowEnabled) {
+            val slides = PrayerStorage.getSlideshowFiles(context)
+            if (slides.isNotEmpty()) {
+                val dayIdx = Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % slides.size
+                return slides[dayIdx]
+            }
+        }
+        val custom = PrayerStorage.getCustomWallpaperFile(context)
+        return if (custom.exists() && custom.length() > 0L) custom else null
+    }
+
     private fun buildContentSignature(
         context: Context,
         cfg: LockscreenWallpaperPrefs,
@@ -146,15 +168,17 @@ object LockscreenWallpaperHelper {
     ): String {
         val dateKey = PrayerStorage.todayDateKey()
         val nextKey = if (schedule != null) PrayerStorage.computeNextWajib(schedule)?.key ?: "none" else "none"
+        val afterIsya = if (cfg.showTomorrowAfterIsha) PrayerStorage.isAfterIsya(schedule) else false
+        val weatherMood = if (cfg.weatherAdaptive) resolveWeatherMood(schedule?.weatherText.orEmpty()) else "off"
         val wisdomKey = if (cfg.showWisdom) {
             val (entry, _) = DailyWisdomCatalog.selectCurrent(context)
             "${entry.source}:${entry.arabic.hashCode()}"
         } else {
             "off"
         }
-        val customFile = PrayerStorage.getCustomWallpaperFile(context)
-        val customStamp = if (customFile.exists() && customFile.length() > 0L) {
-            "${customFile.length()}:${customFile.lastModified()}"
+        val bgFile = pickBackgroundPhotoFile(context, cfg)
+        val photoStamp = if (bgFile != null && bgFile.exists() && bgFile.length() > 0L) {
+            "${bgFile.name}:${bgFile.length()}:${bgFile.lastModified()}"
         } else {
             "none"
         }
@@ -164,20 +188,27 @@ object LockscreenWallpaperHelper {
             "empty"
         }
         return listOf(
-            "v2",
+            "v3",
             dateKey,
             effectiveScene,
             cfg.applyTarget,
             cfg.layoutStyle,
+            cfg.safeZonePreset,
             cfg.showWisdom,
             cfg.showSchedule,
             cfg.showSunnahStrip,
             cfg.showLocationBadge,
             cfg.showRamadhanBadge,
+            cfg.showTomorrowAfterIsha,
+            afterIsya,
+            cfg.weatherAdaptive,
+            weatherMood,
+            cfg.personalNote.hashCode(),
+            cfg.slideshowEnabled,
             "%.2f".format(cfg.overlayDim),
             nextKey,
             wisdomKey,
-            customStamp,
+            photoStamp,
             prayerStamp
         ).joinToString("#")
     }
@@ -365,9 +396,9 @@ object LockscreenWallpaperHelper {
         val layoutLeft = cfg.layoutStyle == "left"
 
         var drewCustom = false
-        val customFile = PrayerStorage.getCustomWallpaperFile(context)
-        if (customFile.exists() && customFile.length() > 0L) {
-            val decoded = decodeSampledCustomPhoto(customFile, w, h)
+        val bgPhotoFile = pickBackgroundPhotoFile(context, cfg)
+        if (bgPhotoFile != null && bgPhotoFile.exists() && bgPhotoFile.length() > 0L) {
+            val decoded = decodeSampledCustomPhoto(bgPhotoFile, w, h)
             if (decoded != null) {
                 try {
                     val scale = maxOf(wf / decoded.width, hf / decoded.height)
@@ -388,6 +419,8 @@ object LockscreenWallpaperHelper {
             }
         }
 
+        val weatherMood = if (cfg.weatherAdaptive) resolveWeatherMood(schedule?.weatherText.orEmpty()) else "neutral"
+
         if (!drewCustom) {
             if (scene == "oled") {
                 canvas.drawColor(Color.BLACK)
@@ -395,6 +428,11 @@ object LockscreenWallpaperHelper {
             } else {
                 drawSkyAndMosque(canvas, wf, hf, scene)
             }
+        }
+
+        // Weather-adaptive atmospheric overlay (subtle, tasteful)
+        if (cfg.weatherAdaptive && scene != "oled") {
+            drawWeatherAtmosphere(canvas, wf, hf, weatherMood, drewCustom)
         }
 
         // Refined bottom contrast scrim (lighter on pure OLED unless custom photo)
@@ -416,14 +454,36 @@ object LockscreenWallpaperHelper {
             canvas.drawRect(0f, hf * 0.44f, wf, hf, scrimPaint)
         }
 
-        // Safe-margin bottom anchor so Android shortcut icons & fingerprint sensor stay clear
-        val bottomSafeY = hf * 0.905f
-        val contentWidth = (wf * 0.84f).toInt()
-        val contentLeft = (wf - contentWidth) / 2f
-        val anchorX = if (layoutLeft) wf * 0.08f else wf * 0.5f
+        // Device-specific safe-zone presets so OS clocks, fingerprint sensors & shortcuts stay clear
+        val bottomSafeRatio = when (cfg.safeZonePreset) {
+            "samsung" -> 0.875f
+            "xiaomi" -> 0.892f
+            "pixel" -> 0.912f
+            else -> 0.905f
+        }
+        val widthRatio = when (cfg.safeZonePreset) {
+            "samsung", "xiaomi" -> 0.82f
+            else -> 0.84f
+        }
+        val wisdomTopRatio = when (cfg.safeZonePreset) {
+            "samsung" -> 0.56f
+            "xiaomi" -> 0.58f
+            "pixel" -> 0.62f
+            else -> 0.60f
+        }
+        val schedTopRatio = when (cfg.safeZonePreset) {
+            "samsung" -> 0.70f
+            "xiaomi" -> 0.72f
+            "pixel" -> 0.75f
+            else -> 0.74f
+        }
 
-        // Compute dynamic top position so content stays neatly balanced above safe zone
-        var cursorY = hf * (if (cfg.showWisdom) 0.60f else 0.74f)
+        val bottomSafeY = hf * bottomSafeRatio
+        val contentWidth = (wf * widthRatio).toInt()
+        val contentLeft = (wf - contentWidth) / 2f
+        val anchorX = if (layoutLeft) contentLeft else wf * 0.5f
+
+        var cursorY = hf * (if (cfg.showWisdom) wisdomTopRatio else schedTopRatio)
 
         // Optional Ramadhan Badge
         if (cfg.showRamadhanBadge) {
@@ -618,8 +678,25 @@ object LockscreenWallpaperHelper {
             cursorY = cardTop + cardH + wf * 0.036f
         }
 
-        // Sunnah windows strip
-        if (cfg.showSunnahStrip && schedule != null) {
+        // Sunnah windows strip & post-Isya tomorrow reminder
+        val afterIsyaMode = cfg.showTomorrowAfterIsha && PrayerStorage.isAfterIsya(schedule)
+        if (afterIsyaMode && schedule != null) {
+            val tmrFast = PrayerStorage.buildTomorrowFastingLabel(schedule.hijriOffset)
+            val tmrLine = if (!tmrFast.isNullOrBlank()) {
+                "Subuh besok ${schedule.subuh} · Besok: $tmrFast"
+            } else {
+                "Malam hari · Subuh besok ${schedule.subuh} · Jangan lupa Tahajud"
+            }
+            val tmrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.textAlign = Paint.Align.CENTER
+                this.textSize = wf * 0.0235f
+                this.color = Color.parseColor("#FDE68A")
+                this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                setShadowLayer(6f, 0f, 1f, Color.argb(170, 0, 0, 0))
+            }
+            canvas.drawText(tmrLine, wf * 0.5f, minOf(cursorY, bottomSafeY - wf * 0.032f), tmrPaint)
+            cursorY += wf * 0.032f
+        } else if (cfg.showSunnahStrip && schedule != null) {
             val summary = PrayerStorage.buildSunnahWindowsSummary(schedule)
             if (!summary.isNullOrBlank()) {
                 val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -628,11 +705,74 @@ object LockscreenWallpaperHelper {
                     this.color = Color.argb(215, 203, 213, 225)
                     setShadowLayer(6f, 0f, 1f, Color.argb(165, 0, 0, 0))
                 }
-                canvas.drawText(summary, wf * 0.5f, minOf(cursorY, bottomSafeY), sunPaint)
+                canvas.drawText(summary, wf * 0.5f, minOf(cursorY, bottomSafeY - wf * 0.028f), sunPaint)
+                cursorY += wf * 0.030f
             }
         }
 
+        // Optional personal daily note / target
+        val note = cfg.personalNote.trim()
+        if (note.isNotEmpty()) {
+            val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.textAlign = Paint.Align.CENTER
+                this.textSize = wf * 0.024f
+                this.color = Color.argb(238, 167, 243, 208)
+                this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+                setShadowLayer(8f, 0f, 2f, Color.argb(180, 0, 0, 0))
+            }
+            canvas.drawText("\"$note\"", wf * 0.5f, minOf(cursorY, bottomSafeY), notePaint)
+        }
+
         return bmp
+    }
+
+    private fun drawWeatherAtmosphere(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        mood: String,
+        drewCustom: Boolean
+    ) {
+        when (mood) {
+            "rain" -> {
+                if (!drewCustom) {
+                    canvas.drawColor(Color.argb(62, 12, 24, 48))
+                }
+                val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(68, 186, 230, 253)
+                    this.strokeWidth = maxOf(1.4f, w * 0.0022f)
+                    this.strokeCap = Paint.Cap.ROUND
+                }
+                for (i in 0 until 34) {
+                    val rx = ((i * 73 + 17) % 100) / 100f * w
+                    val ry = ((i * 41 + 9) % 72) / 100f * h
+                    val len = w * (0.026f + (i % 4) * 0.01f)
+                    canvas.drawLine(rx, ry, rx - len * 0.28f, ry + len, rainPaint)
+                }
+            }
+            "cloudy" -> {
+                val cloudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(if (drewCustom) 24 else 38, 226, 232, 240)
+                }
+                canvas.drawOval(RectF(w * 0.04f, h * 0.14f, w * 0.52f, h * 0.24f), cloudPaint)
+                canvas.drawOval(RectF(w * 0.44f, h * 0.21f, w * 0.96f, h * 0.30f), cloudPaint)
+                canvas.drawOval(RectF(-w * 0.08f, h * 0.28f, w * 0.38f, h * 0.36f), cloudPaint)
+            }
+            "clear" -> {
+                val haze = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.78f, h * 0.20f, w * 0.44f,
+                        intArrayOf(
+                            Color.argb(if (drewCustom) 26 else 48, 254, 243, 199),
+                            Color.argb(0, 254, 243, 199)
+                        ),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawCircle(w * 0.78f, h * 0.20f, w * 0.44f, haze)
+            }
+        }
     }
 
     private fun drawCleanCrescent(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {

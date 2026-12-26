@@ -24,6 +24,107 @@ export interface RenderLockscreenWallpaperOptions {
   includeSimulatedClock?: boolean;
   /** Optional animation time in seconds for smooth live preview rendering. */
   animTimeSec?: number;
+  weatherText?: string;
+  isAfterIsya?: boolean;
+  tomorrowFastingLabel?: string;
+}
+
+export function resolveWeatherMood(weatherText?: string): 'rain' | 'cloudy' | 'clear' | 'neutral' {
+  if (!weatherText) return 'neutral';
+  const lower = weatherText.toLowerCase();
+  if (
+    lower.includes('hujan') ||
+    lower.includes('gerimis') ||
+    lower.includes('petir') ||
+    lower.includes('badai') ||
+    lower.includes('rain')
+  ) {
+    return 'rain';
+  }
+  if (
+    lower.includes('berawan') ||
+    lower.includes('mendung') ||
+    lower.includes('kabut') ||
+    lower.includes('awan') ||
+    lower.includes('cloud')
+  ) {
+    return 'cloudy';
+  }
+  if (lower.includes('cerah') || lower.includes('clear') || lower.includes('terang')) {
+    return 'clear';
+  }
+  return 'neutral';
+}
+
+function drawWeatherAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  mood: 'rain' | 'cloudy' | 'clear' | 'neutral',
+  t: number
+): void {
+  if (mood === 'neutral') return;
+  ctx.save();
+  if (mood === 'rain') {
+    // Cool overcast wash + diagonal falling rain streaks
+    const wash = ctx.createLinearGradient(0, 0, 0, h * 0.72);
+    wash.addColorStop(0, 'rgba(15, 23, 42, 0.36)');
+    wash.addColorStop(1, 'rgba(15, 23, 42, 0.08)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, w, h * 0.72);
+
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.28)';
+    ctx.lineWidth = Math.max(1, w * 0.0022);
+    ctx.lineCap = 'round';
+    const drops = 32;
+    for (let i = 0; i < drops; i += 1) {
+      const seed = (i * 9301 + 49297) % 233280;
+      const frac = seed / 233280;
+      const speed = 0.42 + (i % 5) * 0.09;
+      const fall = t > 0 ? (t * speed + frac) % 1 : frac;
+      const sx = ((i * 0.071 + (i % 3) * 0.13) % 1.08) * w - fall * w * 0.08;
+      const sy = fall * h * 0.78 - h * 0.04;
+      const len = h * (0.022 + (i % 4) * 0.007);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - len * 0.22, sy + len);
+      ctx.stroke();
+    }
+  } else if (mood === 'cloudy') {
+    // Soft drifting mist clouds
+    const clouds = [
+      { x: 0.2, y: 0.22, rx: 0.32, ry: 0.06, spd: 0.014, a: 0.14 },
+      { x: 0.72, y: 0.30, rx: 0.36, ry: 0.07, spd: 0.010, a: 0.12 },
+      { x: 0.45, y: 0.40, rx: 0.42, ry: 0.065, spd: 0.008, a: 0.10 },
+    ];
+    for (const c of clouds) {
+      const drift = t > 0 ? ((c.x + t * c.spd) % 1.4) - 0.2 : c.x;
+      const cx = w * drift;
+      const cy = h * c.y;
+      const rx = w * c.rx;
+      const grad = ctx.createRadialGradient(cx, cy, rx * 0.1, cx, cy, rx);
+      grad.addColorStop(0, `rgba(226, 232, 240, ${c.a})`);
+      grad.addColorStop(0.55, `rgba(148, 163, 184, ${(c.a * 0.55).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(148, 163, 184, 0)');
+      ctx.fillStyle = grad;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, (h * c.ry) / rx);
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (mood === 'clear') {
+    const pulse = t > 0 ? 0.94 + Math.sin(t * 0.7) * 0.08 : 1;
+    const haze = ctx.createRadialGradient(w * 0.78, h * 0.18, 0, w * 0.78, h * 0.18, w * 0.52 * pulse);
+    haze.addColorStop(0, 'rgba(254, 243, 199, 0.20)');
+    haze.addColorStop(0.45, 'rgba(251, 191, 36, 0.07)');
+    haze.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, w, h * 0.65);
+  }
+  ctx.restore();
 }
 
 export function resolveEffectiveScene(
@@ -629,6 +730,10 @@ export async function renderLockscreenWallpaperCanvas(
       );
 
       drawMosqueSilhouette(ctx, w, h, scene, tSec);
+
+      if (opts.config.weatherAdaptive) {
+        drawWeatherAtmosphere(ctx, w, h, resolveWeatherMood(opts.weatherText), tSec);
+      }
     }
   }
 
@@ -661,9 +766,36 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.restore();
   }
 
-  // Bottom safe margin matching native Android lockscreen
-  const bottomSafeY = h * 0.905;
-  let cursorY = h * (opts.config.showWisdom ? 0.60 : 0.74);
+  // Device safe-zone presets matching native LockscreenWallpaperHelper.kt
+  const safePreset = opts.config.safeZonePreset || 'default';
+  const bottomSafeRatio =
+    safePreset === 'samsung'
+      ? 0.875
+      : safePreset === 'xiaomi'
+        ? 0.892
+        : safePreset === 'pixel'
+          ? 0.912
+          : 0.905;
+  const widthRatio = safePreset === 'samsung' || safePreset === 'xiaomi' ? 0.82 : 0.84;
+  const wisdomTopRatio =
+    safePreset === 'samsung'
+      ? 0.56
+      : safePreset === 'xiaomi'
+        ? 0.58
+        : safePreset === 'pixel'
+          ? 0.62
+          : 0.60;
+  const schedTopRatio =
+    safePreset === 'samsung'
+      ? 0.70
+      : safePreset === 'xiaomi'
+        ? 0.72
+        : safePreset === 'pixel'
+          ? 0.75
+          : 0.74;
+
+  const bottomSafeY = h * bottomSafeRatio;
+  let cursorY = h * (opts.config.showWisdom ? wisdomTopRatio : schedTopRatio);
   const anchorX = layoutLeft ? w * 0.08 : w * 0.5;
   const textAlign: CanvasTextAlign = layoutLeft ? 'left' : 'center';
 
@@ -732,7 +864,7 @@ export async function renderLockscreenWallpaperCanvas(
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 ${Math.round(w * 0.051)}px "Amiri", serif`;
-    const arabLines = wrapTextLines(ctx, opts.wisdom.arabic, w * 0.84, 2);
+    const arabLines = wrapTextLines(ctx, opts.wisdom.arabic, w * widthRatio, 2);
     for (const line of arabLines) {
       ctx.fillText(line, anchorX, cursorY);
       cursorY += w * 0.068;
@@ -741,7 +873,7 @@ export async function renderLockscreenWallpaperCanvas(
     cursorY += w * 0.008;
     ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
     ctx.font = `500 ${Math.round(w * 0.0315)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    const transLines = wrapTextLines(ctx, opts.wisdom.translation, w * 0.84, 3);
+    const transLines = wrapTextLines(ctx, opts.wisdom.translation, w * widthRatio, 3);
     for (const line of transLines) {
       ctx.fillText(line, anchorX, cursorY);
       cursorY += w * 0.042;
@@ -754,7 +886,7 @@ export async function renderLockscreenWallpaperCanvas(
     cursorY += w * 0.048;
     ctx.restore();
   } else {
-    cursorY = Math.max(cursorY, h * 0.76);
+    cursorY = Math.max(cursorY, h * (schedTopRatio + 0.02));
   }
 
   // Frosted Glass Prayer Schedule Card (6 times)
@@ -819,15 +951,44 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.restore();
   }
 
+  const showTomorrowLine = Boolean(opts.config.showTomorrowAfterIsha && opts.isAfterIsya);
+  const personalNote = (opts.config.personalNote || '').trim();
+  const extraFooterLines = (showTomorrowLine ? 1 : 0) + (personalNote ? 1 : 0);
+
   if (opts.config.showSunnahStrip) {
     const win = calculateSunnahWindows(opts.timings);
     if (win) {
       ctx.save();
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
-      ctx.font = `500 ${Math.round(w * 0.023)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      ctx.fillText(win.summaryText, w * 0.5, Math.min(cursorY, bottomSafeY));
+      ctx.font = `500 ${Math.round(w * 0.022)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const y = Math.min(cursorY, bottomSafeY - extraFooterLines * w * 0.03);
+      ctx.fillText(win.summaryText, w * 0.5, y);
+      cursorY = y + w * 0.03;
       ctx.restore();
     }
+  }
+
+  if (showTomorrowLine) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = `700 ${Math.round(w * 0.0215)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const subuh = opts.timings?.Fajr || '--:--';
+    const tail = opts.tomorrowFastingLabel ? ` · ${opts.tomorrowFastingLabel}` : ' · Siapkan Tahajud';
+    const y = Math.min(cursorY, bottomSafeY - (personalNote ? w * 0.03 : 0));
+    ctx.fillText(`Besok Subuh ${subuh}${tail}`, w * 0.5, y);
+    cursorY = y + w * 0.03;
+    ctx.restore();
+  }
+
+  if (personalNote) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+    ctx.font = `italic 500 ${Math.round(w * 0.0225)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const noteDisplay = personalNote.length > 80 ? `${personalNote.slice(0, 77)}...` : personalNote;
+    ctx.fillText(noteDisplay, w * 0.5, Math.min(cursorY, bottomSafeY));
+    ctx.restore();
   }
 }

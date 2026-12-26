@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.util.TypedValue
 import android.widget.RemoteViews
 
 class PrayerHorizonWidgetProvider : AppWidgetProvider() {
@@ -49,18 +50,26 @@ class PrayerHorizonWidgetProvider : AppWidgetProvider() {
 
             val theme = schedule?.widgetTheme ?: "dark"
             val rootBg = when (theme) {
-                "emerald" -> R.drawable.widget_bg
-                "glass" -> R.drawable.widget_bg_glass
-                else -> R.drawable.widget_bg_horizon
+                "dark" -> R.drawable.widget_bg_horizon
+                else -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_horizon)
             }
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
+
             views.setInt(R.id.horizon_widget_root, "setBackgroundResource", rootBg)
+            views.setFloat(R.id.horizon_widget_root, "setAlpha", opacity)
             views.setTextViewText(R.id.horizon_hijri, calDates.hijriLabel)
+            views.setTextViewTextSize(R.id.horizon_next_time, TypedValue.COMPLEX_UNIT_SP, 28f * fontScale)
+            views.setTextViewTextSize(R.id.horizon_next_label, TypedValue.COMPLEX_UNIT_SP, 14f * fontScale)
 
             if (schedule != null) {
                 views.setTextViewText(
                     R.id.horizon_location_tz,
                     schedule.timezoneLabel.ifBlank { "WIB" }
                 )
+                val progress = PrayerStorage.computePrayerProgressPercent(schedule)
+                views.setProgressBar(R.id.horizon_prayer_progress, 100, progress, false)
+
                 val next = PrayerStorage.computeNextWajib(schedule)
                 if (next != null) {
                     views.setTextViewText(R.id.horizon_next_label, next.label)
@@ -83,6 +92,7 @@ class PrayerHorizonWidgetProvider : AppWidgetProvider() {
                     views.setChronometer(R.id.horizon_countdown, SystemClock.elapsedRealtime(), null, false)
                 }
             } else {
+                views.setProgressBar(R.id.horizon_prayer_progress, 100, 0, false)
                 views.setTextViewText(R.id.horizon_next_label, "Jadwal Sholat")
                 views.setTextViewText(R.id.horizon_next_time, "--:--")
                 views.setChronometer(R.id.horizon_countdown, SystemClock.elapsedRealtime(), null, false)

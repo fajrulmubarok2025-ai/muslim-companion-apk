@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var pendingOpenSurahNum = 0
     private var pendingOpenAyatNum = 1
     private var pendingOpenTab: String? = null
+    private var pendingOpenQuickAction: String? = null
     private var webPageLoaded = false
     private var pendingCameraPermissionRequest: PermissionRequest? = null
     private var tts: TextToSpeech? = null
@@ -139,6 +140,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             webView.post {
                 webView.evaluateJavascript(
                     "window.dispatchEvent(new Event('nativeWidgetTasbihDelta'));",
+                    null
+                )
+            }
+        }
+    }
+
+    private val prayerDoneReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::webView.isInitialized) return
+            val key = intent?.getStringExtra("prayerKey") ?: ""
+            val quoted = JSONObject.quote(key)
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeWidgetPrayerDone',{detail:{prayerKey:$quoted}}));",
                     null
                 )
             }
@@ -349,6 +364,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (tab in setOf("sholat", "quran", "kalender", "panduan", "kiblat", "kajian")) {
             pendingOpenTab = tab
         }
+        val quick = intent.getStringExtra("openQuickAction")?.trim()?.lowercase(Locale.ROOT)
+        if (quick in setOf("tasbih", "dzikir", "masjid")) {
+            pendingOpenQuickAction = quick
+        }
     }
 
     private fun flushPendingSurahOpen() {
@@ -359,6 +378,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             webView.post {
                 webView.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('nativeOpenTab',{detail:{tab:$tabJson}}));",
+                    null
+                )
+            }
+        }
+        val quick = pendingOpenQuickAction
+        if (webPageLoaded && quick != null && ::webView.isInitialized) {
+            pendingOpenQuickAction = null
+            val quickJson = JSONObject.quote(quick)
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeQuickAction',{detail:{action:$quickJson}}));",
                     null
                 )
             }
@@ -665,6 +695,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         ContextCompat.registerReceiver(
             this,
+            prayerDoneReceiver,
+            IntentFilter(LockscreenWisdomReceiver.ACTION_PRAYER_DONE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        ContextCompat.registerReceiver(
+            this,
             wallpaperStatusReceiver,
             IntentFilter(LockscreenWallpaperHelper.ACTION_WALLPAPER_STATUS),
             ContextCompat.RECEIVER_NOT_EXPORTED
@@ -842,6 +879,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         try {
             unregisterReceiver(tasbihDeltaReceiver)
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            unregisterReceiver(prayerDoneReceiver)
         } catch (_: Exception) {
             // ignore
         }
@@ -1071,6 +1113,35 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
+        fun syncLockscreenWisdomExtended(
+            enabled: Boolean,
+            filter: String,
+            intervalHours: Int,
+            offset: Int,
+            theme: String,
+            quietHoursEnabled: Boolean,
+            quietStartHour: Int,
+            quietEndHour: Int,
+            interactiveActions: Boolean
+        ) {
+            PrayerStorage.saveWisdomConfig(
+                context = this@MainActivity,
+                enabled = enabled,
+                filter = filter,
+                intervalHours = intervalHours,
+                offset = offset,
+                theme = theme,
+                quietHoursEnabled = quietHoursEnabled,
+                quietStartHour = quietStartHour,
+                quietEndHour = quietEndHour,
+                interactiveActions = interactiveActions
+            )
+            NotificationHelper.syncLockscreenWisdom(this@MainActivity)
+            WisdomHomeWidgetProvider.updateAllWidgets(this@MainActivity)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity)
+        }
+
+        @JavascriptInterface
         fun syncLockscreenWallpaper(configJson: String, customPhotoBase64: String): Boolean {
             return try {
                 PrayerStorage.saveWallpaperConfig(this@MainActivity, configJson, customPhotoBase64)
@@ -1079,6 +1150,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        @JavascriptInterface
+        fun syncLockscreenSlideshowPhotos(photosJson: String): Boolean {
+            return try {
+                val ok = PrayerStorage.saveSlideshowPhotosJson(this@MainActivity, photosJson)
+                if (ok) LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity, force = true)
+                ok
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun clearLockscreenSlideshowPhotos() {
+            PrayerStorage.clearSlideshowPhotos(this@MainActivity)
+            LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity, force = true)
         }
 
         @JavascriptInterface
@@ -1110,6 +1198,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     "asmaul" -> AsmaulHusnaWidgetProvider::class.java
                     "streak" -> IbadahStreakWidgetProvider::class.java
                     "wisdom" -> WisdomHomeWidgetProvider::class.java
+                    "ramadhan" -> RamadhanFastingWidgetProvider::class.java
+                    "qibla" -> QiblaSafarWidgetProvider::class.java
+                    "quick" -> QuickActionsWidgetProvider::class.java
                     else -> PrayerHomeWidgetProvider::class.java
                 }
                 val provider = ComponentName(this@MainActivity, targetClass)
@@ -1122,6 +1213,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         @JavascriptInterface
         fun consumeWidgetTasbihDelta(): Int {
             return PrayerStorage.consumeWidgetTasbihDelta(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun consumeWidgetPrayerDoneKeys(): String {
+            return PrayerStorage.consumeWidgetPrayerDoneKeys(this@MainActivity)
         }
 
         @JavascriptInterface

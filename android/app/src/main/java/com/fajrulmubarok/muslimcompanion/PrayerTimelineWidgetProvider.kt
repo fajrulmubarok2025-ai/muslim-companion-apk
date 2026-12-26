@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.util.TypedValue
 import android.widget.RemoteViews
 
 class PrayerTimelineWidgetProvider : AppWidgetProvider() {
@@ -49,11 +50,21 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
 
             val theme = schedule?.widgetTheme ?: "dark"
             val rootBg = when (theme) {
-                "emerald" -> R.drawable.widget_bg
-                "glass" -> R.drawable.widget_bg_glass
-                else -> R.drawable.widget_bg_timeline
+                "dark" -> R.drawable.widget_bg_timeline
+                else -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_timeline)
             }
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
+
             views.setInt(R.id.timeline_widget_root, "setBackgroundResource", rootBg)
+            views.setFloat(R.id.timeline_widget_root, "setAlpha", opacity)
+            views.setTextViewTextSize(R.id.timeline_next_name, TypedValue.COMPLEX_UNIT_SP, 16f * fontScale)
+            views.setTextViewTextSize(R.id.timeline_next_time, TypedValue.COMPLEX_UNIT_SP, 15f * fontScale)
+            views.setTextViewTextSize(R.id.tl_time_subuh, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.tl_time_dzuhur, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.tl_time_ashar, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.tl_time_maghrib, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.tl_time_isya, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
 
             if (schedule != null) {
                 views.setTextViewText(R.id.tl_time_subuh, schedule.subuh)
@@ -61,6 +72,9 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.tl_time_ashar, schedule.ashar)
                 views.setTextViewText(R.id.tl_time_maghrib, schedule.maghrib)
                 views.setTextViewText(R.id.tl_time_isya, schedule.isya)
+
+                val progress = PrayerStorage.computePrayerProgressPercent(schedule)
+                views.setProgressBar(R.id.timeline_prayer_progress, 100, progress, false)
 
                 val city = schedule.locationName.substringBefore(",").trim().ifBlank { "Muslim Companion" }
                 views.setTextViewText(R.id.timeline_subtitle, "$city · ${calDates.hijriLabel}")
@@ -100,6 +114,7 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
                     views.setInt(cellId, "setBackgroundResource", bg)
                 }
             } else {
+                views.setProgressBar(R.id.timeline_prayer_progress, 100, 0, false)
                 views.setTextViewText(R.id.timeline_subtitle, calDates.hijriLabel)
                 views.setChronometer(R.id.timeline_countdown, SystemClock.elapsedRealtime(), null, false)
             }

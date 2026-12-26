@@ -14,6 +14,26 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
         const val ACTION_NEXT_WISDOM = "com.fajrulmubarok.muslimcompanion.ACTION_NEXT_WISDOM"
         const val ACTION_COPY_WISDOM = "com.fajrulmubarok.muslimcompanion.ACTION_COPY_WISDOM"
         const val ACTION_WISDOM_OFFSET_CHANGED = "com.fajrulmubarok.muslimcompanion.ACTION_WISDOM_OFFSET_CHANGED"
+        const val ACTION_MARK_PRAYER_DONE = "com.fajrulmubarok.muslimcompanion.ACTION_MARK_PRAYER_DONE"
+        const val ACTION_PRAYER_DONE_CHANGED = "com.fajrulmubarok.muslimcompanion.ACTION_PRAYER_DONE_CHANGED"
+        const val ACTION_TAP_TASBIH_NOTIF = "com.fajrulmubarok.muslimcompanion.ACTION_TAP_TASBIH_NOTIF"
+    }
+
+    private fun resolveCurrentWajibKey(schedule: StoredPrayerSchedule): String {
+        val now = System.currentTimeMillis()
+        val slots = listOf(
+            "Fajr" to schedule.subuh,
+            "Dhuhr" to schedule.dzuhur,
+            "Asr" to schedule.ashar,
+            "Maghrib" to schedule.maghrib,
+            "Isha" to schedule.isya
+        )
+        var current = "Fajr"
+        for ((key, hhmm) in slots) {
+            val ms = PrayerStorage.parseTimeToday(hhmm, 0) ?: continue
+            if (ms <= now) current = key
+        }
+        return current
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
@@ -27,7 +47,11 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
                     filter = cfg.filter,
                     intervalHours = cfg.intervalHours,
                     offset = nextOffset,
-                    theme = cfg.theme
+                    theme = cfg.theme,
+                    quietHoursEnabled = cfg.quietHoursEnabled,
+                    quietStartHour = cfg.quietStartHour,
+                    quietEndHour = cfg.quietEndHour,
+                    interactiveActions = cfg.interactiveActions
                 )
                 NotificationHelper.syncLockscreenWisdom(context)
                 WisdomHomeWidgetProvider.updateAllWidgets(context)
@@ -51,6 +75,33 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
                 } catch (_: Exception) {
                     // ignore clipboard restrictions on background OEMs
                 }
+            }
+            ACTION_MARK_PRAYER_DONE -> {
+                val schedule = PrayerStorage.load(context)
+                if (schedule != null) {
+                    val key = resolveCurrentWajibKey(schedule)
+                    PrayerStorage.recordWidgetPrayerDone(context, key)
+                    Toast.makeText(context, "Alhamdulillah, sholat ditandai selesai", Toast.LENGTH_SHORT).show()
+                    context.sendBroadcast(
+                        Intent(ACTION_PRAYER_DONE_CHANGED).apply {
+                            setPackage(context.packageName)
+                            putExtra("prayerKey", key)
+                        }
+                    )
+                    PrayerHomeWidgetProvider.updateAllWidgets(context)
+                }
+            }
+            ACTION_TAP_TASBIH_NOTIF -> {
+                val delta = PrayerStorage.incrementWidgetTasbihDelta(context)
+                IbadahStreakWidgetProvider.updateAllWidgets(context)
+                QuickActionsWidgetProvider.updateAllWidgets(context)
+                context.sendBroadcast(
+                    Intent(IbadahStreakWidgetProvider.ACTION_TASBIH_DELTA_CHANGED).apply {
+                        setPackage(context.packageName)
+                        putExtra("delta", delta)
+                    }
+                )
+                NotificationHelper.syncLockscreenWisdom(context)
             }
             ACTION_ROTATE_WISDOM -> {
                 NotificationHelper.syncLockscreenWisdom(context)

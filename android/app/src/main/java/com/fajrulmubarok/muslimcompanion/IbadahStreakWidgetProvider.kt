@@ -70,12 +70,10 @@ class IbadahStreakWidgetProvider : AppWidgetProvider() {
             val schedule = PrayerStorage.load(context)
 
             val theme = schedule?.widgetTheme ?: "dark"
-            val rootBg = when (theme) {
-                "emerald" -> R.drawable.widget_bg
-                "glass" -> R.drawable.widget_bg_glass
-                else -> R.drawable.widget_bg_dark
-            }
+            val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_dark)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
             views.setInt(R.id.streak_widget_root, "setBackgroundResource", rootBg)
+            views.setFloat(R.id.streak_widget_root, "setAlpha", opacity)
 
             val streak = schedule?.streakDays ?: 0
             val dzikir = schedule?.dzikirToday ?: PrayerStorage.getWidgetTasbihDelta(context)

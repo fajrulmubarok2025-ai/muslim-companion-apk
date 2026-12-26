@@ -6,6 +6,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -111,6 +114,9 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             AsmaulHusnaWidgetProvider.updateAllWidgets(context)
             IbadahStreakWidgetProvider.updateAllWidgets(context)
             WisdomHomeWidgetProvider.updateAllWidgets(context)
+            RamadhanFastingWidgetProvider.updateAllWidgets(context)
+            QiblaSafarWidgetProvider.updateAllWidgets(context)
+            QuickActionsWidgetProvider.updateAllWidgets(context)
         }
 
         private fun updateSingleWidget(
@@ -123,18 +129,37 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
 
             val theme = schedule?.widgetTheme ?: "emerald"
-            val rootBg = when (theme) {
-                "dark" -> R.drawable.widget_bg_dark
-                "glass" -> R.drawable.widget_bg_glass
-                else -> R.drawable.widget_bg
+            val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg)
+            val normalCellBg = if (theme == "emerald" || theme == "dynamic") {
+                R.drawable.widget_cell_bg
+            } else {
+                R.drawable.widget_cell_bg_dark
             }
-            val normalCellBg = if (theme == "emerald") R.drawable.widget_cell_bg else R.drawable.widget_cell_bg_dark
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
+            val showWeather = schedule?.widgetShowWeather ?: true
+            val showPasaran = schedule?.widgetShowPasaran ?: true
+
             views.setInt(R.id.widget_root, "setBackgroundResource", rootBg)
+            views.setFloat(R.id.widget_root, "setAlpha", opacity)
 
             views.setTextViewText(R.id.widget_gregorian_date, calDates.gregorianLabel)
             views.setTextViewText(R.id.widget_hijri_kicker, calDates.kicker)
             views.setTextViewText(R.id.widget_hijri, calDates.hijriLabel)
             views.setTextViewText(R.id.widget_pasaran, calDates.pasaranLabel)
+            views.setViewVisibility(R.id.widget_pasaran, if (showPasaran) View.VISIBLE else View.GONE)
+            views.setTextViewText(R.id.widget_sync_status, PrayerStorage.getLastSyncTimeLabel(context))
+
+            views.setTextViewTextSize(R.id.widget_clock, TypedValue.COMPLEX_UNIT_SP, 25f * fontScale)
+            views.setTextViewTextSize(R.id.widget_hijri, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.widget_next_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.widget_subuh_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.widget_dzuhur_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.widget_ashar_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.widget_maghrib_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setTextViewTextSize(R.id.widget_isya_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+
+            views.setViewVisibility(R.id.widget_weather_chip, if (showWeather) View.VISIBLE else View.GONE)
 
             if (schedule != null) {
                 views.setTextViewText(
@@ -155,13 +180,34 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_maghrib_time, schedule.maghrib)
                 views.setTextViewText(R.id.widget_isya_time, schedule.isya)
 
+                val progress = PrayerStorage.computePrayerProgressPercent(schedule)
+                views.setProgressBar(R.id.widget_prayer_progress, 100, progress, false)
+
                 val next = PrayerStorage.computeNextWajib(schedule)
                 if (next != null) {
                     views.setTextViewText(R.id.widget_next_title, next.label)
                     views.setTextViewText(R.id.widget_next_time, next.timeStr)
+                    val remaining = next.triggerAtMillis - System.currentTimeMillis()
+                    if (remaining > 1_000L) {
+                        views.setChronometerCountDown(R.id.widget_next_countdown, true)
+                        views.setChronometer(
+                            R.id.widget_next_countdown,
+                            SystemClock.elapsedRealtime() + remaining,
+                            null,
+                            true
+                        )
+                    } else {
+                        views.setChronometer(
+                            R.id.widget_next_countdown,
+                            SystemClock.elapsedRealtime(),
+                            "Saatnya",
+                            false
+                        )
+                    }
                 } else {
                     views.setTextViewText(R.id.widget_next_title, "Hari Ini")
                     views.setTextViewText(R.id.widget_next_time, "--:--")
+                    views.setChronometer(R.id.widget_next_countdown, SystemClock.elapsedRealtime(), null, false)
                 }
 
                 val cellMap = mapOf(
@@ -175,6 +221,9 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                     val bg = if (next?.key == key) R.drawable.widget_cell_active else normalCellBg
                     views.setInt(cellId, "setBackgroundResource", bg)
                 }
+            } else {
+                views.setProgressBar(R.id.widget_prayer_progress, 100, 0, false)
+                views.setChronometer(R.id.widget_next_countdown, SystemClock.elapsedRealtime(), null, false)
             }
 
             // Tap root -> open MainActivity

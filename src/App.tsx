@@ -107,6 +107,7 @@ import type {
   TasbihSoundStyle,
   TvChannel,
   WajibPrayerKey,
+  WidgetDisplayPrefs,
   WidgetThemeMode,
 } from './types/app';
 import {
@@ -119,8 +120,10 @@ import {
 import {
   applyNativeLockscreenWallpaperNow,
   clearNativeAdzanAudio,
+  clearNativeLockscreenSlideshowPhotos,
   clearNativeLockscreenWallpaperPhoto,
   clearNativeSubuhAdzanAudio,
+  consumeNativeWidgetPrayerDoneKeys,
   consumeNativeWidgetTasbihDelta,
   copyTextSafe,
   dispatchSystemNotification,
@@ -144,6 +147,7 @@ import {
   stopNativeAdzanAudio,
   syncNativeAndroidSchedule,
   syncNativeAutoGpsPreference,
+  syncNativeLockscreenSlideshowPhotos,
   syncNativeLockscreenWallpaper,
   syncNativeLockscreenWisdom,
   triggerNativeFreshLocation,
@@ -181,6 +185,7 @@ import {
   loadFavoriteCities,
   loadFridayChecklist,
   loadHomeDomicile,
+  loadLockscreenSlideshowPhotos,
   loadLockscreenWallpaperConfig,
   loadNightRoutine,
   loadPushHistory,
@@ -189,6 +194,7 @@ import {
   loadRawatibState,
   loadSavedAdzanFile,
   loadSedekahAmanah,
+  loadWidgetDisplayPrefs,
   markBackupExported,
   restoreAppBackupJson,
   saveCustomAdzanFile,
@@ -197,6 +203,7 @@ import {
   saveFavoriteCities,
   saveFridayChecklist,
   saveHomeDomicile,
+  saveLockscreenSlideshowPhotos,
   saveLockscreenWallpaperConfig,
   saveMonthlyScheduleCache,
   saveNightRoutine,
@@ -205,6 +212,7 @@ import {
   saveQadhaSholat,
   saveRawatibState,
   saveSedekahAmanah,
+  saveWidgetDisplayPrefs,
 } from './utils/storage';
 import {
   type WeatherInfo,
@@ -413,10 +421,17 @@ export default function App() {
   const [customLockscreenPhoto, setCustomLockscreenPhoto] = useState<string>(() =>
     loadCustomLockscreenPhoto()
   );
+  const [lockscreenSlideshowPhotos, setLockscreenSlideshowPhotos] = useState<string[]>(() =>
+    loadLockscreenSlideshowPhotos()
+  );
+  const [widgetDisplayPrefs, setWidgetDisplayPrefs] = useState<WidgetDisplayPrefs>(() =>
+    loadWidgetDisplayPrefs()
+  );
   const [wallpaperStatus, setWallpaperStatus] = useState<LockscreenWallpaperStatus | null>(() =>
     getNativeLockscreenWallpaperStatus()
   );
   const lastWallpaperSyncRef = useRef<string>('');
+  const lastSlideshowSyncRef = useRef<string>('');
   const [openWallpaperToken, setOpenWallpaperToken] = useState(0);
   const [extraReminders, setExtraReminders] = useState<ExtraReminderSettings>(() => {
     const defaults: ExtraReminderSettings = {
@@ -637,14 +652,53 @@ export default function App() {
         localStorage.setItem('tasbihCount', String(sum));
       }
     };
+    const flushNativePrayerDoneKeys = () => {
+      const doneKeys = consumeNativeWidgetPrayerDoneKeys();
+      if (doneKeys.length === 0) return;
+      setDailyIbadah((prev) => {
+        const nextDone = { ...prev.prayersDone };
+        let changed = false;
+        for (const k of doneKeys) {
+          if (!nextDone[k]) {
+            nextDone[k] = true;
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        const next: DailyIbadahState = {
+          ...prev,
+          dateKey: formatDateKey(new Date()),
+          prayersDone: nextDone,
+        };
+        saveDailyIbadah(next);
+        return next;
+      });
+    };
     const onAndroidResumed = () => {
       setNotifPerm(getNotificationPermissionState());
       flushNativeTasbihDelta();
+      flushNativePrayerDoneKeys();
     };
     const onNativeWidgetTasbihDelta = () => {
       flushNativeTasbihDelta();
     };
+    const onNativeWidgetPrayerDone = () => {
+      flushNativePrayerDoneKeys();
+    };
+    const onNativeQuickAction = (e: Event) => {
+      const action = (e as CustomEvent<string | { action?: string }>).detail;
+      const key = typeof action === 'string' ? action : action?.action;
+      if (key === 'tasbih' || key === 'dzikir') {
+        setActiveTab('panduan');
+      } else if (key === 'masjid') {
+        setActiveTab('kiblat');
+      } else if (key === 'quran') {
+        setHasOpenedQuran(true);
+        setActiveTab('quran');
+      }
+    };
     flushNativeTasbihDelta();
+    flushNativePrayerDoneKeys();
     const onNativeWisdomOffsetChanged = (e: CustomEvent<number>) => {
       const nextOffset = Number(e.detail);
       if (!Number.isFinite(nextOffset)) return;
@@ -674,6 +728,8 @@ export default function App() {
     window.addEventListener('nativeAdzanEnded', onNativeAdzanEnded);
     window.addEventListener('androidAppResumed', onAndroidResumed);
     window.addEventListener('nativeWidgetTasbihDelta', onNativeWidgetTasbihDelta);
+    window.addEventListener('nativeWidgetPrayerDone', onNativeWidgetPrayerDone);
+    window.addEventListener('nativeQuickAction', onNativeQuickAction);
     window.addEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
     const onNativeOpenTab = (e: Event) => {
       const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
@@ -697,6 +753,8 @@ export default function App() {
       window.removeEventListener('nativeAdzanEnded', onNativeAdzanEnded);
       window.removeEventListener('androidAppResumed', onAndroidResumed);
       window.removeEventListener('nativeWidgetTasbihDelta', onNativeWidgetTasbihDelta);
+      window.removeEventListener('nativeWidgetPrayerDone', onNativeWidgetPrayerDone);
+      window.removeEventListener('nativeQuickAction', onNativeQuickAction);
       window.removeEventListener('nativeWisdomOffsetChanged', onNativeWisdomOffsetChanged as EventListener);
       window.removeEventListener('nativeOpenQuranSurah', onNativeOpenQuranSurah as EventListener);
       window.removeEventListener('nativeOpenTab', onNativeOpenTab as EventListener);
@@ -1791,6 +1849,24 @@ export default function App() {
 
   const qiblaBearing = useMemo(() => calculateQibla(coords.lat, coords.lon), [coords.lat, coords.lon]);
   const qiblaDistanceKm = useMemo(() => calculateDistanceKm(coords.lat, coords.lon), [coords.lat, coords.lon]);
+  const isSafar = useMemo(() => {
+    if (!domicile) return false;
+    return computeGeoDistanceKm(domicile.lat, domicile.lon, coords.lat, coords.lon) >= 80;
+  }, [coords.lat, coords.lon, domicile]);
+  const lastSurahInfo = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('quranLastRead');
+      if (raw) {
+        const list = JSON.parse(raw) as Array<{ nomor?: number; namaLatin?: string }>;
+        if (Array.isArray(list) && list.length > 0 && list[0]?.nomor && list[0]?.namaLatin) {
+          return { nomor: Number(list[0].nomor), namaLatin: String(list[0].namaLatin) };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { nomor: 1, namaLatin: 'Al-Fatihah' };
+  }, [activeTab]);
   const unreadNotifs = useMemo(() => pushHistory.filter((n) => !n.read).length, [pushHistory]);
   const weatherWidgetText = useMemo(() => formatWeatherWidgetText(weather), [weather]);
 
@@ -1819,6 +1895,15 @@ export default function App() {
       webSoundMode,
       adzanVolume,
       widgetTheme,
+      widgetOpacity: widgetDisplayPrefs.opacity,
+      widgetFontScale: widgetDisplayPrefs.fontScale,
+      widgetShowWeather: widgetDisplayPrefs.showWeather,
+      widgetShowPasaran: widgetDisplayPrefs.showPasaran,
+      qiblaBearing,
+      qiblaDistanceKm,
+      isSafar,
+      lastSurahNum: lastSurahInfo.nomor,
+      lastSurahName: lastSurahInfo.namaLatin,
       extraReminders,
       prayerSoundOverrides,
       timings,
@@ -1844,9 +1929,14 @@ export default function App() {
     derived.hijriSummaryText,
     extraReminders,
     hijriOffset,
+    isSafar,
+    lastSurahInfo.namaLatin,
+    lastSurahInfo.nomor,
     locationName,
     prayerSoundOverrides,
     preAdzanMinutes,
+    qiblaBearing,
+    qiblaDistanceKm,
     regionTimezoneLabel,
     tasbihCount,
     tasbihPhrase,
@@ -1854,6 +1944,10 @@ export default function App() {
     timings,
     weatherWidgetText,
     webSoundMode,
+    widgetDisplayPrefs.fontScale,
+    widgetDisplayPrefs.opacity,
+    widgetDisplayPrefs.showPasaran,
+    widgetDisplayPrefs.showWeather,
     widgetTheme,
   ]);
 
@@ -1875,6 +1969,15 @@ export default function App() {
     lastWallpaperSyncRef.current = syncKey;
     syncNativeLockscreenWallpaper(lockscreenWallpaper, customLockscreenPhoto);
   }, [customLockscreenPhoto, lockscreenWallpaper]);
+
+  useEffect(() => {
+    const key = lockscreenSlideshowPhotos.map((p) => p.length).join(',');
+    if (lastSlideshowSyncRef.current === key) return;
+    lastSlideshowSyncRef.current = key;
+    if (lockscreenSlideshowPhotos.length > 0) {
+      syncNativeLockscreenSlideshowPhotos(lockscreenSlideshowPhotos);
+    }
+  }, [lockscreenSlideshowPhotos]);
 
   useEffect(() => {
     const refreshStatus = () => {
@@ -1993,6 +2096,45 @@ export default function App() {
   const handleOpenWallpaperStudio = useCallback(() => {
     setActiveTab('sholat');
     setOpenWallpaperToken((t) => t + 1);
+  }, []);
+
+  const handleChangeWidgetDisplayPrefs = useCallback((patch: Partial<WidgetDisplayPrefs>) => {
+    setWidgetDisplayPrefs((prev) => {
+      const next: WidgetDisplayPrefs = { ...prev, ...patch };
+      saveWidgetDisplayPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeLockscreenSlideshowPhotos = useCallback(
+    (photos: string[]) => {
+      const trimmed = photos.slice(0, 5);
+      setLockscreenSlideshowPhotos(trimmed);
+      const savedOk = saveLockscreenSlideshowPhotos(trimmed);
+      if (trimmed.length === 0) {
+        clearNativeLockscreenSlideshowPhotos();
+        showToast('Foto slideshow layar kunci dihapus');
+      } else {
+        syncNativeLockscreenSlideshowPhotos(trimmed);
+        showToast(
+          savedOk
+            ? `${trimmed.length} foto slideshow siap diputar`
+            : 'Slideshow dikirim langsung ke APK (penyimpanan browser terbatas)'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleOpenQuickAction = useCallback((action: 'tasbih' | 'dzikir' | 'quran' | 'masjid') => {
+    if (action === 'tasbih' || action === 'dzikir') {
+      setActiveTab('panduan');
+    } else if (action === 'masjid') {
+      setActiveTab('kiblat');
+    } else {
+      setHasOpenedQuran(true);
+      setActiveTab('quran');
+    }
   }, []);
 
   const handleCycleWisdom = useCallback(() => {
@@ -2516,6 +2658,15 @@ export default function App() {
       webSoundMode,
       adzanVolume,
       widgetTheme,
+      widgetOpacity: widgetDisplayPrefs.opacity,
+      widgetFontScale: widgetDisplayPrefs.fontScale,
+      widgetShowWeather: widgetDisplayPrefs.showWeather,
+      widgetShowPasaran: widgetDisplayPrefs.showPasaran,
+      qiblaBearing,
+      qiblaDistanceKm,
+      isSafar,
+      lastSurahNum: lastSurahInfo.nomor,
+      lastSurahName: lastSurahInfo.namaLatin,
       extraReminders,
       prayerSoundOverrides,
       timings,
@@ -2547,9 +2698,14 @@ export default function App() {
     derived.hijriSummaryText,
     extraReminders,
     hijriOffset,
+    isSafar,
+    lastSurahInfo.namaLatin,
+    lastSurahInfo.nomor,
     locationName,
     prayerSoundOverrides,
     preAdzanMinutes,
+    qiblaBearing,
+    qiblaDistanceKm,
     regionTimezoneLabel,
     showToast,
     tasbihCount,
@@ -2558,6 +2714,10 @@ export default function App() {
     timings,
     weatherWidgetText,
     webSoundMode,
+    widgetDisplayPrefs.fontScale,
+    widgetDisplayPrefs.opacity,
+    widgetDisplayPrefs.showPasaran,
+    widgetDisplayPrefs.showWeather,
     widgetTheme,
   ]);
 
@@ -2579,6 +2739,15 @@ export default function App() {
         webSoundMode,
         adzanVolume,
         widgetTheme: theme,
+        widgetOpacity: widgetDisplayPrefs.opacity,
+        widgetFontScale: widgetDisplayPrefs.fontScale,
+        widgetShowWeather: widgetDisplayPrefs.showWeather,
+        widgetShowPasaran: widgetDisplayPrefs.showPasaran,
+        qiblaBearing,
+        qiblaDistanceKm,
+        isSafar,
+        lastSurahNum: lastSurahInfo.nomor,
+        lastSurahName: lastSurahInfo.namaLatin,
         extraReminders,
         prayerSoundOverrides,
         timings,
@@ -2606,9 +2775,14 @@ export default function App() {
       derived.hijriSummaryText,
       extraReminders,
       hijriOffset,
+      isSafar,
+      lastSurahInfo.namaLatin,
+      lastSurahInfo.nomor,
       locationName,
       prayerSoundOverrides,
       preAdzanMinutes,
+      qiblaBearing,
+      qiblaDistanceKm,
       regionTimezoneLabel,
       tasbihCount,
       tasbihPhrase,
@@ -2616,6 +2790,10 @@ export default function App() {
       timings,
       weatherWidgetText,
       webSoundMode,
+      widgetDisplayPrefs.fontScale,
+      widgetDisplayPrefs.opacity,
+      widgetDisplayPrefs.showPasaran,
+      widgetDisplayPrefs.showWeather,
     ]
   );
 
@@ -3449,6 +3627,15 @@ export default function App() {
                     onChangeCustomLockscreenPhoto={handleChangeCustomLockscreenPhoto}
                     onApplyLockscreenWallpaperNow={handleApplyLockscreenWallpaperNow}
                     openWallpaperToken={openWallpaperToken}
+                    widgetDisplayPrefs={widgetDisplayPrefs}
+                    onChangeWidgetDisplayPrefs={handleChangeWidgetDisplayPrefs}
+                    qiblaDistanceKm={qiblaDistanceKm}
+                    isSafar={isSafar}
+                    lastSurahName={lastSurahInfo.namaLatin}
+                    lockscreenSlideshowPhotos={lockscreenSlideshowPhotos}
+                    onChangeLockscreenSlideshowPhotos={handleChangeLockscreenSlideshowPhotos}
+                    onUpdateWisdomConfig={handleUpdateWisdomConfig}
+                    onOpenQuickAction={handleOpenQuickAction}
                     />
                   </Suspense>
                 </div>

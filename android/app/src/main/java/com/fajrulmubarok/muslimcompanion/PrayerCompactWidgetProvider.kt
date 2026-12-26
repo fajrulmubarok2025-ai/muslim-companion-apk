@@ -6,6 +6,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 
 class PrayerCompactWidgetProvider : AppWidgetProvider() {
@@ -50,17 +53,24 @@ class PrayerCompactWidgetProvider : AppWidgetProvider() {
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
 
             val theme = schedule?.widgetTheme ?: "emerald"
-            val rootBg = when (theme) {
-                "dark" -> R.drawable.widget_bg_dark
-                "glass" -> R.drawable.widget_bg_glass
-                else -> R.drawable.widget_bg
-            }
-            views.setInt(R.id.widget_compact_root, "setBackgroundResource", rootBg)
+            val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
+            val showWeather = schedule?.widgetShowWeather ?: true
+            val showPasaran = schedule?.widgetShowPasaran ?: true
 
-            views.setTextViewText(
-                R.id.widget_compact_dates,
+            views.setInt(R.id.widget_compact_root, "setBackgroundResource", rootBg)
+            views.setFloat(R.id.widget_compact_root, "setAlpha", opacity)
+
+            val datesLabel = if (showPasaran) {
                 "${calDates.hijriLabel} · ${calDates.pasaranLabel}"
-            )
+            } else {
+                calDates.hijriLabel
+            }
+            views.setTextViewText(R.id.widget_compact_dates, datesLabel)
+            views.setTextViewTextSize(R.id.widget_compact_clock, TypedValue.COMPLEX_UNIT_SP, 22f * fontScale)
+            views.setTextViewTextSize(R.id.widget_compact_next, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
+            views.setViewVisibility(R.id.widget_compact_weather_chip, if (showWeather) View.VISIBLE else View.GONE)
 
             if (schedule != null) {
                 views.setTextViewText(
@@ -73,6 +83,9 @@ class PrayerCompactWidgetProvider : AppWidgetProvider() {
                     .ifBlank { "Segarkan cuaca" }
                 views.setTextViewText(R.id.widget_compact_weather, shortWeather)
 
+                val progress = PrayerStorage.computePrayerProgressPercent(schedule)
+                views.setProgressBar(R.id.widget_compact_progress, 100, progress, false)
+
                 val next = PrayerStorage.computeNextWajib(schedule)
                 val nextText = if (next != null) {
                     "${next.label} ${next.timeStr}"
@@ -80,6 +93,31 @@ class PrayerCompactWidgetProvider : AppWidgetProvider() {
                     schedule.locationName
                 }
                 views.setTextViewText(R.id.widget_compact_next, nextText)
+
+                if (next != null) {
+                    val remaining = next.triggerAtMillis - System.currentTimeMillis()
+                    if (remaining > 1_000L) {
+                        views.setChronometerCountDown(R.id.widget_compact_countdown, true)
+                        views.setChronometer(
+                            R.id.widget_compact_countdown,
+                            SystemClock.elapsedRealtime() + remaining,
+                            null,
+                            true
+                        )
+                    } else {
+                        views.setChronometer(
+                            R.id.widget_compact_countdown,
+                            SystemClock.elapsedRealtime(),
+                            "Saatnya",
+                            false
+                        )
+                    }
+                } else {
+                    views.setChronometer(R.id.widget_compact_countdown, SystemClock.elapsedRealtime(), null, false)
+                }
+            } else {
+                views.setProgressBar(R.id.widget_compact_progress, 100, 0, false)
+                views.setChronometer(R.id.widget_compact_countdown, SystemClock.elapsedRealtime(), null, false)
             }
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
