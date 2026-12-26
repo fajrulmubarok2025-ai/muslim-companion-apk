@@ -17,6 +17,7 @@ import {
   Download,
   Droplets,
   Flame,
+  Globe2,
   ImageDown,
   ImagePlus,
   LayoutGrid,
@@ -32,14 +33,25 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
   Wallpaper,
   Wind,
   X,
 } from 'lucide-react';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
 import { ASMAUL_HUSNA_LIST } from '../data/extraGuides';
+import {
+  FAMILY_CITY_PRESETS,
+  REGIONAL_LANGUAGE_LABELS,
+  getRegionalGreeting,
+  getRegionalWisdomNote,
+  speakIndonesianOrNative,
+  stopSpeechPlayback,
+} from '../data/regionalWisdom';
 import type {
   DailyIbadahState,
+  FamilyCityConfig,
   LockscreenSafeZonePreset,
   LockscreenWallpaperConfig,
   LockscreenWallpaperLayout,
@@ -49,6 +61,8 @@ import type {
   LockscreenWisdomConfig,
   PrayerTimings,
   QadhaPuasaTracker,
+  QadhaSholatCounts,
+  RegionalLanguage,
   SunnahIbadahKey,
   WajibPrayerKey,
   WidgetDisplayPrefs,
@@ -73,6 +87,7 @@ import {
 } from '../utils/storage';
 import { useLiveClock } from '../utils/useLiveClock';
 import type { WeatherInfo } from '../utils/weather';
+import { IbadahShareCard } from './IbadahShareCard';
 import { WeatherIcon } from './WeatherIcon';
 
 interface RealtimeWidgetHubProps {
@@ -115,6 +130,9 @@ interface RealtimeWidgetHubProps {
   onChangeLockscreenSlideshowPhotos?: (photos: string[]) => void;
   onUpdateWisdomConfig?: (patch: Partial<LockscreenWisdomConfig>) => void;
   onOpenQuickAction?: (action: 'tasbih' | 'dzikir' | 'quran' | 'masjid') => void;
+  familyCity?: FamilyCityConfig;
+  onChangeFamilyCity?: (city: FamilyCityConfig) => void;
+  qadhaSholat?: QadhaSholatCounts;
 }
 
 const WAJIB_LIST: Array<{ key: WajibPrayerKey; label: string }> = [
@@ -226,6 +244,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     onChangeLockscreenSlideshowPhotos,
     onUpdateWisdomConfig,
     onOpenQuickAction,
+    familyCity,
+    onChangeFamilyCity,
+    qadhaSholat,
   }) => {
     const [widgetModalOpen, setWidgetModalOpen] = useState(false);
     const [studioTab, setStudioTab] = useState<'widgets' | 'wallpaper'>('widgets');
@@ -233,6 +254,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [asmaulIdx, setAsmaulIdx] = useState(0);
     const [previewDzikirDelta, setPreviewDzikirDelta] = useState(0);
     const [pinFeedback, setPinFeedback] = useState<string | null>(null);
+    const [isSpeakingWisdom, setIsSpeakingWisdom] = useState(false);
     const [simulateSystemClock, setSimulateSystemClock] = useState(true);
     const [downloadingWallpaper, setDownloadingWallpaper] = useState(false);
     const [applyingState, setApplyingState] = useState<'idle' | 'applying' | 'done'>('idle');
@@ -248,10 +270,63 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     });
 
     const displayPrefs: WidgetDisplayPrefs = widgetDisplayPrefs || DEFAULT_WIDGET_DISPLAY_PREFS;
+    const regionalLang: RegionalLanguage = displayPrefs.regionalLanguage || 'id';
+    const highContrast = Boolean(displayPrefs.highContrast);
+    const activeFamilyCity: FamilyCityConfig = familyCity || FAMILY_CITY_PRESETS[FAMILY_CITY_PRESETS.length - 2];
     const fontScaleMultiplier =
       displayPrefs.fontScale === 'xlarge' ? 1.15 : displayPrefs.fontScale === 'large' ? 1.07 : 1;
 
     const now = useLiveClock(true);
+
+    const familyNextPreview = useMemo(() => {
+      const lat = activeFamilyCity.lat;
+      const lon = activeFamilyCity.lon;
+      const tz = activeFamilyCity.timezoneLabel || 'WIB';
+      const tzOffsetHours = tz === 'AST' ? 3 : tz === 'WIT' ? 9 : tz === 'WITA' ? 8 : 7;
+      const start = new Date(now.getFullYear(), 0, 0);
+      const dayOfYear = Math.floor((now.getTime() - start.getTime()) / 86_400_000);
+      const rad = Math.PI / 180;
+      const deg = 180 / Math.PI;
+      const g = ((2 * Math.PI) / 365) * (dayOfYear - 1);
+      const eq =
+        229.18 *
+        (0.000075 +
+          0.001868 * Math.cos(g) -
+          0.032077 * Math.sin(g) -
+          0.014615 * Math.cos(2 * g) -
+          0.040849 * Math.sin(2 * g));
+      const dec =
+        0.006918 -
+        0.399912 * Math.cos(g) +
+        0.070257 * Math.sin(g) -
+        0.006758 * Math.cos(2 * g) +
+        0.000907 * Math.sin(2 * g) -
+        0.002697 * Math.cos(3 * g) +
+        0.00148 * Math.sin(3 * g);
+      const latR = lat * rad;
+      const noon = 720 - 4 * lon - eq + tzOffsetHours * 60;
+      const ha = (alt: number) => {
+        const c = (Math.sin(alt * rad) - Math.sin(latR) * Math.sin(dec)) / (Math.cos(latR) * Math.cos(dec));
+        return Math.acos(Math.max(-1, Math.min(1, c))) * deg * 4;
+      };
+      const asrAlt = Math.atan(1 / (1 + Math.tan(Math.abs(latR - dec)))) * deg;
+      const ihtiyat = tz === 'AST' ? 0 : 2;
+      const fmt = (m: number) => {
+        const w = ((Math.round(m) % 1440) + 1440) % 1440;
+        return `${String(Math.floor(w / 60)).padStart(2, '0')}:${String(w % 60).padStart(2, '0')}`;
+      };
+      const slots: Array<{ label: string; min: number }> = [
+        { label: 'Subuh', min: noon - ha(-20) + ihtiyat },
+        { label: 'Dzuhur', min: noon + ihtiyat },
+        { label: 'Ashar', min: noon + ha(asrAlt) + ihtiyat },
+        { label: 'Maghrib', min: noon + ha(-0.833) + ihtiyat },
+        { label: 'Isya', min: noon + ha(-18) + ihtiyat },
+      ];
+      const utcMin = now.getUTCHours() * 60 + now.getUTCMinutes();
+      const remoteCurMin = ((utcMin + tzOffsetHours * 60) % 1440 + 1440) % 1440;
+      const found = slots.find((s) => ((Math.round(s.min) % 1440) + 1440) % 1440 > remoteCurMin) || slots[0];
+      return { label: found.label, timeStr: fmt(found.min), tz };
+    }, [activeFamilyCity.lat, activeFamilyCity.lon, activeFamilyCity.timezoneLabel, now]);
 
     useEffect(() => {
       if (openWallpaperToken > 0) {
@@ -967,6 +1042,10 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 &ldquo;{currentWisdom.translation}&rdquo;
               </p>
 
+              <p className="relative text-[11px] text-emerald-800/85 dark:text-emerald-300/85 leading-snug italic">
+                {getRegionalGreeting(regionalLang, now.getHours())} · {getRegionalWisdomNote(regionalLang, now.getDate())}
+              </p>
+
               <div className="relative flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -984,6 +1063,35 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   >
                     <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                     <span>Salin</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSpeakingWisdom) {
+                        stopSpeechPlayback();
+                        setIsSpeakingWisdom(false);
+                      } else {
+                        const ok = speakIndonesianOrNative(
+                          `${currentWisdom.kind === 'ayat' ? 'Ayat pilihan' : 'Hadits pilihan'}, ${currentWisdom.source}. ${currentWisdom.translation}`
+                        );
+                        setIsSpeakingWisdom(ok);
+                        if (ok) {
+                          window.setTimeout(() => setIsSpeakingWisdom(false), 9000);
+                        }
+                      }
+                    }}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      isSpeakingWisdom
+                        ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
+                        : 'bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {isSpeakingWisdom ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                    <span>{isSpeakingWisdom ? 'Stop' : 'Dengar'}</span>
                   </button>
                   {currentWisdom.surahNum ? (
                     <button
@@ -1123,7 +1231,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 >
                   {/* 10-Preset Selector Grid */}
                   <div className="space-y-2.5">
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                       {(
                         [
                           { id: '4x3', label: 'Lengkap 4x3' },
@@ -1133,6 +1241,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           { id: 'ramadhan', label: 'Ramadhan' },
                           { id: 'qibla', label: 'Kiblat/Safar' },
                           { id: 'quick', label: 'Pintasan' },
+                          { id: 'family', label: 'Kota Keluarga' },
                           { id: 'asmaul', label: 'Asmaul 2x2' },
                           { id: 'streak', label: 'Streak +1' },
                           { id: 'wisdom', label: 'Ayat/Hadits' },
@@ -1267,6 +1376,40 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                             />
                             <span>Pasaran Jawa</span>
                           </label>
+                          <label className="inline-flex items-center gap-2 cursor-pointer col-span-2">
+                            <input
+                              type="checkbox"
+                              checked={highContrast}
+                              onChange={(e) =>
+                                onChangeWidgetDisplayPrefs({ highContrast: e.target.checked })
+                              }
+                              className="w-4 h-4 accent-amber-500"
+                            />
+                            <span>Kontras Tinggi Lansia (Hitam Pekat &amp; Bingkai Emas)</span>
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                            Bahasa Sapaan &amp; Hikmah:
+                          </span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(['id', 'jw', 'su'] as RegionalLanguage[]).map((lang) => (
+                              <button
+                                key={lang}
+                                type="button"
+                                onClick={() =>
+                                  onChangeWidgetDisplayPrefs({ regionalLanguage: lang })
+                                }
+                                className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  regionalLang === lang
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {REGIONAL_LANGUAGE_LABELS[lang]}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1776,6 +1919,70 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       </div>
                     )}
 
+                    {widgetSizePreview === 'family' && (
+                      <div
+                        className={`rounded-2xl border p-4 space-y-3 shadow-lg ${
+                          highContrast
+                            ? 'bg-black border-2 border-amber-300 text-white'
+                            : 'bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 border-slate-700 text-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                            <Globe2 className="w-3.5 h-3.5" />
+                            Lokasi &amp; Kota Keluarga
+                          </span>
+                          {onChangeFamilyCity && (
+                            <select
+                              value={activeFamilyCity.name}
+                              onChange={(e) => {
+                                const preset = FAMILY_CITY_PRESETS.find(
+                                  (c) => c.name === e.target.value
+                                );
+                                if (preset) onChangeFamilyCity(preset);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-white/10 border border-white/20 text-[11px] font-semibold text-white"
+                            >
+                              {FAMILY_CITY_PRESETS.map((city) => (
+                                <option key={city.name} value={city.name} className="text-slate-900">
+                                  {city.name} ({city.timezoneLabel})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="rounded-xl bg-white/10 border border-white/10 p-3 space-y-0.5">
+                            <div className="text-[10px] text-slate-300 truncate">
+                              {locationName.split(',')[0] || 'Lokasi Anda'}
+                            </div>
+                            <div className="text-xs font-bold text-white">
+                              {nextPrayer?.label || 'Subuh'}
+                            </div>
+                            <div className="font-mono text-xl font-extrabold text-emerald-300 tabular-nums">
+                              {nextPrayer?.timeStr || '--:--'}
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-white/10 border border-amber-300/25 p-3 space-y-0.5">
+                            <div className="text-[10px] text-amber-200 truncate">
+                              {activeFamilyCity.name}
+                            </div>
+                            <div className="text-xs font-bold text-white">
+                              {familyNextPreview.label}
+                            </div>
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="font-mono text-xl font-extrabold text-amber-300 tabular-nums">
+                                {familyNextPreview.timeStr}
+                              </span>
+                              <span className="text-[9px] font-bold text-slate-400">
+                                {familyNextPreview.tz}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {widgetSizePreview === 'wisdom' && (() => {
                       const wt = wisdomConfig.theme;
                       const cardCls =
@@ -1844,12 +2051,12 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       <li>Tekan dan tahan area kosong di layar depan (Home Screen) HP Android.</li>
                       <li>Pilih menu <strong>Widget</strong> lalu cari <strong>Muslim Companion</strong>.</li>
                       <li>
-                        Pilih salah satu dari <strong>10 gaya</strong>: <strong>Lengkap (4x3)</strong>,{' '}
+                        Pilih salah satu dari <strong>11 gaya</strong>: <strong>Lengkap (4x3)</strong>,{' '}
                         <strong>Ringkas (4x1)</strong>, <strong>Timeline (4x2)</strong>,{' '}
                         <strong>Horizon (2x2)</strong>, <strong>Ramadhan &amp; Puasa</strong>,{' '}
                         <strong>Kiblat &amp; Safar</strong>, <strong>Pintasan Cepat</strong>,{' '}
-                        <strong>Asmaul Husna (2x2)</strong>, <strong>Streak &amp; Dzikir +1</strong>,
-                        atau <strong>Ayat &amp; Hadits</strong>.
+                        <strong>Kota Keluarga (4x2)</strong>, <strong>Asmaul Husna (2x2)</strong>,{' '}
+                        <strong>Streak &amp; Dzikir +1</strong>, atau <strong>Ayat &amp; Hadits</strong>.
                       </li>
                     </ol>
                   </div>
@@ -2290,6 +2497,17 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         checked={lockscreenWallpaper.showTomorrowAfterIsha !== false}
                         onChange={(e) =>
                           onUpdateLockscreenWallpaper({ showTomorrowAfterIsha: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Mode Hemat Daya (Tunda render saat baterai &lt; 15%)</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.lowBatteryGuard !== false}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ lowBatteryGuard: e.target.checked })
                         }
                         className="w-4 h-4 accent-emerald-600"
                       />
@@ -2764,6 +2982,20 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   })}
                 </div>
               </div>
+
+              <IbadahShareCard
+                monthLabel={monthlyStats.monthLabel}
+                locationName={locationName}
+                totalWajibDone={monthlyStats.totalWajibDone}
+                totalWajibPossible={monthlyStats.totalWajibPossible}
+                perfectDays={monthlyStats.perfectDays}
+                totalSunnah={monthlyStats.totalSunnah}
+                totalDzikir={monthlyStats.totalDzikir}
+                totalQuranRead={monthlyStats.totalQuranRead}
+                streakDays={weeklyStats.streakDays}
+                qadhaPuasa={qadhaTracker}
+                qadhaSholat={qadhaSholat}
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
                 <div className="flex flex-wrap items-center gap-3">

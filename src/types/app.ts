@@ -30,13 +30,24 @@ export type WidgetStylePreset =
   | 'wisdom'
   | 'ramadhan'
   | 'qibla'
-  | 'quick';
+  | 'quick'
+  | 'family';
 export type WidgetFontScale = 'normal' | 'large' | 'xlarge';
+export type RegionalLanguage = 'id' | 'jw' | 'su';
+export interface FamilyCityConfig {
+  name: string;
+  lat: number;
+  lon: number;
+  timezoneLabel: string;
+  timings?: PrayerTimings;
+}
 export interface WidgetDisplayPrefs {
   opacity: number;
   fontScale: WidgetFontScale;
   showWeather: boolean;
   showPasaran: boolean;
+  highContrast?: boolean;
+  regionalLanguage?: RegionalLanguage;
 }
 export type WisdomFilterMode = 'all' | 'ayat' | 'hadits';
 export type WisdomIntervalHours = 1 | 3 | 6 | 24;
@@ -71,6 +82,7 @@ export interface LockscreenWisdomConfig {
   quietStartHour?: number;
   quietEndHour?: number;
   interactiveActions?: boolean;
+  smartwatchCompact?: boolean;
 }
 
 export interface LockscreenWallpaperConfig {
@@ -89,6 +101,7 @@ export interface LockscreenWallpaperConfig {
   weatherAdaptive?: boolean;
   personalNote?: string;
   slideshowEnabled?: boolean;
+  lowBatteryGuard?: boolean;
   overlayDim: number;
 }
 
@@ -204,6 +217,9 @@ export interface ExtraReminderSettings {
   quranDailyReminder?: boolean;
   autoSilentPrayer?: boolean;
   autoSilentMinutes?: 15 | 20;
+  adzanFadeIn?: boolean;
+  endingWarningMinutes?: 0 | 15 | 20;
+  fridaySpecialReminder?: boolean;
 }
 
 export interface HomeDomicileLocation {

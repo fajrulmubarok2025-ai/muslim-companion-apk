@@ -1,6 +1,7 @@
 import type {
   AdzanSlotTarget,
   DailyIbadahState,
+  FamilyCityConfig,
   FavoriteCityPreset,
   FavoriteMosqueEntry,
   FridayChecklistState,
@@ -13,6 +14,7 @@ import type {
   QadhaPuasaTracker,
   QadhaSholatCounts,
   RawatibDailyState,
+  RegionalLanguage,
   SedekahAmanahStore,
   SunnahIbadahKey,
   SurahDetail,
@@ -757,6 +759,8 @@ export const DEFAULT_WIDGET_DISPLAY_PREFS: WidgetDisplayPrefs = {
   fontScale: 'normal',
   showWeather: true,
   showPasaran: true,
+  highContrast: false,
+  regionalLanguage: 'id',
 };
 
 export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
@@ -766,6 +770,8 @@ export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
       const p = JSON.parse(raw) as Partial<WidgetDisplayPrefs>;
       const fs =
         p.fontScale === 'large' || p.fontScale === 'xlarge' ? p.fontScale : 'normal';
+      const rl: RegionalLanguage =
+        p.regionalLanguage === 'jw' || p.regionalLanguage === 'su' ? p.regionalLanguage : 'id';
       return {
         opacity:
           typeof p.opacity === 'number' && Number.isFinite(p.opacity)
@@ -774,6 +780,8 @@ export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
         fontScale: fs,
         showWeather: typeof p.showWeather === 'boolean' ? p.showWeather : true,
         showPasaran: typeof p.showPasaran === 'boolean' ? p.showPasaran : true,
+        highContrast: Boolean(p.highContrast),
+        regionalLanguage: rl,
       };
     }
   } catch {
@@ -785,6 +793,34 @@ export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
 export function saveWidgetDisplayPrefs(prefs: WidgetDisplayPrefs): void {
   try {
     localStorage.setItem('widgetDisplayPrefs', JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFamilyCityConfig(): FamilyCityConfig | null {
+  try {
+    const raw = localStorage.getItem('familyCityConfig');
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<FamilyCityConfig>;
+    if (typeof p.lat === 'number' && typeof p.lon === 'number' && typeof p.name === 'string' && p.name.trim()) {
+      return {
+        name: p.name.trim(),
+        lat: p.lat,
+        lon: p.lon,
+        timezoneLabel: typeof p.timezoneLabel === 'string' ? p.timezoneLabel : 'WIB',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveFamilyCityConfig(cfg: FamilyCityConfig | null): void {
+  try {
+    if (!cfg) localStorage.removeItem('familyCityConfig');
+    else localStorage.setItem('familyCityConfig', JSON.stringify(cfg));
   } catch {
     // ignore
   }
@@ -806,6 +842,7 @@ export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {
   weatherAdaptive: true,
   personalNote: '',
   slideshowEnabled: false,
+  lowBatteryGuard: true,
   overlayDim: 0.45,
 };
 
@@ -839,6 +876,7 @@ export function loadLockscreenWallpaperConfig(): LockscreenWallpaperConfig {
         weatherAdaptive: typeof p.weatherAdaptive === 'boolean' ? p.weatherAdaptive : true,
         personalNote: typeof p.personalNote === 'string' ? p.personalNote.slice(0, 80) : '',
         slideshowEnabled: typeof p.slideshowEnabled === 'boolean' ? p.slideshowEnabled : false,
+        lowBatteryGuard: typeof p.lowBatteryGuard === 'boolean' ? p.lowBatteryGuard : true,
         overlayDim:
           typeof p.overlayDim === 'number' && Number.isFinite(p.overlayDim)
             ? Math.min(0.7, Math.max(0.15, p.overlayDim))

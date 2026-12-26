@@ -82,9 +82,18 @@ class AdzanPlayerService : Service() {
 
     private fun startFadeIn(player: MediaPlayer, targetVol: Float) {
         cancelFade()
-        val steps = 12
+        val fadeEnabled = PrayerStorage.load(this)?.adzanFadeIn ?: true
+        if (!fadeEnabled) {
+            try {
+                player.setVolume(targetVol, targetVol)
+            } catch (_: Exception) {
+                // ignore
+            }
+            return
+        }
+        val steps = 20
         var step = 1
-        val startVol = (targetVol * 0.2f).coerceIn(0.05f, targetVol)
+        val startVol = (targetVol * 0.1f).coerceIn(0.03f, targetVol)
         try {
             player.setVolume(startVol, startVol)
         } catch (_: Exception) {
@@ -103,12 +112,12 @@ class AdzanPlayerService : Service() {
                 }
                 if (step < steps) {
                     step++
-                    mainHandler.postDelayed(this, 200L)
+                    mainHandler.postDelayed(this, 500L)
                 }
             }
         }
         fadeRunnable = r
-        mainHandler.postDelayed(r, 200L)
+        mainHandler.postDelayed(r, 500L)
     }
 
     private fun cancelFade() {

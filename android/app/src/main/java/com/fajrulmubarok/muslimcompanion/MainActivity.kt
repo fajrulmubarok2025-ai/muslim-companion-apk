@@ -1142,6 +1142,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
+        fun setSmartwatchCompactMode(enabled: Boolean) {
+            PrayerStorage.setSmartwatchCompactMode(this@MainActivity, enabled)
+            NotificationHelper.syncLockscreenWisdom(this@MainActivity)
+        }
+
+        @JavascriptInterface
         fun syncLockscreenWallpaper(configJson: String, customPhotoBase64: String): Boolean {
             return try {
                 PrayerStorage.saveWallpaperConfig(this@MainActivity, configJson, customPhotoBase64)
@@ -1201,6 +1207,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     "ramadhan" -> RamadhanFastingWidgetProvider::class.java
                     "qibla" -> QiblaSafarWidgetProvider::class.java
                     "quick" -> QuickActionsWidgetProvider::class.java
+                    "family" -> FamilyCityWidgetProvider::class.java
                     else -> PrayerHomeWidgetProvider::class.java
                 }
                 val provider = ComponentName(this@MainActivity, targetClass)

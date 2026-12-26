@@ -21,6 +21,11 @@
     <string name="widget_qibla_description">Tampilkan arah derajat Ka\u2019bah, jarak km, dan status mukim atau safar/qashar.</string>
     <string name="widget_quick_name">Pintasan Ibadah Cepat (4x1)</string>
     <string name="widget_quick_description">Akses sekali ketuk ke Al-Qur\u2019an terakhir dibaca, Dzikir, Tasbih, dan Kiblat/Masjid.</string>
+    <string name="widget_family_name">Pantauan Kota Keluarga (4x2)</string>
+    <string name="widget_family_description">Bandingkan jadwal sholat berikutnya antara lokasi Anda dan kota keluarga secara berdampingan.</string>
+    <string name="tile_prayer_label">Sholat Berikutnya</string>
+    <string name="tile_silent_label">Hening Sholat</string>
+    <string name="dream_prayer_name">Jam Sholat AMOLED</string>
     <string name="shortcut_quran_short">Al-Qur\u2019an</string>
     <string name="shortcut_quran_long">Buka Al-Qur\u2019an &amp; Murottal</string>
     <string name="shortcut_tasbih_short">Tasbih</string>

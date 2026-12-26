@@ -49,9 +49,11 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
 
             val theme = schedule?.widgetTheme ?: "dark"
-            val rootBg = when (theme) {
-                "dark" -> R.drawable.widget_bg_timeline
-                else -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_timeline)
+            val highContrast = schedule?.widgetHighContrast ?: false
+            val rootBg = when {
+                highContrast -> R.drawable.widget_bg_high_contrast
+                theme == "dark" -> R.drawable.widget_bg_timeline
+                else -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_timeline, false)
             }
             val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")

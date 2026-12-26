@@ -198,6 +198,19 @@
         </receiver>
 
         <receiver
+            android:name=".FamilyCityWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_family_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fajrulmubarok.muslimcompanion.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/family_city_widget_info" />
+        </receiver>
+
+        <receiver
             android:name="androidx.media.session.MediaButtonReceiver"
             android:exported="true">
             <intent-filter>
@@ -227,6 +240,39 @@
             android:name=".LocationSyncJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".PrayerQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notif_crescent"
+            android:label="@string/tile_prayer_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".SilentPrayerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notif_crescent"
+            android:label="@string/tile_silent_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".PrayerDreamService"
+            android:exported="true"
+            android:label="@string/dream_prayer_name"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
 
     </application>
 

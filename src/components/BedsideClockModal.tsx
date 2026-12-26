@@ -308,7 +308,16 @@ export const BedsideClockModal: React.FC<BedsideClockModalProps> = ({
         )}
 
         {showWisdom && currentWisdom && (
-          <div className="max-w-lg mx-auto pt-2 sm:pt-3 px-3 space-y-1">
+          <div className="max-w-lg mx-auto pt-2 sm:pt-3 px-3 space-y-1.5">
+            {currentWisdom.arabic && (
+              <p
+                dir="rtl"
+                lang="ar"
+                className={`arab-font text-base sm:text-lg leading-[1.9] line-clamp-1 opacity-85 ${toneColor}`}
+              >
+                {currentWisdom.arabic}
+              </p>
+            )}
             <p className={`text-xs sm:text-sm leading-relaxed line-clamp-2 ${toneSub}`}>
               &ldquo;{currentWisdom.translation}&rdquo;
             </p>
@@ -351,7 +360,7 @@ export const BedsideClockModal: React.FC<BedsideClockModalProps> = ({
         </div>
         {showChrome && (
           <p className={`text-center text-[10px] opacity-60 ${toneSub}`}>
-            Ketuk layar untuk menyembunyikan tombol · Layar dijaga tetap menyala
+            Ketuk layar untuk menyembunyikan tombol · Layar dijaga tetap menyala · Di APK tersedia sebagai Screensaver AMOLED saat mengisi daya
           </p>
         )}
       </div>

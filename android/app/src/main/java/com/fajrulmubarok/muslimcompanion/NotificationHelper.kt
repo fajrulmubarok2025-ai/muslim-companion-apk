@@ -149,7 +149,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, channelId)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notif_crescent)
             .setColor(0xFF059669.toInt())
             .setContentTitle(title)
@@ -163,7 +163,12 @@ object NotificationHelper {
             .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(tapPending)
-            .build()
+
+        if (PrayerStorage.isSmartwatchCompactMode(context)) {
+            builder.extend(NotificationCompat.WearableExtender())
+        }
+
+        val notification = builder.build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notifId, notification)
@@ -393,6 +398,32 @@ object NotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(0, "Buka Surah", surahPending)
+        }
+
+        if (PrayerStorage.isSmartwatchCompactMode(context)) {
+            val wearExt = NotificationCompat.WearableExtender()
+                .setHintAvoidBackgroundClipping(true)
+            val watchDoneIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                action = LockscreenWisdomReceiver.ACTION_MARK_PRAYER_DONE
+            }
+            val watchDonePi = PendingIntent.getBroadcast(
+                context,
+                REQ_WISDOM_DONE_PRAYER,
+                watchDoneIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val watchTasbihIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                action = LockscreenWisdomReceiver.ACTION_TAP_TASBIH_NOTIF
+            }
+            val watchTasbihPi = PendingIntent.getBroadcast(
+                context,
+                REQ_WISDOM_TASBIH,
+                watchTasbihIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            wearExt.addAction(NotificationCompat.Action.Builder(0, "Sudah Sholat", watchDonePi).build())
+            wearExt.addAction(NotificationCompat.Action.Builder(0, "+1 Tasbih", watchTasbihPi).build())
+            builder.extend(wearExt)
         }
 
         nm.notify(NOTIF_ID_LOCKSCREEN_WISDOM, builder.build())
@@ -678,6 +709,55 @@ object NotificationHelper {
                 title = "Waktunya Mengaji Al-Qur'an Malam Ini",
                 body = "Luangkan 10 menit sebelum tidur untuk membaca Al-Qur'an dan menyambung target harian Anda.",
                 category = "quran_daily",
+                isSubuh = false
+            )
+        }
+
+        // Ending-time warning reminders (15 or 20 min before current prayer window closes)
+        val warnMin = schedule.endingWarningMinutes
+        if (warnMin == 15 || warnMin == 20) {
+            val windows = listOf(
+                Triple(149, "Subuh", schedule.terbit),
+                Triple(150, "Dzuhur", schedule.ashar),
+                Triple(151, "Ashar", schedule.maghrib),
+                Triple(152, "Maghrib", schedule.isya)
+            )
+            for ((reqCode, prayerLabel, endTime) in windows) {
+                nextDailyOffsetMillis(endTime, -warnMin, now)?.let { trig ->
+                    scheduleSingleAlarm(
+                        context = context,
+                        am = am,
+                        requestCode = reqCode,
+                        triggerAt = trig,
+                        title = "Sisa $warnMin Menit Waktu $prayerLabel",
+                        body = "Waktu $prayerLabel berakhir pukul $endTime (${schedule.locationName}). Segera tunaikan bila belum.",
+                        category = "reminder",
+                        isSubuh = false
+                    )
+                }
+            }
+        }
+
+        // Friday special reminder at 09:00 for Al-Kahfi & shalawat
+        if (schedule.fridaySpecialReminder) {
+            val friMorning = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_WEEK, Calendar.FRIDAY)
+                set(Calendar.HOUR_OF_DAY, 9)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= now + 5_000L) {
+                    add(Calendar.WEEK_OF_YEAR, 1)
+                }
+            }
+            scheduleSingleAlarm(
+                context = context,
+                am = am,
+                requestCode = 153,
+                triggerAt = friMorning.timeInMillis,
+                title = "Jumat Berkah · Al-Kahfi & Shalawat",
+                body = "Jangan lupa membaca Surah Al-Kahfi, memperbanyak shalawat, dan bersiap sholat Jumat.",
+                category = "reminder",
                 isSubuh = false
             )
         }

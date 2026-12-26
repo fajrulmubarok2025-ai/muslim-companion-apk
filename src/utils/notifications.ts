@@ -1,10 +1,12 @@
 import type {
   ExtraReminderSettings,
+  FamilyCityConfig,
   LockscreenWallpaperConfig,
   LockscreenWallpaperStatus,
   PrayerSoundOverrides,
   PrayerTimings,
   PushNotificationEntry,
+  RegionalLanguage,
   TasbihSoundStyle,
   WajibPrayerKey,
   WidgetFontScale,
@@ -41,6 +43,7 @@ interface AndroidBridgeApi {
     quietEndHour: number,
     interactiveActions: boolean
   ) => void;
+  setSmartwatchCompactMode?: (enabled: boolean) => void;
   refreshWidget?: () => void;
   setVolumeKeyIntercept?: (enabled: boolean) => void;
   setAdzanPickTarget?: (target: 'regular' | 'subuh') => void;
@@ -419,6 +422,9 @@ export function syncNativeAndroidSchedule(payload: {
   widgetFontScale?: WidgetFontScale;
   widgetShowWeather?: boolean;
   widgetShowPasaran?: boolean;
+  widgetHighContrast?: boolean;
+  regionalLanguage?: RegionalLanguage;
+  familyCity?: FamilyCityConfig | null;
   qiblaBearing?: number;
   qiblaDistanceKm?: number;
   isSafar?: boolean;
@@ -465,8 +471,12 @@ export function syncNativeLockscreenWisdom(config: {
   quietStartHour?: number;
   quietEndHour?: number;
   interactiveActions?: boolean;
+  smartwatchCompact?: boolean;
 }): boolean {
   try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.setSmartwatchCompactMode) {
+      window.AndroidBridge.setSmartwatchCompactMode(Boolean(config.smartwatchCompact));
+    }
     if (typeof window !== 'undefined' && window.AndroidBridge?.syncLockscreenWisdomExtended) {
       window.AndroidBridge.syncLockscreenWisdomExtended(
         config.enabled,

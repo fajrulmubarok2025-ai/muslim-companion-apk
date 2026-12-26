@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Lock,
   RefreshCw,
@@ -13,6 +14,7 @@ import {
   ShieldAlert,
   Trash2,
   Wallpaper,
+  Watch,
   X,
 } from 'lucide-react';
 import { EmptyStateIslamic } from './UiPrimitives';
@@ -139,6 +141,7 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onClearHistory,
 }) => {
   const activePreviewTheme = WISDOM_THEME_STYLES[wisdomConfig.theme] || WISDOM_THEME_STYLES.emerald;
+  const [oemGuideOpen, setOemGuideOpen] = React.useState(false);
 
   const diag = getAndroidAlarmDiagnostics();
 
@@ -303,6 +306,35 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     <span className="font-semibold text-emerald-700 dark:text-emerald-400">Siap</span>
                   )}
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50">
+                <button
+                  type="button"
+                  onClick={() => setOemGuideOpen((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-800 dark:text-emerald-300"
+                >
+                  <span>Panduan Izin Merek HP (Samsung · Xiaomi · OPPO · Vivo)</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${oemGuideOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {oemGuideOpen && (
+                  <ul className="mt-2 space-y-1.5 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed list-disc list-inside">
+                    <li>
+                      <strong>Samsung (One UI):</strong> Setelan → Aplikasi → Muslim Companion → Baterai → pilih <em>Tidak dibatasi</em>.
+                    </li>
+                    <li>
+                      <strong>Xiaomi (HyperOS / MIUI):</strong> Aktifkan <em>Mulai Otomatis</em>, lalu Penghemat Baterai → <em>Tidak ada pembatasan</em>.
+                    </li>
+                    <li>
+                      <strong>OPPO (ColorOS):</strong> Info Aplikasi → Penggunaan Baterai → izinkan aktivitas latar depan &amp; belakang.
+                    </li>
+                    <li>
+                      <strong>Vivo (Funtouch OS):</strong> Pengaturan → Baterai → Konsumsi daya latar belakang tinggi → izinkan Muslim Companion.
+                    </li>
+                  </ul>
+                )}
               </div>
             </div>
           )}
@@ -649,6 +681,94 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                   />
                 </label>
               ))}
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Alarm &amp; Pengingat Cerdas
+              </div>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Volume Adzan Naik Perlahan (Fade-In 10 Detik)
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Suara adzan dimulai lembut agar tidak mengejutkan saat Subuh atau tidur
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={extraReminders.adzanFadeIn !== false}
+                  onChange={(e) => onChangeExtraReminders({ adzanFadeIn: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Peringatan Akhir Waktu Sholat
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Ingatkan sebelum waktu Subuh, Dzuhur, Ashar, atau Maghrib berakhir
+                  </div>
+                </div>
+                <select
+                  value={extraReminders.endingWarningMinutes ?? 0}
+                  onChange={(e) =>
+                    onChangeExtraReminders({
+                      endingWarningMinutes: Number(e.target.value) as 0 | 15 | 20,
+                    })
+                  }
+                  className="min-h-[34px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 shrink-0"
+                >
+                  <option value={0}>Nonaktif</option>
+                  <option value={15}>15 mnt</option>
+                  <option value={20}>20 mnt</option>
+                </select>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Pengingat Spesial Jumat (09:00)
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pengingat Surah Al-Kahfi, shalawat, dan persiapan sholat Jumat
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={extraReminders.fridaySpecialReminder !== false}
+                  onChange={(e) =>
+                    onChangeExtraReminders({ fridaySpecialReminder: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60">
+                <div className="flex items-start gap-2 min-w-0">
+                  <Watch className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Notifikasi Ringkas Smartwatch (Wear OS)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Tambahkan aksi cepat &ldquo;Sudah Sholat&rdquo; &amp; &ldquo;+1 Tasbih&rdquo; untuk jam pintar
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(wisdomConfig.smartwatchCompact)}
+                  onChange={(e) =>
+                    onUpdateWisdomConfig({ smartwatchCompact: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
             </div>
 
             <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2">

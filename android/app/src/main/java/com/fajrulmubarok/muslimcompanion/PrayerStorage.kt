@@ -62,7 +62,16 @@ data class StoredPrayerSchedule(
     val qiblaDistanceKm: Int = 0,
     val isSafar: Boolean = false,
     val lastSurahNum: Int = 1,
-    val lastSurahName: String = "Al-Fatihah"
+    val lastSurahName: String = "Al-Fatihah",
+    val adzanFadeIn: Boolean = true,
+    val endingWarningMinutes: Int = 0,
+    val fridaySpecialReminder: Boolean = true,
+    val widgetHighContrast: Boolean = false,
+    val regionalLanguage: String = "id",
+    val familyCityName: String = "",
+    val familyCityLat: Double? = null,
+    val familyCityLon: Double? = null,
+    val familyCityTz: String = ""
 ) {
     fun resolvedSoundModeFor(prayerKey: String): String {
         val override = prayerSoundOverrides[prayerKey]
@@ -115,7 +124,8 @@ data class LockscreenWallpaperPrefs(
     val showTomorrowAfterIsha: Boolean = true,
     val weatherAdaptive: Boolean = true,
     val personalNote: String = "",
-    val slideshowEnabled: Boolean = false
+    val slideshowEnabled: Boolean = false,
+    val lowBatteryGuard: Boolean = true
 )
 
 data class FastingCountdownInfo(
@@ -158,6 +168,7 @@ object PrayerStorage {
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
     private const val KEY_WIDGET_PRAYER_DONE_QUEUE = "widget_prayer_done_queue"
+    private const val KEY_SMARTWATCH_COMPACT = "smartwatch_compact_mode"
     private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
     private const val KEY_LAST_BG_LOC_SYNC_AT = "last_bg_loc_sync_at"
     private const val KEY_LAST_BG_LOC_STATUS = "last_bg_loc_status"
@@ -596,7 +607,8 @@ object PrayerStorage {
                 showTomorrowAfterIsha = o.optBoolean("showTomorrowAfterIsha", true),
                 weatherAdaptive = o.optBoolean("weatherAdaptive", true),
                 personalNote = o.optString("personalNote", "").take(80),
-                slideshowEnabled = o.optBoolean("slideshowEnabled", false)
+                slideshowEnabled = o.optBoolean("slideshowEnabled", false),
+                lowBatteryGuard = o.optBoolean("lowBatteryGuard", true)
             )
         } catch (_: Exception) {
             LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)
@@ -701,6 +713,31 @@ object PrayerStorage {
         val quietEnd = prefs.getInt(KEY_WISDOM_QUIET_END, 4).coerceIn(0, 23)
         val interactive = prefs.getBoolean(KEY_WISDOM_INTERACTIVE, true)
         return LockscreenWisdomPrefs(enabled, filter, hours, offset, theme, quietEnabled, quietStart, quietEnd, interactive)
+    }
+
+    fun setSmartwatchCompactMode(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SMARTWATCH_COMPACT, enabled)
+            .apply()
+    }
+
+    fun isSmartwatchCompactMode(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SMARTWATCH_COMPACT, false)
+
+    fun setAutoSilentPrayerEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_JSON, null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            val extra = obj.optJSONObject("extraReminders") ?: JSONObject()
+            extra.put("autoSilentPrayer", enabled)
+            obj.put("extraReminders", extra)
+            prefs.edit().putString(KEY_JSON, obj.toString()).apply()
+        } catch (_: Exception) {
+            // ignore
+        }
     }
 
     fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String {
@@ -810,7 +847,24 @@ object PrayerStorage {
                 },
                 isSafar = obj.optBoolean("isSafar", false),
                 lastSurahNum = obj.optInt("lastSurahNum", 1).coerceIn(1, 114),
-                lastSurahName = obj.optString("lastSurahName", "Al-Fatihah").ifBlank { "Al-Fatihah" }
+                lastSurahName = obj.optString("lastSurahName", "Al-Fatihah").ifBlank { "Al-Fatihah" },
+                adzanFadeIn = extraObj?.optBoolean("adzanFadeIn", true) ?: true,
+                endingWarningMinutes = (extraObj?.optInt("endingWarningMinutes", 0) ?: 0).let {
+                    if (it == 15 || it == 20) it else 0
+                },
+                fridaySpecialReminder = extraObj?.optBoolean("fridaySpecialReminder", true) ?: true,
+                widgetHighContrast = obj.optBoolean("widgetHighContrast", false),
+                regionalLanguage = obj.optString("regionalLanguage", "id").let {
+                    if (it == "jw" || it == "su") it else "id"
+                },
+                familyCityName = obj.optJSONObject("familyCity")?.optString("name", "") ?: "",
+                familyCityLat = obj.optJSONObject("familyCity")?.let { fc ->
+                    if (fc.has("lat") && !fc.isNull("lat")) fc.optDouble("lat").takeIf { !it.isNaN() } else null
+                },
+                familyCityLon = obj.optJSONObject("familyCity")?.let { fc ->
+                    if (fc.has("lon") && !fc.isNull("lon")) fc.optDouble("lon").takeIf { !it.isNaN() } else null
+                },
+                familyCityTz = obj.optJSONObject("familyCity")?.optString("timezoneLabel", "") ?: ""
             )
         } catch (_: Exception) {
             null
@@ -1265,7 +1319,12 @@ object PrayerStorage {
             .apply()
     }
 
-    fun widgetThemeDrawableRes(theme: String, defaultFallback: Int = R.drawable.widget_bg): Int {
+    fun widgetThemeDrawableRes(
+        theme: String,
+        defaultFallback: Int = R.drawable.widget_bg,
+        highContrast: Boolean = false
+    ): Int {
+        if (highContrast) return R.drawable.widget_bg_high_contrast
         return when (theme) {
             "dark" -> R.drawable.widget_bg_dark
             "glass" -> R.drawable.widget_bg_glass

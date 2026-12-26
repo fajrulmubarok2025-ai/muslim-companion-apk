@@ -84,6 +84,7 @@ import type {
   AppFontScale,
   DailyIbadahState,
   ExtraReminderSettings,
+  FamilyCityConfig,
   FavoriteCityPreset,
   FridayChecklistState,
   HomeDomicileLocation,
@@ -182,6 +183,7 @@ import {
   getWeeklyIbadahStats,
   loadCustomLockscreenPhoto,
   loadDailyIbadah,
+  loadFamilyCityConfig,
   loadFavoriteCities,
   loadFridayChecklist,
   loadHomeDomicile,
@@ -200,6 +202,7 @@ import {
   saveCustomAdzanFile,
   saveCustomLockscreenPhoto,
   saveDailyIbadah,
+  saveFamilyCityConfig,
   saveFavoriteCities,
   saveFridayChecklist,
   saveHomeDomicile,
@@ -427,6 +430,15 @@ export default function App() {
   const [widgetDisplayPrefs, setWidgetDisplayPrefs] = useState<WidgetDisplayPrefs>(() =>
     loadWidgetDisplayPrefs()
   );
+  const [familyCity, setFamilyCity] = useState<FamilyCityConfig>(
+    () =>
+      loadFamilyCityConfig() || {
+        name: 'Makkah',
+        lat: 21.4225,
+        lon: 39.8262,
+        timezoneLabel: 'AST',
+      }
+  );
   const [wallpaperStatus, setWallpaperStatus] = useState<LockscreenWallpaperStatus | null>(() =>
     getNativeLockscreenWallpaperStatus()
   );
@@ -444,6 +456,9 @@ export default function App() {
       quranDailyReminder: false,
       autoSilentPrayer: false,
       autoSilentMinutes: 15,
+      adzanFadeIn: true,
+      endingWarningMinutes: 0,
+      fridaySpecialReminder: true,
     };
     try {
       const raw = localStorage.getItem('extraRemindersConfig');
@@ -1899,6 +1914,9 @@ export default function App() {
       widgetFontScale: widgetDisplayPrefs.fontScale,
       widgetShowWeather: widgetDisplayPrefs.showWeather,
       widgetShowPasaran: widgetDisplayPrefs.showPasaran,
+      widgetHighContrast: Boolean(widgetDisplayPrefs.highContrast),
+      regionalLanguage: widgetDisplayPrefs.regionalLanguage || 'id',
+      familyCity,
       qiblaBearing,
       qiblaDistanceKm,
       isSafar,
@@ -1928,6 +1946,7 @@ export default function App() {
     dailyIbadah,
     derived.hijriSummaryText,
     extraReminders,
+    familyCity,
     hijriOffset,
     isSafar,
     lastSurahInfo.namaLatin,
@@ -1945,7 +1964,9 @@ export default function App() {
     weatherWidgetText,
     webSoundMode,
     widgetDisplayPrefs.fontScale,
+    widgetDisplayPrefs.highContrast,
     widgetDisplayPrefs.opacity,
+    widgetDisplayPrefs.regionalLanguage,
     widgetDisplayPrefs.showPasaran,
     widgetDisplayPrefs.showWeather,
     widgetTheme,
@@ -2662,6 +2683,9 @@ export default function App() {
       widgetFontScale: widgetDisplayPrefs.fontScale,
       widgetShowWeather: widgetDisplayPrefs.showWeather,
       widgetShowPasaran: widgetDisplayPrefs.showPasaran,
+      widgetHighContrast: Boolean(widgetDisplayPrefs.highContrast),
+      regionalLanguage: widgetDisplayPrefs.regionalLanguage || 'id',
+      familyCity,
       qiblaBearing,
       qiblaDistanceKm,
       isSafar,
@@ -2697,6 +2721,7 @@ export default function App() {
     dailyIbadah,
     derived.hijriSummaryText,
     extraReminders,
+    familyCity,
     hijriOffset,
     isSafar,
     lastSurahInfo.namaLatin,
@@ -2715,11 +2740,22 @@ export default function App() {
     weatherWidgetText,
     webSoundMode,
     widgetDisplayPrefs.fontScale,
+    widgetDisplayPrefs.highContrast,
     widgetDisplayPrefs.opacity,
+    widgetDisplayPrefs.regionalLanguage,
     widgetDisplayPrefs.showPasaran,
     widgetDisplayPrefs.showWeather,
     widgetTheme,
   ]);
+
+  const handleChangeFamilyCity = useCallback(
+    (next: FamilyCityConfig) => {
+      setFamilyCity(next);
+      saveFamilyCityConfig(next);
+      showToast(`Kota keluarga diatur ke ${next.name} (${next.timezoneLabel})`);
+    },
+    [showToast]
+  );
 
   const handleChangeWidgetTheme = useCallback(
     (theme: WidgetThemeMode) => {
@@ -2743,6 +2779,9 @@ export default function App() {
         widgetFontScale: widgetDisplayPrefs.fontScale,
         widgetShowWeather: widgetDisplayPrefs.showWeather,
         widgetShowPasaran: widgetDisplayPrefs.showPasaran,
+        widgetHighContrast: Boolean(widgetDisplayPrefs.highContrast),
+        regionalLanguage: widgetDisplayPrefs.regionalLanguage || 'id',
+        familyCity,
         qiblaBearing,
         qiblaDistanceKm,
         isSafar,
@@ -2774,6 +2813,7 @@ export default function App() {
       dailyIbadah,
       derived.hijriSummaryText,
       extraReminders,
+      familyCity,
       hijriOffset,
       isSafar,
       lastSurahInfo.namaLatin,
@@ -2791,7 +2831,9 @@ export default function App() {
       weatherWidgetText,
       webSoundMode,
       widgetDisplayPrefs.fontScale,
+      widgetDisplayPrefs.highContrast,
       widgetDisplayPrefs.opacity,
+      widgetDisplayPrefs.regionalLanguage,
       widgetDisplayPrefs.showPasaran,
       widgetDisplayPrefs.showWeather,
     ]
@@ -3636,6 +3678,9 @@ export default function App() {
                     onChangeLockscreenSlideshowPhotos={handleChangeLockscreenSlideshowPhotos}
                     onUpdateWisdomConfig={handleUpdateWisdomConfig}
                     onOpenQuickAction={handleOpenQuickAction}
+                    familyCity={familyCity}
+                    onChangeFamilyCity={handleChangeFamilyCity}
+                    qadhaSholat={qadhaSholat}
                     />
                   </Suspense>
                 </div>

@@ -117,6 +117,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             RamadhanFastingWidgetProvider.updateAllWidgets(context)
             QiblaSafarWidgetProvider.updateAllWidgets(context)
             QuickActionsWidgetProvider.updateAllWidgets(context)
+            FamilyCityWidgetProvider.updateAllWidgets(context)
         }
 
         private fun updateSingleWidget(
@@ -129,7 +130,8 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
 
             val theme = schedule?.widgetTheme ?: "emerald"
-            val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg)
+            val highContrast = schedule?.widgetHighContrast ?: false
+            val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg, highContrast)
             val normalCellBg = if (theme == "emerald" || theme == "dynamic") {
                 R.drawable.widget_cell_bg
             } else {

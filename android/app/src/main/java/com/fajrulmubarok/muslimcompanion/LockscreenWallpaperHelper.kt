@@ -3,6 +3,7 @@ package com.fajrulmubarok.muslimcompanion
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -16,6 +17,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.BatteryManager
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
@@ -108,6 +110,21 @@ object LockscreenWallpaperHelper {
             in 7..15 -> "emerald"
             in 16..18 -> "sunset"
             else -> "night"
+        }
+    }
+
+    private fun isLowBatteryUnplugged(context: Context): Boolean {
+        return try {
+            val statusIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?: return false
+            val level = statusIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = statusIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val plugged = statusIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+            if (level < 0 || scale <= 0) return false
+            val pct = (level * 100) / scale
+            pct < 15 && plugged == 0
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -311,6 +328,9 @@ object LockscreenWallpaperHelper {
         }
         try {
             val cfg = PrayerStorage.loadWallpaperConfig(context)
+            if (!force && cfg.lowBatteryGuard && isLowBatteryUnplugged(context)) {
+                return
+            }
             val wm = WallpaperManager.getInstance(context)
             val blockedReason = checkWallpaperAllowed(wm)
             if (blockedReason != null) {
