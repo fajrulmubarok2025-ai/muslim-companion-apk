@@ -1,6 +1,7 @@
 import type {
   ExtraReminderSettings,
   FamilyCityConfig,
+  IqamahOffsets,
   LockscreenWallpaperConfig,
   LockscreenWallpaperStatus,
   PrayerSoundOverrides,
@@ -425,6 +426,9 @@ export function syncNativeAndroidSchedule(payload: {
   widgetHighContrast?: boolean;
   regionalLanguage?: RegionalLanguage;
   familyCity?: FamilyCityConfig | null;
+  familyCities?: FamilyCityConfig[];
+  iqamahOffsets?: IqamahOffsets;
+  prayersDoneToday?: Record<WajibPrayerKey, boolean>;
   qiblaBearing?: number;
   qiblaDistanceKm?: number;
   isSafar?: boolean;

@@ -762,6 +762,36 @@ object NotificationHelper {
             )
         }
 
+        // Weekly ibadah review reminder every Sunday at 19:30
+        if (schedule.weeklyReviewReminder) {
+            val sunReview = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_WEEK, Calendar.SUNDAY)
+                set(Calendar.HOUR_OF_DAY, 19)
+                set(Calendar.MINUTE, 30)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= now + 5_000L) {
+                    add(Calendar.WEEK_OF_YEAR, 1)
+                }
+            }
+            val totalWeeklyPrayers = schedule.weeklyDaysDone.sumOf { it.second }
+            val summaryBody = if (totalWeeklyPrayers > 0 || schedule.streakDays > 0) {
+                "Capaian minggu ini: $totalWeeklyPrayers/35 sholat wajib · Streak ${schedule.streakDays} hari. Mari evaluasi & tingkatkan pekan depan."
+            } else {
+                "Saatnya meninjau konsistensi sholat, dzikir, dan tilawah sepekan ini agar pekan depan lebih istiqamah."
+            }
+            scheduleSingleAlarm(
+                context = context,
+                am = am,
+                requestCode = 154,
+                triggerAt = sunReview.timeInMillis,
+                title = "Evaluasi Ibadah Mingguan",
+                body = summaryBody,
+                category = "reminder",
+                isSubuh = false
+            )
+        }
+
         // Midnight rollover refresh (00:05 next day) so widget dates & cached month timings update cleanly
         val cal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)

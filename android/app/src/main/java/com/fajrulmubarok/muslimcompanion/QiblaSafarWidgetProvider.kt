@@ -64,8 +64,11 @@ class QiblaSafarWidgetProvider : AppWidgetProvider() {
             val schedule = PrayerStorage.load(context)
 
             val theme = schedule?.widgetTheme ?: "dark"
-            val rootBg = when (theme) {
-                "emerald", "glass", "dynamic" -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_qibla)
+            val highContrast = schedule?.widgetHighContrast ?: false
+            val rootBg = when {
+                highContrast -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_qibla, true)
+                theme == "emerald" || theme == "glass" || theme == "dynamic" ->
+                    PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_qibla, false)
                 else -> R.drawable.widget_bg_qibla
             }
             val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
@@ -84,13 +87,14 @@ class QiblaSafarWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.qibla_widget_cardinal, cardinalLabel(bearing))
             views.setTextViewText(
                 R.id.qibla_widget_safar_badge,
-                if (isSafar) "Safar/Qashar" else "Mukim"
+                if (isSafar) "Safar · Qashar/Jamak" else "Mukim"
             )
             views.setTextColor(
                 R.id.qibla_widget_safar_badge,
                 if (isSafar) 0xFFFDE68A.toInt() else 0xFFA7F3D0.toInt()
             )
-            val distText = if (distKm > 0) "${nf.format(distKm)} km ke Ka'bah" else "Ketuk untuk kalibrasi"
+            val distBase = if (distKm > 0) "${nf.format(distKm)} km ke Ka'bah" else "Ketuk untuk kalibrasi"
+            val distText = if (isSafar) "Qashar 2 rakaat · $distBase" else distBase
             views.setTextViewText(R.id.qibla_widget_distance, distText)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {

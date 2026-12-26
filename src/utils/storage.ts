@@ -1,5 +1,7 @@
 import type {
   AdzanSlotTarget,
+  AutoBackupConfig,
+  AutoBackupSnapshot,
   DailyIbadahState,
   FamilyCityConfig,
   FavoriteCityPreset,
@@ -7,6 +9,7 @@ import type {
   FridayChecklistState,
   HomeDomicileLocation,
   IbadahHistoryEntry,
+  IqamahOffsets,
   LockscreenWallpaperConfig,
   NightRoutineState,
   PrayerTimings,
@@ -16,6 +19,7 @@ import type {
   RawatibDailyState,
   RegionalLanguage,
   SedekahAmanahStore,
+  SpeechRateOption,
   SunnahIbadahKey,
   SurahDetail,
   TahfidzItem,
@@ -761,6 +765,7 @@ export const DEFAULT_WIDGET_DISPLAY_PREFS: WidgetDisplayPrefs = {
   showPasaran: true,
   highContrast: false,
   regionalLanguage: 'id',
+  speechRate: 1,
 };
 
 export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
@@ -770,8 +775,12 @@ export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
       const p = JSON.parse(raw) as Partial<WidgetDisplayPrefs>;
       const fs =
         p.fontScale === 'large' || p.fontScale === 'xlarge' ? p.fontScale : 'normal';
-      const rl: RegionalLanguage =
-        p.regionalLanguage === 'jw' || p.regionalLanguage === 'su' ? p.regionalLanguage : 'id';
+      const allowedLangs: RegionalLanguage[] = ['id', 'jw', 'su', 'ms', 'bnj', 'bug'];
+      const rl: RegionalLanguage = allowedLangs.includes(p.regionalLanguage as RegionalLanguage)
+        ? (p.regionalLanguage as RegionalLanguage)
+        : 'id';
+      const sr: SpeechRateOption =
+        p.speechRate === 0.8 || p.speechRate === 1.2 ? p.speechRate : 1;
       return {
         opacity:
           typeof p.opacity === 'number' && Number.isFinite(p.opacity)
@@ -782,6 +791,7 @@ export function loadWidgetDisplayPrefs(): WidgetDisplayPrefs {
         showPasaran: typeof p.showPasaran === 'boolean' ? p.showPasaran : true,
         highContrast: Boolean(p.highContrast),
         regionalLanguage: rl,
+        speechRate: sr,
       };
     }
   } catch {
@@ -824,6 +834,142 @@ export function saveFamilyCityConfig(cfg: FamilyCityConfig | null): void {
   } catch {
     // ignore
   }
+}
+
+export function loadFamilyCities(): FamilyCityConfig[] {
+  try {
+    const raw = localStorage.getItem('familyCitiesList');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        const clean = arr
+          .filter(
+            (p): p is FamilyCityConfig =>
+              p &&
+              typeof p.name === 'string' &&
+              p.name.trim().length > 0 &&
+              typeof p.lat === 'number' &&
+              typeof p.lon === 'number'
+          )
+          .slice(0, 3)
+          .map((p) => ({
+            name: p.name.trim(),
+            lat: p.lat,
+            lon: p.lon,
+            timezoneLabel: typeof p.timezoneLabel === 'string' ? p.timezoneLabel : 'WIB',
+          }));
+        if (clean.length > 0) return clean;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const legacy = loadFamilyCityConfig();
+  if (legacy) return [legacy];
+  return [{ name: 'Makkah', lat: 21.4225, lon: 39.8262, timezoneLabel: 'AST' }];
+}
+
+export function saveFamilyCities(cities: FamilyCityConfig[]): void {
+  const safe = cities.slice(0, 3);
+  try {
+    localStorage.setItem('familyCitiesList', JSON.stringify(safe));
+    saveFamilyCityConfig(safe[0] || null);
+  } catch {
+    // ignore
+  }
+}
+
+export const DEFAULT_IQAMAH_OFFSETS: IqamahOffsets = {
+  Fajr: 12,
+  Dhuhr: 10,
+  Asr: 10,
+  Maghrib: 7,
+  Isha: 10,
+};
+
+export function loadIqamahOffsets(): IqamahOffsets {
+  try {
+    const raw = localStorage.getItem('iqamahOffsetsConfig');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<IqamahOffsets>;
+      const clamp = (v: unknown, def: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(30, Math.max(0, Math.round(n))) : def;
+      };
+      return {
+        Fajr: clamp(p.Fajr, DEFAULT_IQAMAH_OFFSETS.Fajr),
+        Dhuhr: clamp(p.Dhuhr, DEFAULT_IQAMAH_OFFSETS.Dhuhr),
+        Asr: clamp(p.Asr, DEFAULT_IQAMAH_OFFSETS.Asr),
+        Maghrib: clamp(p.Maghrib, DEFAULT_IQAMAH_OFFSETS.Maghrib),
+        Isha: clamp(p.Isha, DEFAULT_IQAMAH_OFFSETS.Isha),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_IQAMAH_OFFSETS };
+}
+
+export function saveIqamahOffsets(offsets: IqamahOffsets): void {
+  try {
+    localStorage.setItem('iqamahOffsetsConfig', JSON.stringify(offsets));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAutoBackupConfig(): AutoBackupConfig {
+  try {
+    const raw = localStorage.getItem('autoBackupConfig');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<AutoBackupConfig>;
+      const interval: 1 | 7 | 30 =
+        p.intervalDays === 1 || p.intervalDays === 30 ? p.intervalDays : 7;
+      return {
+        enabled: Boolean(p.enabled),
+        intervalDays: interval,
+        lastAutoBackupAt: typeof p.lastAutoBackupAt === 'number' ? p.lastAutoBackupAt : 0,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { enabled: false, intervalDays: 7, lastAutoBackupAt: 0 };
+}
+
+export function saveAutoBackupConfig(cfg: AutoBackupConfig): void {
+  try {
+    localStorage.setItem('autoBackupConfig', JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAutoBackupSnapshots(): AutoBackupSnapshot[] {
+  try {
+    const raw = localStorage.getItem('autoBackupSnapshots');
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? (arr as AutoBackupSnapshot[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAutoBackupSnapshot(json: string): AutoBackupSnapshot[] {
+  const snap: AutoBackupSnapshot = {
+    id: `auto-${Date.now()}`,
+    createdAt: Date.now(),
+    sizeBytes: json.length,
+    json,
+  };
+  const next = [snap, ...loadAutoBackupSnapshots()].slice(0, 3);
+  try {
+    localStorage.setItem('autoBackupSnapshots', JSON.stringify(next));
+  } catch {
+    // ignore quota exceeded
+  }
+  return next;
 }
 
 export const DEFAULT_LOCKSCREEN_WALLPAPER_CONFIG: LockscreenWallpaperConfig = {

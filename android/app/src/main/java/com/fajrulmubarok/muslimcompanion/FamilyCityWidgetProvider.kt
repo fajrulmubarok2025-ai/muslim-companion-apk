@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import java.util.Calendar
 import java.util.TimeZone
@@ -111,15 +112,58 @@ class FamilyCityWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.family_local_time, "--:--")
                 }
 
-                val famName = schedule.familyCityName.ifBlank { "Makkah" }
-                val famLat = schedule.familyCityLat ?: 21.4225
-                val famLon = schedule.familyCityLon ?: 39.8262
-                val famTz = schedule.familyCityTz.ifBlank { if (famName.contains("Makkah", true) || famName.contains("Madinah", true)) "AST" else "" }
-                val (rLabel, rTime, rTz) = computeRemoteNextPrayer(famLat, famLon, famTz)
-                views.setTextViewText(R.id.family_remote_name, famName)
+                val resolvedCities = when {
+                    schedule.familyCities.isNotEmpty() -> schedule.familyCities.take(3)
+                    schedule.familyCityName.isNotBlank() && schedule.familyCityLat != null && schedule.familyCityLon != null -> {
+                        listOf(
+                            FamilyCityData(
+                                name = schedule.familyCityName,
+                                lat = schedule.familyCityLat,
+                                lon = schedule.familyCityLon,
+                                timezoneLabel = schedule.familyCityTz
+                            )
+                        )
+                    }
+                    else -> listOf(
+                        FamilyCityData(
+                            name = "Makkah",
+                            lat = 21.4225,
+                            lon = 39.8262,
+                            timezoneLabel = "AST"
+                        )
+                    )
+                }
+
+                val city1 = resolvedCities[0]
+                val famTz1 = city1.timezoneLabel.ifBlank {
+                    if (city1.name.contains("Makkah", true) || city1.name.contains("Madinah", true)) "AST" else ""
+                }
+                val (rLabel, rTime, rTz) = computeRemoteNextPrayer(city1.lat, city1.lon, famTz1)
+                views.setTextViewText(R.id.family_remote_name, city1.name)
                 views.setTextViewText(R.id.family_remote_next, rLabel)
                 views.setTextViewText(R.id.family_remote_time, rTime)
                 views.setTextViewText(R.id.family_remote_tz, rTz)
+
+                if (resolvedCities.size >= 2) {
+                    views.setViewVisibility(R.id.family_extra_row, View.VISIBLE)
+                    val city2 = resolvedCities[1]
+                    val (l2, t2, tz2) = computeRemoteNextPrayer(city2.lat, city2.lon, city2.timezoneLabel)
+                    val short2 = city2.name.substringBefore(",").trim()
+                    views.setTextViewText(R.id.family_extra_city2, "$short2 · $l2 $t2 $tz2")
+
+                    if (resolvedCities.size >= 3) {
+                        val city3 = resolvedCities[2]
+                        val (l3, t3, tz3) = computeRemoteNextPrayer(city3.lat, city3.lon, city3.timezoneLabel)
+                        val short3 = city3.name.substringBefore(",").trim()
+                        views.setViewVisibility(R.id.family_extra_city3, View.VISIBLE)
+                        views.setTextViewText(R.id.family_extra_city3, "$short3 · $l3 $t3 $tz3")
+                    } else {
+                        views.setViewVisibility(R.id.family_extra_city3, View.GONE)
+                        views.setTextViewText(R.id.family_extra_city3, "")
+                    }
+                } else {
+                    views.setViewVisibility(R.id.family_extra_row, View.GONE)
+                }
             } else {
                 val (rLabel, rTime, rTz) = computeRemoteNextPrayer(21.4225, 39.8262, "AST")
                 views.setTextViewText(R.id.family_local_name, "Lokasi Anda")
@@ -129,6 +173,7 @@ class FamilyCityWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.family_remote_next, rLabel)
                 views.setTextViewText(R.id.family_remote_time, rTime)
                 views.setTextViewText(R.id.family_remote_tz, rTz)
+                views.setViewVisibility(R.id.family_extra_row, View.GONE)
             }
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {

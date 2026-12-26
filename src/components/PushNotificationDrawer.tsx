@@ -1,6 +1,8 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
+  AlertTriangle,
   Bell,
   BellRing,
   BookOpen,
@@ -8,8 +10,11 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  Download,
   Lock,
   RefreshCw,
+  RotateCcw,
+  Save,
   Settings,
   ShieldAlert,
   Trash2,
@@ -20,10 +25,14 @@ import {
 import { EmptyStateIslamic } from './UiPrimitives';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
 import type {
+  AutoBackupConfig,
+  AutoBackupSnapshot,
   ExtraReminderSettings,
+  IqamahOffsets,
   LockscreenWallpaperConfig,
   LockscreenWisdomConfig,
   PushNotificationEntry,
+  WajibPrayerKey,
   WisdomFilterMode,
   WisdomIntervalHours,
   WisdomThemeMode,
@@ -60,6 +69,15 @@ interface PushNotificationDrawerProps {
   onTriggerInstantPush: (preset: 'adzan' | 'fasting' | 'kajian') => void;
   onMarkAllRead: () => void;
   onClearHistory: () => void;
+  iqamahOffsets?: IqamahOffsets;
+  onChangeIqamahOffsets?: (patch: Partial<IqamahOffsets>) => void;
+  autoBackupConfig?: AutoBackupConfig;
+  onChangeAutoBackupConfig?: (patch: Partial<AutoBackupConfig>) => void;
+  autoBackupSnapshots?: AutoBackupSnapshot[];
+  onRestoreAutoBackupSnapshot?: (snapshot: AutoBackupSnapshot) => void;
+  onRunAutoBackupNow?: () => void;
+  daysSinceLastBackup?: number | null;
+  diagnosticsSummaryText?: string;
 }
 
 const WISDOM_THEME_STYLES: Record<
@@ -139,11 +157,77 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
   onTriggerInstantPush,
   onMarkAllRead,
   onClearHistory,
+  iqamahOffsets,
+  onChangeIqamahOffsets,
+  autoBackupConfig,
+  onChangeAutoBackupConfig,
+  autoBackupSnapshots = [],
+  onRestoreAutoBackupSnapshot,
+  onRunAutoBackupNow,
+  daysSinceLastBackup = null,
+  diagnosticsSummaryText = '',
 }) => {
   const activePreviewTheme = WISDOM_THEME_STYLES[wisdomConfig.theme] || WISDOM_THEME_STYLES.emerald;
   const [oemGuideOpen, setOemGuideOpen] = React.useState(false);
+  const [diagExportFeedback, setDiagExportFeedback] = React.useState<string | null>(null);
 
   const diag = getAndroidAlarmDiagnostics();
+
+  const handleExportDiagnostics = async () => {
+    const reportLines = [
+      '=== LAPORAN DIAGNOSA MUSLIM COMPANION ===',
+      `Waktu Ekspor: ${new Date().toLocaleString('id-ID')}`,
+      `Platform: ${diag.supported ? 'Android APK' : 'Web Browser'}`,
+      `Izin Notifikasi: ${permissionState}`,
+      `Izin Alarm Eksak: ${diag.exactAlarm ? 'Ya' : 'Tidak'}`,
+      `Abaikan Optimasi Baterai: ${diag.batteryUnrestricted ? 'Ya' : 'Tidak'}`,
+      `Izin Mode Hening (DND): ${diag.dndPolicyGranted ? 'Ya' : 'Tidak'}`,
+      `Alarm Sholat Aktif: ${alarmsEnabled ? 'Ya' : 'Tidak'}`,
+      `Cadangan Terakhir: ${daysSinceLastBackup === null ? 'Belum pernah' : `${daysSinceLastBackup} hari lalu`}`,
+      `Wallpaper Layar Kunci: ${lockscreenWallpaper.enabled ? `Aktif (${lockscreenWallpaper.scene})` : 'Nonaktif'}`,
+      `User Agent: ${typeof navigator !== 'undefined' ? navigator.userAgent : '-'}`,
+    ];
+    if (diagnosticsSummaryText.trim()) {
+      reportLines.push('', diagnosticsSummaryText.trim());
+    }
+    const text = reportLines.join('\n');
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      // ignore clipboard refusal
+    }
+    try {
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `diagnosa-muslim-companion-${new Date().toISOString().slice(0, 10)}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore download error
+    }
+    setDiagExportFeedback('Laporan diagnosa disalin & diunduh.');
+    window.setTimeout(() => setDiagExportFeedback(null), 3500);
+  };
+
+  const handleDownloadSnapshot = (snap: AutoBackupSnapshot) => {
+    try {
+      const blob = new Blob([snap.json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `backup-muslim-companion-${new Date(snap.createdAt).toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  };
 
   const categoryLabel = (c: PushNotificationEntry['category']) => {
     if (c === 'adzan') return 'Waktu Sholat';
@@ -618,6 +702,47 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
               </select>
             </div>
 
+            {iqamahOffsets && onChangeIqamahOffsets && (
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Jeda Waktu Iqamah (Menit)
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    0 = nonaktif
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {(
+                    [
+                      { key: 'Fajr', label: 'Subuh' },
+                      { key: 'Dhuhr', label: 'Dzuhur' },
+                      { key: 'Asr', label: 'Ashar' },
+                      { key: 'Maghrib', label: 'Maghrib' },
+                      { key: 'Isha', label: 'Isya' },
+                    ] as Array<{ key: WajibPrayerKey; label: string }>
+                  ).map((item) => (
+                    <label key={item.key} className="flex flex-col items-center gap-1">
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {item.label}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={iqamahOffsets[item.key] ?? 0}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(30, Number(e.target.value) || 0));
+                          onChangeIqamahOffsets({ [item.key]: v });
+                        }}
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1 py-1.5 text-center text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
               <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 Pengingat Sunnah &amp; Ibadah Tambahan
@@ -658,6 +783,11 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     key: 'quranDailyReminder',
                     label: 'Pengingat Target Mengaji Harian (20:30)',
                     desc: 'Notifikasi menjaga tilawah Al-Qur’an setiap malam pukul 20:30',
+                  },
+                  {
+                    key: 'weeklyReviewReminder',
+                    label: 'Evaluasi Ibadah Mingguan (Ahad 19:30)',
+                    desc: 'Ringkasan capaian sholat wajib & streak setiap Ahad malam',
                   },
                 ] as const
               ).map((item) => (
@@ -811,6 +941,139 @@ export const PushNotificationDrawer: React.FC<PushNotificationDrawerProps> = Rea
                     ))}
                   </div>
                 </div>
+              )}
+            </div>
+          </div>
+
+          {/* Cadangan Otomatis & Diagnosa HP */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Save className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Cadangan Otomatis &amp; Diagnosa HP
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Simpan hingga 3 snapshot lokal terjadwal &amp; ekspor laporan diagnosa
+                  </div>
+                </div>
+              </div>
+              {autoBackupConfig && onChangeAutoBackupConfig && (
+                <input
+                  type="checkbox"
+                  checked={autoBackupConfig.enabled}
+                  onChange={(e) => onChangeAutoBackupConfig({ enabled: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                  aria-label="Aktifkan cadangan otomatis"
+                />
+              )}
+            </div>
+
+            {daysSinceLastBackup !== null && daysSinceLastBackup >= 7 && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Cadangan terakhir sudah <strong>{daysSinceLastBackup} hari</strong> lalu. Disarankan membuat snapshot baru.
+                </span>
+              </div>
+            )}
+
+            {autoBackupConfig && onChangeAutoBackupConfig && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    Interval:
+                  </span>
+                  {([1, 7, 30] as const).map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => onChangeAutoBackupConfig({ intervalDays: days })}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                        autoBackupConfig.intervalDays === days
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {days === 1 ? 'Harian' : days === 7 ? 'Mingguan' : 'Bulanan'}
+                    </button>
+                  ))}
+                </div>
+                {onRunAutoBackupNow && (
+                  <button
+                    type="button"
+                    onClick={onRunAutoBackupNow}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 whitespace-nowrap"
+                  >
+                    <Save className="w-3 h-3" />
+                    Cadangkan Sekarang
+                  </button>
+                )}
+              </div>
+            )}
+
+            {autoBackupSnapshots.length > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-700/70">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Snapshot Tersimpan ({autoBackupSnapshots.length}/3)
+                </div>
+                {autoBackupSnapshots.map((snap) => (
+                  <div
+                    key={snap.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                        {new Date(snap.createdAt).toLocaleString('id-ID', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {Math.max(1, Math.round(snap.sizeBytes / 1024))} KB
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onRestoreAutoBackupSnapshot && (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreAutoBackupSnapshot(snap)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Pulihkan
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadSnapshot(snap)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                      >
+                        <Download className="w-3 h-3" />
+                        Unduh
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/70">
+              <button
+                type="button"
+                onClick={handleExportDiagnostics}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 px-3 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 whitespace-nowrap"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                Ekspor Diagnosa HP
+              </button>
+              {diagExportFeedback && (
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  {diagExportFeedback}
+                </span>
               )}
             </div>
           </div>

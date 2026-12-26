@@ -176,17 +176,40 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                     .ifBlank { "Segarkan cuaca" }
                 views.setTextViewText(R.id.widget_weather, shortWeather)
 
-                views.setTextViewText(R.id.widget_subuh_time, schedule.subuh)
-                views.setTextViewText(R.id.widget_dzuhur_time, schedule.dzuhur)
-                views.setTextViewText(R.id.widget_ashar_time, schedule.ashar)
-                views.setTextViewText(R.id.widget_maghrib_time, schedule.maghrib)
-                views.setTextViewText(R.id.widget_isya_time, schedule.isya)
+                val doneToday = PrayerStorage.getWidgetPrayersDoneToday(context)
+                val timeDisplayMap = listOf(
+                    Triple("Fajr", R.id.widget_subuh_time, schedule.subuh),
+                    Triple("Dhuhr", R.id.widget_dzuhur_time, schedule.dzuhur),
+                    Triple("Asr", R.id.widget_ashar_time, schedule.ashar),
+                    Triple("Maghrib", R.id.widget_maghrib_time, schedule.maghrib),
+                    Triple("Isha", R.id.widget_isya_time, schedule.isya)
+                )
+                for ((k, tvId, tStr) in timeDisplayMap) {
+                    val isDone = doneToday.contains(k)
+                    views.setTextViewText(tvId, if (isDone) "✓ $tStr" else tStr)
+                }
 
                 val progress = PrayerStorage.computePrayerProgressPercent(schedule)
                 views.setProgressBar(R.id.widget_prayer_progress, 100, progress, false)
 
+                val activeIqamah = PrayerStorage.computeActiveIqamah(schedule)
                 val next = PrayerStorage.computeNextWajib(schedule)
-                if (next != null) {
+                if (activeIqamah != null) {
+                    views.setTextViewText(R.id.widget_next_title, "Iqamah ${activeIqamah.label}")
+                    views.setTextViewText(R.id.widget_next_time, activeIqamah.iqamahTimeStr)
+                    val remaining = activeIqamah.endAtMillis - System.currentTimeMillis()
+                    if (remaining > 1_000L) {
+                        views.setChronometerCountDown(R.id.widget_next_countdown, true)
+                        views.setChronometer(
+                            R.id.widget_next_countdown,
+                            SystemClock.elapsedRealtime() + remaining,
+                            null,
+                            true
+                        )
+                    } else {
+                        views.setChronometer(R.id.widget_next_countdown, SystemClock.elapsedRealtime(), "Iqamah", false)
+                    }
+                } else if (next != null) {
                     views.setTextViewText(R.id.widget_next_title, next.label)
                     views.setTextViewText(R.id.widget_next_time, next.timeStr)
                     val remaining = next.triggerAtMillis - System.currentTimeMillis()
@@ -212,16 +235,32 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
                     views.setChronometer(R.id.widget_next_countdown, SystemClock.elapsedRealtime(), null, false)
                 }
 
-                val cellMap = mapOf(
+                val cellMap = listOf(
                     "Fajr" to R.id.widget_cell_subuh,
                     "Dhuhr" to R.id.widget_cell_dzuhur,
                     "Asr" to R.id.widget_cell_ashar,
                     "Maghrib" to R.id.widget_cell_maghrib,
                     "Isha" to R.id.widget_cell_isya
                 )
-                for ((key, cellId) in cellMap) {
-                    val bg = if (next?.key == key) R.drawable.widget_cell_active else normalCellBg
+                for ((idx, pair) in cellMap.withIndex()) {
+                    val (key, cellId) = pair
+                    val bg = when {
+                        doneToday.contains(key) -> R.drawable.widget_cell_done
+                        next?.key == key -> R.drawable.widget_cell_active
+                        else -> normalCellBg
+                    }
                     views.setInt(cellId, "setBackgroundResource", bg)
+                    val toggleIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                        action = LockscreenWisdomReceiver.ACTION_TOGGLE_PRAYER_CELL
+                        putExtra("prayerKey", key)
+                    }
+                    val togglePending = PendingIntent.getBroadcast(
+                        context,
+                        9200 + appWidgetId * 10 + idx,
+                        toggleIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    views.setOnClickPendingIntent(cellId, togglePending)
                 }
             } else {
                 views.setProgressBar(R.id.widget_prayer_progress, 100, 0, false)

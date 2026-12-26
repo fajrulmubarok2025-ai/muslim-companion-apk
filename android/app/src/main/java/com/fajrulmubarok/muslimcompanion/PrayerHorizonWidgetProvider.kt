@@ -72,8 +72,24 @@ class PrayerHorizonWidgetProvider : AppWidgetProvider() {
                 val progress = PrayerStorage.computePrayerProgressPercent(schedule)
                 views.setProgressBar(R.id.horizon_prayer_progress, 100, progress, false)
 
+                val activeIqamah = PrayerStorage.computeActiveIqamah(schedule)
                 val next = PrayerStorage.computeNextWajib(schedule)
-                if (next != null) {
+                if (activeIqamah != null) {
+                    views.setTextViewText(R.id.horizon_next_label, "Iqamah ${activeIqamah.label}")
+                    views.setTextViewText(R.id.horizon_next_time, activeIqamah.iqamahTimeStr)
+                    val remaining = activeIqamah.endAtMillis - System.currentTimeMillis()
+                    if (remaining > 1_000L) {
+                        views.setChronometerCountDown(R.id.horizon_countdown, true)
+                        views.setChronometer(
+                            R.id.horizon_countdown,
+                            SystemClock.elapsedRealtime() + remaining,
+                            null,
+                            true
+                        )
+                    } else {
+                        views.setChronometer(R.id.horizon_countdown, SystemClock.elapsedRealtime(), "Iqamah", false)
+                    }
+                } else if (next != null) {
                     views.setTextViewText(R.id.horizon_next_label, next.label)
                     views.setTextViewText(R.id.horizon_next_time, next.timeStr)
                     val remaining = next.triggerAtMillis - System.currentTimeMillis()

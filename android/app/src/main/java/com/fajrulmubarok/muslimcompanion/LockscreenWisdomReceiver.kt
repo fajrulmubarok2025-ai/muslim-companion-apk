@@ -15,6 +15,7 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
         const val ACTION_COPY_WISDOM = "com.fajrulmubarok.muslimcompanion.ACTION_COPY_WISDOM"
         const val ACTION_WISDOM_OFFSET_CHANGED = "com.fajrulmubarok.muslimcompanion.ACTION_WISDOM_OFFSET_CHANGED"
         const val ACTION_MARK_PRAYER_DONE = "com.fajrulmubarok.muslimcompanion.ACTION_MARK_PRAYER_DONE"
+        const val ACTION_TOGGLE_PRAYER_CELL = "com.fajrulmubarok.muslimcompanion.ACTION_TOGGLE_PRAYER_CELL"
         const val ACTION_PRAYER_DONE_CHANGED = "com.fajrulmubarok.muslimcompanion.ACTION_PRAYER_DONE_CHANGED"
         const val ACTION_TAP_TASBIH_NOTIF = "com.fajrulmubarok.muslimcompanion.ACTION_TAP_TASBIH_NOTIF"
     }
@@ -88,6 +89,33 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
                             putExtra("prayerKey", key)
                         }
                     )
+                    PrayerHomeWidgetProvider.updateAllWidgets(context)
+                }
+            }
+            ACTION_TOGGLE_PRAYER_CELL -> {
+                val key = intent.getStringExtra("prayerKey").orEmpty()
+                if (key in listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")) {
+                    val nowDone = PrayerStorage.toggleWidgetPrayerDoneToday(context, key)
+                    val label = when (key) {
+                        "Fajr" -> "Subuh"
+                        "Dhuhr" -> "Dzuhur"
+                        "Asr" -> "Ashar"
+                        "Maghrib" -> "Maghrib"
+                        else -> "Isya"
+                    }
+                    Toast.makeText(
+                        context,
+                        if (nowDone) "✓ $label ditandai selesai" else "$label belum selesai",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    if (nowDone) {
+                        context.sendBroadcast(
+                            Intent(ACTION_PRAYER_DONE_CHANGED).apply {
+                                setPackage(context.packageName)
+                                putExtra("prayerKey", key)
+                            }
+                        )
+                    }
                     PrayerHomeWidgetProvider.updateAllWidgets(context)
                 }
             }

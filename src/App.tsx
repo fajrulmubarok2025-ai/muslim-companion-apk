@@ -71,6 +71,12 @@ const GlobalSearchModal = lazy(() =>
 const BedsideClockModal = lazy(() =>
   import('./components/BedsideClockModal').then((m) => ({ default: m.BedsideClockModal }))
 );
+const PrayerFocusModal = lazy(() =>
+  import('./components/PrayerFocusModal').then((m) => ({ default: m.PrayerFocusModal }))
+);
+const MosqueDisplayModal = lazy(() =>
+  import('./components/MosqueDisplayModal').then((m) => ({ default: m.MosqueDisplayModal }))
+);
 import {
   loadLockscreenWisdomConfig,
   saveLockscreenWisdomConfig,
@@ -82,12 +88,15 @@ import type {
   AdzanSlotTarget,
   AppAccentTheme,
   AppFontScale,
+  AutoBackupConfig,
+  AutoBackupSnapshot,
   DailyIbadahState,
   ExtraReminderSettings,
   FamilyCityConfig,
   FavoriteCityPreset,
   FridayChecklistState,
   HomeDomicileLocation,
+  IqamahOffsets,
   LockscreenWallpaperConfig,
   LockscreenWallpaperStatus,
   LockscreenWisdomConfig,
@@ -181,12 +190,16 @@ import {
   getMonthlyCachedTimings,
   getMonthlyScheduleDaysMap,
   getWeeklyIbadahStats,
+  loadAutoBackupConfig,
+  loadAutoBackupSnapshots,
   loadCustomLockscreenPhoto,
   loadDailyIbadah,
+  loadFamilyCities,
   loadFamilyCityConfig,
   loadFavoriteCities,
   loadFridayChecklist,
   loadHomeDomicile,
+  loadIqamahOffsets,
   loadLockscreenSlideshowPhotos,
   loadLockscreenWallpaperConfig,
   loadNightRoutine,
@@ -199,13 +212,17 @@ import {
   loadWidgetDisplayPrefs,
   markBackupExported,
   restoreAppBackupJson,
+  saveAutoBackupConfig,
+  saveAutoBackupSnapshot,
   saveCustomAdzanFile,
   saveCustomLockscreenPhoto,
   saveDailyIbadah,
+  saveFamilyCities,
   saveFamilyCityConfig,
   saveFavoriteCities,
   saveFridayChecklist,
   saveHomeDomicile,
+  saveIqamahOffsets,
   saveLockscreenSlideshowPhotos,
   saveLockscreenWallpaperConfig,
   saveMonthlyScheduleCache,
@@ -430,15 +447,27 @@ export default function App() {
   const [widgetDisplayPrefs, setWidgetDisplayPrefs] = useState<WidgetDisplayPrefs>(() =>
     loadWidgetDisplayPrefs()
   );
-  const [familyCity, setFamilyCity] = useState<FamilyCityConfig>(
+  const [familyCities, setFamilyCities] = useState<FamilyCityConfig[]>(() => loadFamilyCities());
+  const familyCity = useMemo<FamilyCityConfig>(
     () =>
+      familyCities[0] ||
       loadFamilyCityConfig() || {
         name: 'Makkah',
         lat: 21.4225,
         lon: 39.8262,
         timezoneLabel: 'AST',
-      }
+      },
+    [familyCities]
   );
+  const [iqamahOffsets, setIqamahOffsets] = useState<IqamahOffsets>(() => loadIqamahOffsets());
+  const [autoBackupConfig, setAutoBackupConfig] = useState<AutoBackupConfig>(() =>
+    loadAutoBackupConfig()
+  );
+  const [autoBackupSnapshots, setAutoBackupSnapshots] = useState<AutoBackupSnapshot[]>(() =>
+    loadAutoBackupSnapshots()
+  );
+  const [prayerFocusOpen, setPrayerFocusOpen] = useState(false);
+  const [mosqueDisplayOpen, setMosqueDisplayOpen] = useState(false);
   const [wallpaperStatus, setWallpaperStatus] = useState<LockscreenWallpaperStatus | null>(() =>
     getNativeLockscreenWallpaperStatus()
   );
@@ -459,6 +488,7 @@ export default function App() {
       adzanFadeIn: true,
       endingWarningMinutes: 0,
       fridaySpecialReminder: true,
+      weeklyReviewReminder: true,
     };
     try {
       const raw = localStorage.getItem('extraRemindersConfig');
@@ -474,6 +504,13 @@ export default function App() {
         quranDailyReminder: Boolean(parsed.quranDailyReminder),
         autoSilentPrayer: Boolean(parsed.autoSilentPrayer),
         autoSilentMinutes: parsed.autoSilentMinutes === 20 ? 20 : 15,
+        adzanFadeIn: parsed.adzanFadeIn ?? true,
+        endingWarningMinutes:
+          parsed.endingWarningMinutes === 15 || parsed.endingWarningMinutes === 20
+            ? parsed.endingWarningMinutes
+            : 0,
+        fridaySpecialReminder: parsed.fridaySpecialReminder ?? true,
+        weeklyReviewReminder: parsed.weeklyReviewReminder ?? true,
       };
     } catch {
       return defaults;
@@ -1917,6 +1954,9 @@ export default function App() {
       widgetHighContrast: Boolean(widgetDisplayPrefs.highContrast),
       regionalLanguage: widgetDisplayPrefs.regionalLanguage || 'id',
       familyCity,
+      familyCities,
+      iqamahOffsets,
+      prayersDoneToday: dailyIbadah.prayersDone,
       qiblaBearing,
       qiblaDistanceKm,
       isSafar,
@@ -1946,8 +1986,10 @@ export default function App() {
     dailyIbadah,
     derived.hijriSummaryText,
     extraReminders,
+    familyCities,
     familyCity,
     hijriOffset,
+    iqamahOffsets,
     isSafar,
     lastSurahInfo.namaLatin,
     lastSurahInfo.nomor,
@@ -1971,6 +2013,21 @@ export default function App() {
     widgetDisplayPrefs.showWeather,
     widgetTheme,
   ]);
+
+  // Scheduled local auto-backup (max 3 rotating snapshots)
+  useEffect(() => {
+    if (!autoBackupConfig.enabled) return;
+    const intervalMs = autoBackupConfig.intervalDays * 86_400_000;
+    if (Date.now() - autoBackupConfig.lastAutoBackupAt < intervalMs) return;
+    const json = buildAppBackupJson();
+    const updatedSnaps = saveAutoBackupSnapshot(json);
+    setAutoBackupSnapshots(updatedSnaps);
+    const nextCfg: AutoBackupConfig = { ...autoBackupConfig, lastAutoBackupAt: Date.now() };
+    setAutoBackupConfig(nextCfg);
+    saveAutoBackupConfig(nextCfg);
+    markBackupExported();
+    setDaysSinceBackup(0);
+  }, [autoBackupConfig]);
 
   useEffect(() => {
     setNativeVolumeDzikir(dzikirVolumeEnabled);
@@ -2686,6 +2743,9 @@ export default function App() {
       widgetHighContrast: Boolean(widgetDisplayPrefs.highContrast),
       regionalLanguage: widgetDisplayPrefs.regionalLanguage || 'id',
       familyCity,
+      familyCities,
+      iqamahOffsets,
+      prayersDoneToday: dailyIbadah.prayersDone,
       qiblaBearing,
       qiblaDistanceKm,
       isSafar,
@@ -2721,8 +2781,10 @@ export default function App() {
     dailyIbadah,
     derived.hijriSummaryText,
     extraReminders,
+    familyCities,
     familyCity,
     hijriOffset,
+    iqamahOffsets,
     isSafar,
     lastSurahInfo.namaLatin,
     lastSurahInfo.nomor,
@@ -2750,9 +2812,64 @@ export default function App() {
 
   const handleChangeFamilyCity = useCallback(
     (next: FamilyCityConfig) => {
-      setFamilyCity(next);
+      const updated = [next, ...familyCities.filter((c) => c.name !== next.name)].slice(0, 3);
+      setFamilyCities(updated);
+      saveFamilyCities(updated);
       saveFamilyCityConfig(next);
       showToast(`Kota keluarga diatur ke ${next.name} (${next.timezoneLabel})`);
+    },
+    [familyCities, showToast]
+  );
+
+  const handleChangeFamilyCities = useCallback(
+    (next: FamilyCityConfig[]) => {
+      const safe = next.slice(0, 3);
+      setFamilyCities(safe);
+      saveFamilyCities(safe);
+      showToast(`Daftar kota keluarga diperbarui (${safe.length}/3 kota)`);
+    },
+    [showToast]
+  );
+
+  const handleChangeIqamahOffsets = useCallback(
+    (patch: Partial<IqamahOffsets>) => {
+      setIqamahOffsets((prev) => {
+        const next: IqamahOffsets = { ...prev, ...patch };
+        saveIqamahOffsets(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleChangeAutoBackupConfig = useCallback((patch: Partial<AutoBackupConfig>) => {
+    setAutoBackupConfig((prev) => {
+      const next: AutoBackupConfig = { ...prev, ...patch };
+      saveAutoBackupConfig(next);
+      return next;
+    });
+  }, []);
+
+  const handleRunAutoBackupNow = useCallback(() => {
+    const json = buildAppBackupJson();
+    const updatedSnaps = saveAutoBackupSnapshot(json);
+    setAutoBackupSnapshots(updatedSnaps);
+    const nextCfg: AutoBackupConfig = { ...autoBackupConfig, lastAutoBackupAt: Date.now() };
+    setAutoBackupConfig(nextCfg);
+    saveAutoBackupConfig(nextCfg);
+    markBackupExported();
+    setDaysSinceBackup(0);
+    showToast('Snapshot cadangan lokal berhasil disimpan.');
+  }, [autoBackupConfig, showToast]);
+
+  const handleRestoreAutoBackupSnapshot = useCallback(
+    (snap: AutoBackupSnapshot) => {
+      try {
+        const res = restoreAppBackupJson(snap.json);
+        showToast(`${res.restoredKeys} data dipulihkan. Muat ulang halaman untuk menerapkan semua perubahan.`);
+      } catch {
+        showToast('Gagal memulihkan snapshot cadangan.');
+      }
     },
     [showToast]
   );
@@ -2782,6 +2899,9 @@ export default function App() {
         widgetHighContrast: Boolean(widgetDisplayPrefs.highContrast),
         regionalLanguage: widgetDisplayPrefs.regionalLanguage || 'id',
         familyCity,
+        familyCities,
+        iqamahOffsets,
+        prayersDoneToday: dailyIbadah.prayersDone,
         qiblaBearing,
         qiblaDistanceKm,
         isSafar,
@@ -2813,8 +2933,10 @@ export default function App() {
       dailyIbadah,
       derived.hijriSummaryText,
       extraReminders,
+      familyCities,
       familyCity,
       hijriOffset,
+      iqamahOffsets,
       isSafar,
       lastSurahInfo.namaLatin,
       lastSurahInfo.nomor,
@@ -3680,6 +3802,11 @@ export default function App() {
                     onOpenQuickAction={handleOpenQuickAction}
                     familyCity={familyCity}
                     onChangeFamilyCity={handleChangeFamilyCity}
+                    familyCities={familyCities}
+                    onChangeFamilyCities={handleChangeFamilyCities}
+                    iqamahOffsets={iqamahOffsets}
+                    onOpenPrayerFocus={() => setPrayerFocusOpen(true)}
+                    onOpenMosqueDisplay={() => setMosqueDisplayOpen(true)}
                     qadhaSholat={qadhaSholat}
                     />
                   </Suspense>
@@ -4034,6 +4161,22 @@ export default function App() {
           setPushHistory([]);
           savePushHistory([]);
         }}
+        iqamahOffsets={iqamahOffsets}
+        onChangeIqamahOffsets={handleChangeIqamahOffsets}
+        autoBackupConfig={autoBackupConfig}
+        onChangeAutoBackupConfig={handleChangeAutoBackupConfig}
+        autoBackupSnapshots={autoBackupSnapshots}
+        onRestoreAutoBackupSnapshot={handleRestoreAutoBackupSnapshot}
+        onRunAutoBackupNow={handleRunAutoBackupNow}
+        daysSinceLastBackup={daysSinceBackup}
+        diagnosticsSummaryText={[
+          `Lokasi: ${locationName} (${coords.lat ?? '-'}, ${coords.lon ?? '-'})`,
+          `Zona Waktu: ${regionTimezoneLabel}`,
+          `Auto GPS: ${autoGpsEnabled ? 'Aktif' : 'Nonaktif'}`,
+          `Kota Keluarga: ${familyCities.map((c) => c.name).join(', ') || '-'}`,
+          `Mode Safar: ${isSafar ? 'Ya' : 'Tidak'}`,
+          `Status Wallpaper: ${wallpaperStatus ? `${wallpaperStatus.status} (${wallpaperStatus.error || 'ok'})` : 'Belum disinkron'}`,
+        ].join('\n')}
           />
         </Suspense>
       )}
@@ -4180,6 +4323,40 @@ export default function App() {
             regionTimezoneLabel={regionTimezoneLabel}
             locationName={locationName}
             currentWisdom={currentWisdom}
+          />
+        </Suspense>
+      )}
+      {prayerFocusOpen && (
+        <Suspense fallback={null}>
+          <PrayerFocusModal
+            open={prayerFocusOpen}
+            onClose={() => setPrayerFocusOpen(false)}
+            prayerKey={derived.nextPrayer?.key || null}
+            prayerLabel={derived.nextPrayer?.label}
+            onMarkPrayerDone={(key) => {
+              if (!dailyIbadah.prayersDone[key]) handleTogglePrayerDone(key);
+            }}
+          />
+        </Suspense>
+      )}
+      {mosqueDisplayOpen && (
+        <Suspense fallback={null}>
+          <MosqueDisplayModal
+            open={mosqueDisplayOpen}
+            onClose={() => setMosqueDisplayOpen(false)}
+            locationName={locationName}
+            timezoneLabel={regionTimezoneLabel}
+            timings={timings}
+            nextPrayer={derived.nextPrayer}
+            iqamahOffsets={iqamahOffsets}
+            hijriDateText={derived.hijriSummaryText.split(' · ')[0] || derived.hijriSummaryText}
+            gregorianDateText={new Date().toLocaleDateString('id-ID', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            })}
+            pasaranText={derived.hijriSummaryText.split(' · ')[1] || ''}
           />
         </Suspense>
       )}

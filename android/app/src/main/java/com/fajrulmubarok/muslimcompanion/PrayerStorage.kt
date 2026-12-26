@@ -71,7 +71,10 @@ data class StoredPrayerSchedule(
     val familyCityName: String = "",
     val familyCityLat: Double? = null,
     val familyCityLon: Double? = null,
-    val familyCityTz: String = ""
+    val familyCityTz: String = "",
+    val familyCities: List<FamilyCityData> = emptyList(),
+    val iqamahOffsets: Map<String, Int> = emptyMap(),
+    val weeklyReviewReminder: Boolean = true
 ) {
     fun resolvedSoundModeFor(prayerKey: String): String {
         val override = prayerSoundOverrides[prayerKey]
@@ -81,6 +84,20 @@ data class StoredPrayerSchedule(
         return webSoundMode
     }
 }
+
+data class FamilyCityData(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val timezoneLabel: String
+)
+
+data class ActiveIqamahEntry(
+    val key: String,
+    val label: String,
+    val iqamahTimeStr: String,
+    val endAtMillis: Long
+)
 
 data class NextPrayerEntry(
     val key: String,
@@ -168,6 +185,8 @@ object PrayerStorage {
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
     private const val KEY_WIDGET_PRAYER_DONE_QUEUE = "widget_prayer_done_queue"
+    private const val KEY_WIDGET_PRAYER_DONE_DATE = "widget_prayer_done_date"
+    private const val KEY_WIDGET_PRAYER_DONE_SET = "widget_prayer_done_set"
     private const val KEY_SMARTWATCH_COMPACT = "smartwatch_compact_mode"
     private const val KEY_AUTO_GPS_ENABLED = "auto_gps_enabled"
     private const val KEY_LAST_BG_LOC_SYNC_AT = "last_bg_loc_sync_at"
@@ -864,7 +883,45 @@ object PrayerStorage {
                 familyCityLon = obj.optJSONObject("familyCity")?.let { fc ->
                     if (fc.has("lon") && !fc.isNull("lon")) fc.optDouble("lon").takeIf { !it.isNaN() } else null
                 },
-                familyCityTz = obj.optJSONObject("familyCity")?.optString("timezoneLabel", "") ?: ""
+                familyCityTz = obj.optJSONObject("familyCity")?.optString("timezoneLabel", "") ?: "",
+                familyCities = run {
+                    val out = mutableListOf<FamilyCityData>()
+                    val arr = obj.optJSONArray("familyCities")
+                    if (arr != null) {
+                        for (i in 0 until minOf(arr.length(), 3)) {
+                            val fc = arr.optJSONObject(i) ?: continue
+                            val nm = fc.optString("name", "").trim()
+                            val fla = fc.optDouble("lat", Double.NaN)
+                            val flo = fc.optDouble("lon", Double.NaN)
+                            if (nm.isNotBlank() && !fla.isNaN() && !flo.isNaN()) {
+                                out.add(FamilyCityData(nm, fla, flo, fc.optString("timezoneLabel", "")))
+                            }
+                        }
+                    }
+                    if (out.isEmpty()) {
+                        val fc = obj.optJSONObject("familyCity")
+                        if (fc != null) {
+                            val nm = fc.optString("name", "").trim()
+                            val fla = fc.optDouble("lat", Double.NaN)
+                            val flo = fc.optDouble("lon", Double.NaN)
+                            if (nm.isNotBlank() && !fla.isNaN() && !flo.isNaN()) {
+                                out.add(FamilyCityData(nm, fla, flo, fc.optString("timezoneLabel", "")))
+                            }
+                        }
+                    }
+                    out
+                },
+                iqamahOffsets = run {
+                    val map = mutableMapOf<String, Int>()
+                    val iq = obj.optJSONObject("iqamahOffsets")
+                    val defaults = mapOf("Fajr" to 12, "Dhuhr" to 10, "Asr" to 10, "Maghrib" to 7, "Isha" to 10)
+                    for ((k, defVal) in defaults) {
+                        val v = iq?.optInt(k, defVal) ?: defVal
+                        map[k] = v.coerceIn(0, 30)
+                    }
+                    map
+                },
+                weeklyReviewReminder = extraObj?.optBoolean("weeklyReviewReminder", true) ?: true
             )
         } catch (_: Exception) {
             null
@@ -1235,10 +1292,102 @@ object PrayerStorage {
                 break
             }
         }
+        val today = todayDateKey()
+        val storedDate = prefs.getString(KEY_WIDGET_PRAYER_DONE_DATE, "")
+        val currentSet = if (storedDate == today) {
+            (prefs.getStringSet(KEY_WIDGET_PRAYER_DONE_SET, emptySet()) ?: emptySet()).toMutableSet()
+        } else {
+            mutableSetOf()
+        }
+        currentSet.add(prayerKey)
+        val editor = prefs.edit()
+            .putString(KEY_WIDGET_PRAYER_DONE_DATE, today)
+            .putStringSet(KEY_WIDGET_PRAYER_DONE_SET, currentSet)
         if (!exists) {
             arr.put(prayerKey)
-            prefs.edit().putString(KEY_WIDGET_PRAYER_DONE_QUEUE, arr.toString()).apply()
+            editor.putString(KEY_WIDGET_PRAYER_DONE_QUEUE, arr.toString())
         }
+        editor.apply()
+    }
+
+    fun toggleWidgetPrayerDoneToday(context: Context, prayerKey: String): Boolean {
+        if (prayerKey !in listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")) return false
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val today = todayDateKey()
+        val current = getWidgetPrayersDoneToday(context).toMutableSet()
+        val nowDone = if (current.contains(prayerKey)) {
+            current.remove(prayerKey)
+            false
+        } else {
+            current.add(prayerKey)
+            true
+        }
+        prefs.edit()
+            .putString(KEY_WIDGET_PRAYER_DONE_DATE, today)
+            .putStringSet(KEY_WIDGET_PRAYER_DONE_SET, current)
+            .apply()
+        if (nowDone) {
+            val raw = prefs.getString(KEY_WIDGET_PRAYER_DONE_QUEUE, "[]") ?: "[]"
+            val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+            var exists = false
+            for (i in 0 until arr.length()) {
+                if (arr.optString(i) == prayerKey) {
+                    exists = true
+                    break
+                }
+            }
+            if (!exists) {
+                arr.put(prayerKey)
+                prefs.edit().putString(KEY_WIDGET_PRAYER_DONE_QUEUE, arr.toString()).apply()
+            }
+        }
+        return nowDone
+    }
+
+    fun getWidgetPrayersDoneToday(context: Context): Set<String> {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val today = todayDateKey()
+        val merged = mutableSetOf<String>()
+        if (prefs.getString(KEY_WIDGET_PRAYER_DONE_DATE, "") == today) {
+            merged.addAll(prefs.getStringSet(KEY_WIDGET_PRAYER_DONE_SET, emptySet()) ?: emptySet())
+        }
+        // Also merge from latest web-synced prayersDoneToday if present
+        val raw = prefs.getString(KEY_JSON, null)
+        if (raw != null) {
+            try {
+                val obj = JSONObject(raw)
+                val doneObj = obj.optJSONObject("prayersDoneToday")
+                if (doneObj != null) {
+                    for (k in listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")) {
+                        if (doneObj.optBoolean(k, false)) merged.add(k)
+                    }
+                }
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        return merged
+    }
+
+    fun computeActiveIqamah(schedule: StoredPrayerSchedule, nowMillis: Long = System.currentTimeMillis()): ActiveIqamahEntry? {
+        val slots = listOf(
+            Triple("Fajr", "Subuh", schedule.subuh),
+            Triple("Dhuhr", "Dzuhur", schedule.dzuhur),
+            Triple("Asr", "Ashar", schedule.ashar),
+            Triple("Maghrib", "Maghrib", schedule.maghrib),
+            Triple("Isha", "Isya", schedule.isya)
+        )
+        for ((key, label, hhmm) in slots) {
+            val mins = (schedule.iqamahOffsets[key] ?: 10).coerceIn(0, 30)
+            if (mins <= 0) continue
+            val start = parseTimeToday(hhmm, 0) ?: continue
+            val end = start + mins * 60_000L
+            if (nowMillis in start until end) {
+                val iqTime = addMinutesToHHMM(hhmm, mins) ?: hhmm
+                return ActiveIqamahEntry(key, label, iqTime, end)
+            }
+        }
+        return null
     }
 
     fun consumeWidgetPrayerDoneKeys(context: Context): String {

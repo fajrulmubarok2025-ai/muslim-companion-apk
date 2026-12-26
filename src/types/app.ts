@@ -33,13 +33,26 @@ export type WidgetStylePreset =
   | 'quick'
   | 'family';
 export type WidgetFontScale = 'normal' | 'large' | 'xlarge';
-export type RegionalLanguage = 'id' | 'jw' | 'su';
+export type RegionalLanguage = 'id' | 'jw' | 'su' | 'ms' | 'bnj' | 'bug';
+export type IqamahOffsets = Record<WajibPrayerKey, number>;
+export type SpeechRateOption = 0.8 | 1 | 1.2;
 export interface FamilyCityConfig {
   name: string;
   lat: number;
   lon: number;
   timezoneLabel: string;
   timings?: PrayerTimings;
+}
+export interface AutoBackupConfig {
+  enabled: boolean;
+  intervalDays: 1 | 7 | 30;
+  lastAutoBackupAt: number;
+}
+export interface AutoBackupSnapshot {
+  id: string;
+  createdAt: number;
+  sizeBytes: number;
+  json: string;
 }
 export interface WidgetDisplayPrefs {
   opacity: number;
@@ -48,6 +61,7 @@ export interface WidgetDisplayPrefs {
   showPasaran: boolean;
   highContrast?: boolean;
   regionalLanguage?: RegionalLanguage;
+  speechRate?: SpeechRateOption;
 }
 export type WisdomFilterMode = 'all' | 'ayat' | 'hadits';
 export type WisdomIntervalHours = 1 | 3 | 6 | 24;
@@ -220,6 +234,7 @@ export interface ExtraReminderSettings {
   adzanFadeIn?: boolean;
   endingWarningMinutes?: 0 | 15 | 20;
   fridaySpecialReminder?: boolean;
+  weeklyReviewReminder?: boolean;
 }
 
 export interface HomeDomicileLocation {
