@@ -197,8 +197,8 @@ export const MosqueDisplayModal: React.FC<MosqueDisplayModalProps> = ({
             {hh}:{mm}
           </span>
           <div className="flex flex-col items-start">
-            <span className="text-2xl font-bold text-emerald-300 tabular-nums sm:text-4xl">
-              {ss}
+            <span className="text-2xl font-bold text-rose-400 tabular-nums sm:text-4xl">
+              .{ss}
             </span>
             <span className="text-xs font-bold uppercase tracking-widest text-slate-400">
               {timezoneLabel || 'WIB'}

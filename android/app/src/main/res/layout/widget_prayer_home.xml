@@ -42,13 +42,13 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="1dp"
-                    android:layout_marginBottom="2dp"
-                    android:format12Hour=":ss"
-                    android:format24Hour=":ss"
+                    android:layout_marginBottom="3dp"
+                    android:format12Hour=".ss"
+                    android:format24Hour=".ss"
                     android:includeFontPadding="false"
-                    android:textColor="#CCFBF1"
-                    android:textSize="13sp"
-                    android:textStyle="normal" />
+                    android:textColor="#F87171"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/widget_tz"

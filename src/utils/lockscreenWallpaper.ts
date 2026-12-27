@@ -795,7 +795,28 @@ export async function renderLockscreenWallpaperCanvas(
           : 0.74;
 
   const bottomSafeY = h * bottomSafeRatio;
+  const fixedCardH = w * 0.145;
+  const fixedCardTop = bottomSafeY - fixedCardH - w * 0.058;
+  let preArabLines: string[] = [];
+  let preTransLines: string[] = [];
+  if (opts.config.showWisdom) {
+    ctx.save();
+    ctx.font = `700 ${Math.round(w * 0.05)}px "Amiri", serif`;
+    preArabLines = wrapTextLines(ctx, opts.wisdom.arabic, w * widthRatio, 2);
+    ctx.font = `500 ${Math.round(w * 0.0305)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    preTransLines = wrapTextLines(ctx, opts.wisdom.translation, w * widthRatio, 3);
+    ctx.restore();
+  }
+  const estHeaderH =
+    (opts.config.showRamadhanBadge && opts.ramadhanBadgeText ? w * 0.022 : 0) +
+    (opts.config.showLocationBadge !== false ? w * 0.088 : w * 0.028);
+  const estWisdomH = opts.config.showWisdom
+    ? preArabLines.length * w * 0.066 + w * 0.008 + preTransLines.length * w * 0.041 + w * 0.014 + w * 0.042
+    : 0;
   let cursorY = h * (opts.config.showWisdom ? wisdomTopRatio : schedTopRatio);
+  if (opts.config.showWisdom && opts.config.showSchedule) {
+    cursorY = Math.min(cursorY, Math.max(h * 0.42, fixedCardTop - estHeaderH - estWisdomH - w * 0.018));
+  }
   const anchorX = layoutLeft ? w * 0.08 : w * 0.5;
   const textAlign: CanvasTextAlign = layoutLeft ? 'left' : 'center';
 
@@ -863,27 +884,25 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.shadowBlur = 14;
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.round(w * 0.051)}px "Amiri", serif`;
-    const arabLines = wrapTextLines(ctx, opts.wisdom.arabic, w * widthRatio, 2);
-    for (const line of arabLines) {
+    ctx.font = `700 ${Math.round(w * 0.05)}px "Amiri", serif`;
+    for (const line of preArabLines) {
       ctx.fillText(line, anchorX, cursorY);
-      cursorY += w * 0.068;
+      cursorY += w * 0.066;
     }
 
     cursorY += w * 0.008;
     ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
-    ctx.font = `500 ${Math.round(w * 0.0315)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    const transLines = wrapTextLines(ctx, opts.wisdom.translation, w * widthRatio, 3);
-    for (const line of transLines) {
+    ctx.font = `500 ${Math.round(w * 0.0305)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    for (const line of preTransLines) {
       ctx.fillText(line, anchorX, cursorY);
-      cursorY += w * 0.042;
+      cursorY += w * 0.041;
     }
 
-    cursorY += w * 0.008;
-    ctx.fillStyle = 'rgba(167, 243, 208, 0.88)';
-    ctx.font = `700 ${Math.round(w * 0.0255)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    cursorY += w * 0.010;
+    ctx.fillStyle = 'rgba(167, 243, 208, 0.92)';
+    ctx.font = `700 ${Math.round(w * 0.0245)}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillText(opts.wisdom.source, anchorX, cursorY);
-    cursorY += w * 0.048;
+    cursorY += w * 0.038;
     ctx.restore();
   } else {
     cursorY = Math.max(cursorY, h * (schedTopRatio + 0.02));
@@ -894,8 +913,8 @@ export async function renderLockscreenWallpaperCanvas(
     ctx.save();
     const cardW = w * 0.88;
     const cardLeft = (w - cardW) / 2;
-    const cardH = w * 0.145;
-    const cardTop = Math.min(cursorY - w * 0.014, bottomSafeY - cardH - w * 0.055);
+    const cardH = fixedCardH;
+    const cardTop = opts.config.showWisdom ? Math.max(cursorY, fixedCardTop) : fixedCardTop;
     const cornerR = w * 0.032;
 
     ctx.fillStyle = scene === 'oled' ? 'rgba(10, 18, 16, 0.55)' : 'rgba(7, 14, 28, 0.52)';

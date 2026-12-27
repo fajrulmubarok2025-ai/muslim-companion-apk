@@ -281,7 +281,7 @@ export const BedsideClockModal: React.FC<BedsideClockModalProps> = ({
           <span className="text-[18vw] sm:text-[14vw] lg:text-[12vw]">
             {hh}:{mm}
           </span>
-          <span className={`text-[6.5vw] sm:text-[4.8vw] ml-2 ${toneSub}`}>{ss}</span>
+          <span className="text-[6.5vw] sm:text-[4.8vw] font-bold text-rose-400 ml-0.5">.{ss}</span>
         </div>
 
         {regionTimezoneLabel && (

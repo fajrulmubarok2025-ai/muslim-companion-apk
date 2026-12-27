@@ -118,8 +118,8 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
             <div className="flex items-center gap-2">
               <span className="inline-flex items-baseline font-mono tabular-nums tracking-tight leading-none">
                 <span className="text-3xl sm:text-4xl font-extrabold">{hmStr}</span>
-                <span className="text-base sm:text-lg font-medium text-emerald-100/70 ml-0.5">
-                  :{secStr}
+                <span className="text-sm sm:text-base font-bold text-rose-400 ml-0.5">
+                  .{secStr}
                 </span>
               </span>
               {tzLabel && (

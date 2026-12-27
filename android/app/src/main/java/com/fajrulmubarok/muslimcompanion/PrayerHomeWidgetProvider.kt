@@ -153,7 +153,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_sync_status, PrayerStorage.getLastSyncTimeLabel(context))
 
             views.setTextViewTextSize(R.id.widget_clock, TypedValue.COMPLEX_UNIT_SP, 25f * fontScale)
-            views.setTextViewTextSize(R.id.widget_clock_seconds, TypedValue.COMPLEX_UNIT_SP, 13f * fontScale)
+            views.setTextViewTextSize(R.id.widget_clock_seconds, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
             views.setTextViewTextSize(R.id.widget_hijri, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
             views.setTextViewTextSize(R.id.widget_next_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
             views.setTextViewTextSize(R.id.widget_subuh_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)

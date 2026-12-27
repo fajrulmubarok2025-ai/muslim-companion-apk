@@ -565,7 +565,65 @@ object LockscreenWallpaperHelper {
         val contentLeft = (wf - contentWidth) / 2f
         val anchorX = if (layoutLeft) contentLeft else wf * 0.5f
 
+        val cardW = wf * 0.88f
+        val cardH = wf * 0.145f
+        val fixedCardTop = bottomSafeY - cardH - wf * 0.058f
+        val layoutAlign = if (layoutLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
+        val seasonalNote = resolveSeasonalNote(cfg, schedule)
+        val hasTopBadge = cfg.showRamadhanBadge || seasonalNote.isNotBlank()
+
+        var preArabLayout: StaticLayout? = null
+        var preTransLayout: StaticLayout? = null
+        var preSrcPaint: Paint? = null
+        var preWisdomEntry: WisdomEntry? = null
+        if (cfg.showWisdom) {
+            val (entry, _) = DailyWisdomCatalog.selectCurrent(context)
+            preWisdomEntry = entry
+            val arabPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.WHITE
+                this.textSize = wf * 0.050f
+                this.typeface = Typeface.SERIF
+                setShadowLayer(14f, 0f, 3f, Color.argb(195, 0, 0, 0))
+            }
+            preArabLayout = StaticLayout.Builder
+                .obtain(entry.arabic, 0, entry.arabic.length, arabPaint, contentWidth)
+                .setAlignment(layoutAlign)
+                .setLineSpacing(0f, 1.16f)
+                .setMaxLines(2)
+                .build()
+            val transPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(246, 248, 250, 252)
+                this.textSize = wf * 0.0305f
+                this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                setShadowLayer(11f, 0f, 2f, Color.argb(185, 0, 0, 0))
+            }
+            preTransLayout = StaticLayout.Builder
+                .obtain(entry.translation, 0, entry.translation.length, transPaint, contentWidth)
+                .setAlignment(layoutAlign)
+                .setLineSpacing(0f, 1.20f)
+                .setMaxLines(3)
+                .build()
+            preSrcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(232, 167, 243, 208)
+                this.textSize = wf * 0.0245f
+                this.textAlign = if (layoutLeft) Paint.Align.LEFT else Paint.Align.CENTER
+                this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                setShadowLayer(9f, 0f, 1f, Color.argb(180, 0, 0, 0))
+            }
+        }
+
+        val headerBlockH = (if (hasTopBadge) wf * 0.020f else 0f) +
+            (if (cfg.showLocationBadge) wf * 0.088f else wf * 0.028f)
+        val wisdomBlockH = if (preArabLayout != null && preTransLayout != null) {
+            preArabLayout.height + wf * 0.018f + preTransLayout.height + wf * 0.024f + wf * 0.040f
+        } else {
+            0f
+        }
         var cursorY = hf * (if (cfg.showWisdom) wisdomTopRatio else schedTopRatio)
+        if (cfg.showWisdom && cfg.showSchedule && schedule != null) {
+            val maxStart = fixedCardTop - headerBlockH - wisdomBlockH - wf * 0.020f
+            cursorY = minOf(cursorY, maxOf(hf * 0.42f, maxStart))
+        }
 
         // Optional Night Anti-Glare Veil (23:00 - 04:00)
         if (isNightDimActive(cfg)) {
@@ -573,8 +631,7 @@ object LockscreenWallpaperHelper {
         }
 
         // Optional Ramadhan / Seasonal Badge
-        val seasonalNote = resolveSeasonalNote(cfg, schedule)
-        if (cfg.showRamadhanBadge || seasonalNote.isNotBlank()) {
+        if (hasTopBadge) {
             val ramText = if (seasonalNote.isNotBlank()) seasonalNote else PrayerStorage.buildRamadhanBadgeText(schedule)
             val ramPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.parseColor("#FDE68A")
@@ -653,55 +710,21 @@ object LockscreenWallpaperHelper {
         }
 
         // Wisdom block (Arabic + Translation + Source)
-        if (cfg.showWisdom) {
-            val (entry, _) = DailyWisdomCatalog.selectCurrent(context)
-            val layoutAlign = if (layoutLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
-
-            val arabPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.WHITE
-                this.textSize = wf * 0.051f
-                this.typeface = Typeface.SERIF
-                setShadowLayer(14f, 0f, 3f, Color.argb(185, 0, 0, 0))
-            }
-            val arabLayout = StaticLayout.Builder
-                .obtain(entry.arabic, 0, entry.arabic.length, arabPaint, contentWidth)
-                .setAlignment(layoutAlign)
-                .setLineSpacing(0f, 1.18f)
-                .setMaxLines(2)
-                .build()
+        if (cfg.showWisdom && preArabLayout != null && preTransLayout != null && preSrcPaint != null && preWisdomEntry != null) {
             canvas.save()
             canvas.translate(contentLeft, cursorY)
-            arabLayout.draw(canvas)
+            preArabLayout.draw(canvas)
             canvas.restore()
-            cursorY += arabLayout.height + wf * 0.022f
+            cursorY += preArabLayout.height + wf * 0.018f
 
-            val transPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(244, 248, 250, 252)
-                this.textSize = wf * 0.0315f
-                this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-                setShadowLayer(10f, 0f, 2f, Color.argb(175, 0, 0, 0))
-            }
-            val transLayout = StaticLayout.Builder
-                .obtain(entry.translation, 0, entry.translation.length, transPaint, contentWidth)
-                .setAlignment(layoutAlign)
-                .setLineSpacing(0f, 1.22f)
-                .setMaxLines(3)
-                .build()
             canvas.save()
             canvas.translate(contentLeft, cursorY)
-            transLayout.draw(canvas)
+            preTransLayout.draw(canvas)
             canvas.restore()
-            cursorY += transLayout.height + wf * 0.024f
+            cursorY += preTransLayout.height + wf * 0.024f
 
-            val srcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(220, 167, 243, 208)
-                this.textSize = wf * 0.0255f
-                this.textAlign = if (layoutLeft) Paint.Align.LEFT else Paint.Align.CENTER
-                this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                setShadowLayer(8f, 0f, 1f, Color.argb(165, 0, 0, 0))
-            }
-            canvas.drawText(entry.source, anchorX, cursorY, srcPaint)
-            cursorY += wf * 0.048f
+            canvas.drawText(preWisdomEntry.source, anchorX, cursorY, preSrcPaint)
+            cursorY += wf * 0.038f
         } else {
             cursorY = maxOf(cursorY, hf * 0.76f)
         }
@@ -709,10 +732,8 @@ object LockscreenWallpaperHelper {
         // Frosted Glass Prayer Schedule Card (6 times)
         if (cfg.showSchedule && schedule != null) {
             val next = PrayerStorage.computeNextWajib(schedule)
-            val cardW = wf * 0.88f
             val cardLeft = (wf - cardW) / 2f
-            val cardH = wf * 0.145f
-            val cardTop = minOf(cursorY - wf * 0.014f, bottomSafeY - cardH - wf * 0.055f)
+            val cardTop = if (cfg.showWisdom) maxOf(cursorY, fixedCardTop) else fixedCardTop
             val cardRect = RectF(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
 
             val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {

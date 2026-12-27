@@ -1583,10 +1583,10 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                                   {clockStr.slice(0, 5)}
                                 </span>
                                 <span
-                                  className={`font-medium ml-0.5 ${activeThemeMeta.subTextClass}`}
-                                  style={{ fontSize: `${Math.round(13 * fontScaleMultiplier)}px` }}
+                                  className="font-bold text-rose-400 ml-0.5"
+                                  style={{ fontSize: `${Math.round(12 * fontScaleMultiplier)}px` }}
                                 >
-                                  {clockStr.slice(5)}
+                                  .{clockStr.slice(6)}
                                 </span>
                               </span>
                               {tzLabel && (
@@ -2377,8 +2377,11 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                             <span className="text-[10px] font-medium tracking-wide drop-shadow">
                               Area Jam Sistem ({lockscreenWallpaper.safeZonePreset || 'default'})
                             </span>
-                            <span className="font-mono text-4xl font-bold leading-none tracking-tight tabular-nums drop-shadow">
-                              {clockStr.slice(0, 5)}
+                            <span className="inline-flex items-baseline font-mono leading-none tracking-tight tabular-nums drop-shadow">
+                              <span className="text-4xl font-bold">{clockStr.slice(0, 5)}</span>
+                              <span className="text-base font-bold text-rose-400/90 ml-0.5">
+                                .{clockStr.slice(6)}
+                              </span>
                             </span>
                           </div>
                         )}
