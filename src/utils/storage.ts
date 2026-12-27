@@ -580,6 +580,8 @@ const BACKUP_KEYS = [
   'quranKhatamStartAt',
   'tasbihSoundStyle',
   'simpleHomeMode',
+  'compactHomeTrackers',
+  'appHapticsEnabled',
   'githubUpdateRepo',
   'customKajianList',
   'savedKajianVideos',

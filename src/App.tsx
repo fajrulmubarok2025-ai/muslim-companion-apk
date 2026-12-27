@@ -15,7 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { ContextualWorshipCard } from './components/ContextualWorshipCard';
+import { HeaderAdzanCountdown } from './components/HeaderAdzanCountdown';
 import { HeroClockBanner } from './components/HeroClockBanner';
+import { triggerHaptic } from './utils/haptics';
 import type { DzikirSensitivity, DzikirTriggerSource } from './components/PanduanPanel';
 import { PersistentVideoPlayer } from './components/PersistentVideoPlayer';
 import { PRAYER_LABELS, PRESET_CITIES, SholatPanel } from './components/SholatPanel';
@@ -386,6 +388,9 @@ export default function App() {
   const [simpleHomeMode, setSimpleHomeMode] = useState(() => localStorage.getItem('simpleHomeMode') === 'true');
   const [seniorMode, setSeniorMode] = useState(() => localStorage.getItem('seniorMode') === 'true');
   const [dimOledMode, setDimOledMode] = useState(() => localStorage.getItem('dimOledMode') === 'true');
+  const [appHapticsEnabled, setAppHapticsEnabled] = useState(
+    () => localStorage.getItem('appHapticsEnabled') !== 'false'
+  );
   const [qadhaTracker, setQadhaTracker] = useState<QadhaPuasaTracker>(() => loadQadhaPuasa());
   const [qadhaSholat, setQadhaSholat] = useState<QadhaSholatCounts>(() => loadQadhaSholat());
   const [rawatib, setRawatib] = useState<RawatibDailyState>(() => loadRawatibState(formatDateKey(new Date())));
@@ -2244,10 +2249,12 @@ export default function App() {
 
   const handleTogglePrayerDone = useCallback((key: WajibPrayerKey) => {
     setDailyIbadah((prev) => {
+      const nextDone = !prev.prayersDone[key];
+      triggerHaptic(nextDone ? 'success' : 'tap');
       const next: DailyIbadahState = {
         ...prev,
         dateKey: formatDateKey(new Date()),
-        prayersDone: { ...prev.prayersDone, [key]: !prev.prayersDone[key] },
+        prayersDone: { ...prev.prayersDone, [key]: nextDone },
       };
       saveDailyIbadah(next);
       return next;
@@ -2256,6 +2263,8 @@ export default function App() {
 
   const handleToggleSunnahDone = useCallback((key: SunnahIbadahKey) => {
     setDailyIbadah((prev) => {
+      const nextDone = !(prev.sunnahDone?.[key] ?? false);
+      triggerHaptic(nextDone ? 'toggle' : 'tap');
       const next: DailyIbadahState = {
         ...prev,
         dateKey: formatDateKey(new Date()),
@@ -2264,7 +2273,7 @@ export default function App() {
           tahajud: prev.sunnahDone?.tahajud ?? false,
           rawatib: prev.sunnahDone?.rawatib ?? false,
           sedekah: prev.sunnahDone?.sedekah ?? false,
-          [key]: !(prev.sunnahDone?.[key] ?? false),
+          [key]: nextDone,
         },
       };
       saveDailyIbadah(next);
@@ -3477,7 +3486,10 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  triggerHaptic('tab', appHapticsEnabled);
+                  setActiveTab(item.id);
+                }}
                 onPointerEnter={() => prefetchTab(item.id)}
                 onFocus={() => prefetchTab(item.id)}
                 className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-3 active:scale-[0.98] transition-all duration-150 whitespace-nowrap ${
@@ -3565,7 +3577,16 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <HeaderAdzanCountdown
+                  timings={timings}
+                  activeTab={activeTab}
+                  onJumpToSholat={() => {
+                    triggerHaptic('tab', appHapticsEnabled);
+                    setActiveTab('sholat');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => setGlobalSearchOpen(true)}
@@ -3593,6 +3614,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    triggerHaptic('tap', appHapticsEnabled);
                     const nextMode: 'auto' | 'light' | 'dark' =
                       themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto';
                     setThemeMode(nextMode);
@@ -3616,14 +3638,14 @@ export default function App() {
                         ? 'Tema Terang Manual. Ketuk untuk Gelap.'
                         : 'Tema Gelap Manual. Ketuk untuk Ikut Matahari.'
                   }
-                  className="min-h-[42px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
+                  className="min-h-[42px] min-w-[42px] sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 transition-colors"
                 >
                   {resolvedTheme === 'dark' ? (
                     <Moon className="w-4 h-4 text-amber-300 shrink-0" />
                   ) : (
                     <Sun className="w-4 h-4 text-amber-500 shrink-0" />
                   )}
-                  <span className="text-[11px] font-bold whitespace-nowrap">
+                  <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
                     {themeMode === 'auto' ? 'Auto' : themeMode === 'light' ? 'Terang' : 'Gelap'}
                   </span>
                 </button>
@@ -3641,7 +3663,6 @@ export default function App() {
                 weather={weather}
                 weatherLoading={weatherLoading}
                 onRefreshWeather={handleRefreshWeather}
-                onOpenAlKahfi={() => handleOpenWisdomSurah(18, 1)}
                 onOpenBedsideClock={() => setBedsideClockOpen(true)}
               />
               <ContextualWorshipCard
@@ -3750,9 +3771,9 @@ export default function App() {
           {/* Active Tab Content with Smooth Fade-In Transition */}
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
           <TabErrorBoundary sectionName={`tab ${activeTab}`}>
           {activeTab === 'sholat' && (
@@ -3864,6 +3885,13 @@ export default function App() {
                       setThemeMode('dark');
                     }
                     showToast(val ? 'Mode Dim OLED aktif (hitam pekat)' : 'Mode Dim OLED dimatikan');
+                  }}
+                  appHapticsEnabled={appHapticsEnabled}
+                  onToggleAppHaptics={(val) => {
+                    setAppHapticsEnabled(val);
+                    localStorage.setItem('appHapticsEnabled', String(val));
+                    if (val) triggerHaptic('success', true);
+                    showToast(val ? 'Umpan balik getar aktif' : 'Umpan balik getar dimatikan');
                   }}
                   onSelectPreset={handleSelectPreset}
                   onUseGps={handleUseGps}
@@ -4082,19 +4110,23 @@ export default function App() {
         </div>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (Compact Thumb Zone) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5">
+      {/* Mobile Bottom Navigation Bar (Compact Thumb Zone with Safe Area) */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1.5 pt-1 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
         <div className="grid grid-cols-6 gap-0.5 max-w-xl mx-auto">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
+                whileTap={{ scale: 0.92 }}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  triggerHaptic('tab', appHapticsEnabled);
+                  setActiveTab(item.id);
+                }}
                 onPointerEnter={() => prefetchTab(item.id)}
                 onFocus={() => prefetchTab(item.id)}
-                className={`relative min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all duration-150 ${
+                className={`relative min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 ${
                   active
                     ? 'accent-text accent-soft-surface font-bold'
                     : 'text-slate-500 dark:text-slate-400 font-medium hover:text-slate-800 dark:hover:text-slate-200'
@@ -4103,15 +4135,21 @@ export default function App() {
                 {active && (
                   <motion.span
                     layoutId="mobileTabIndicator"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="accent-bar absolute top-0.5 w-6 h-0.5 rounded-full"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="accent-bar absolute top-0.5 w-5 h-0.5 rounded-full"
                   />
                 )}
-                {item.icon}
-                <span className="text-[10px] leading-tight truncate max-w-full">
+                <motion.span
+                  animate={{ y: active ? -1 : 0, scale: active ? 1.05 : 1 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="inline-flex"
+                >
+                  {item.icon}
+                </motion.span>
+                <span className="text-[10px] leading-tight truncate max-w-full whitespace-nowrap">
                   {item.label}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
         </div>

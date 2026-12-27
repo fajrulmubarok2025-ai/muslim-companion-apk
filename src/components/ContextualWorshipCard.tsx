@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { BookOpen, Clock, Moon, Sparkles, Sun, Sunrise } from 'lucide-react';
 import type { NextPrayerInfo, PrayerTimings } from '../types/app';
 import { getHijriDate } from '../utils/hijriCalendar';
@@ -145,9 +146,12 @@ export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React
       isWetWeather && nextPrayer !== null && nextPrayer.remainingSeconds > 0 && nextPrayer.remainingSeconds <= 5400;
 
     return (
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
         aria-label="Rekomendasi Ibadah Saat Ini"
-        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5 space-y-2.5"
+        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-4 py-3.5 sm:px-5 sm:py-4 space-y-2.5"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
@@ -155,10 +159,10 @@ export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React
               {icon}
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 {eyebrow}
               </div>
-              <div className="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug">
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
                 {title}
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
@@ -176,35 +180,37 @@ export const ContextualWorshipCard: React.FC<ContextualWorshipCardProps> = React
                   label={`${dailyWajibDone}/5`}
                   ariaLabel={`Sholat wajib selesai ${dailyWajibDone} dari 5`}
                 />
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 sm:hidden">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:hidden">
                   Wajib
                 </span>
               </div>
             )}
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={onPrimary}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               {primaryLabel}
-            </button>
+            </motion.button>
             {secondaryLabel && onSecondary && (
-              <button
+              <motion.button
+                whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={onSecondary}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 {secondaryLabel}
-              </button>
+              </motion.button>
             )}
           </div>
         </div>
         {showWeatherAlert && nextPrayer && weather && (
-          <div className="px-3 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 text-xs text-sky-900 dark:text-sky-200">
-            <strong>Info Cuaca:</strong> Terpantau {weather.description.toLowerCase()} ({weather.tempC}°C) menjelang {nextPrayer.label} ({nextPrayer.timeStr}). Siapkan payung atau jas hujan saat menuju masjid.
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-sky-800 dark:text-sky-300">
+            <strong>Info cuaca:</strong> Terpantau {weather.description.toLowerCase()} ({weather.tempC}°C) menjelang {nextPrayer.label} ({nextPrayer.timeStr}). Siapkan payung saat menuju masjid.
           </div>
         )}
-      </section>
+      </motion.section>
     );
   }
 );

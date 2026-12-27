@@ -9,13 +9,13 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
   Compass,
   Copy,
   Download,
-  Droplets,
   Flame,
   Globe2,
   ImageDown,
@@ -38,7 +38,6 @@ import {
   Volume2,
   VolumeX,
   Wallpaper,
-  Wind,
   X,
 } from 'lucide-react';
 import type { DailyWisdomEntry } from '../data/dailyWisdom';
@@ -85,6 +84,7 @@ import { computeActiveIqamahWindow, computeWeeklyInsight } from '../utils/iqamah
 import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
 import { copyTextSafe, isNativeAndroidApk, pinNativeAndroidWidget } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
+import { triggerHaptic } from '../utils/haptics';
 import {
   DEFAULT_IQAMAH_OFFSETS,
   DEFAULT_WIDGET_DISPLAY_PREFS,
@@ -270,6 +270,25 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [asmaulIdx, setAsmaulIdx] = useState(0);
     const [previewDzikirDelta, setPreviewDzikirDelta] = useState(0);
     const [pinFeedback, setPinFeedback] = useState<string | null>(null);
+    const [compactTrackers, setCompactTrackers] = useState<boolean>(() => {
+      try {
+        return localStorage.getItem('compactHomeTrackers') === 'true';
+      } catch {
+        return false;
+      }
+    });
+    const toggleCompactTrackers = () => {
+      setCompactTrackers((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem('compactHomeTrackers', String(next));
+        } catch {
+          // ignore
+        }
+        triggerHaptic('toggle');
+        return next;
+      });
+    };
     const [isSpeakingWisdom, setIsSpeakingWisdom] = useState(false);
     const [simulateSystemClock, setSimulateSystemClock] = useState(true);
     const [downloadingWallpaper, setDownloadingWallpaper] = useState(false);
@@ -720,35 +739,39 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     })();
 
     return (
-      <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xs">
+      <div className="h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col gap-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Pelacakan Real-Time · Ibadah &amp; Cuaca
+              Ibadah &amp; Widget Hari Ini
             </p>
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
-              {nextPrayer
-                ? `Menuju ${nextPrayer.label} (${nextPrayer.timeStr})`
-                : 'Memuat jadwal sholat'}
+              {activeIqamah
+                ? `Iqamah ${activeIqamah.label} (${activeIqamah.iqamahTimeStr})`
+                : nextPrayer
+                  ? `Menuju ${nextPrayer.label} (${nextPrayer.timeStr})`
+                  : 'Memuat jadwal sholat'}
             </h3>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={() => setWidgetModalOpen(true)}
-              className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 transition-all whitespace-nowrap"
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <LayoutGrid className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>Widget Depan</span>
-            </button>
-            <button
+            </motion.button>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={onOpenPushCenter}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-95 transition-all whitespace-nowrap"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors whitespace-nowrap shrink-0"
             >
               <BellRing className="w-4 h-4" />
-              <span>Push Instan</span>
-            </button>
+              <span>Notifikasi</span>
+            </motion.button>
           </div>
         </div>
 
@@ -765,7 +788,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 strokeWidth="7"
                 className="text-slate-200 dark:text-slate-800"
               />
-              <circle
+              <motion.circle
                 cx="42"
                 cy="42"
                 r={radius}
@@ -774,8 +797,13 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 strokeWidth="7"
                 strokeLinecap="round"
                 strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                className="text-emerald-600 dark:text-emerald-400 transition-all duration-500"
+                animate={{ strokeDashoffset: dashOffset }}
+                transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                className={
+                  activeIqamah
+                    ? 'text-amber-500 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }
               />
             </svg>
             <span className="absolute text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100">
@@ -806,59 +834,6 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
           </div>
         </div>
 
-        {/* Live Weather Strip */}
-        <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-slate-900 dark:bg-slate-950 flex items-center justify-center shrink-0">
-              {weather ? (
-                <WeatherIcon kind={weather.kind} className="w-5 h-5" />
-              ) : (
-                <RefreshCw
-                  className={`w-4 h-4 text-slate-300 ${weatherLoading ? 'animate-spin' : ''}`}
-                />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-                {weather ? (
-                  <>
-                    <span className="text-sm font-extrabold tabular-nums">{weather.tempC}°C</span>
-                    <span>{weather.description}</span>
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hidden sm:inline tabular-nums">
-                      (Terasa {weather.feelsLikeC}°C)
-                    </span>
-                  </>
-                ) : (
-                  <span>{weatherLoading ? 'Mengambil prakiraan cuaca...' : 'Cuaca belum dimuat'}</span>
-                )}
-              </div>
-              {weather && (
-                <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                  <span className="inline-flex items-center gap-1">
-                    <Droplets className="w-3 h-3 text-sky-500" />
-                    Lembap {weather.humidity}%
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Wind className="w-3 h-3 text-teal-500" />
-                    Angin {weather.windKmh} km/j
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onRefreshWeather}
-            disabled={weatherLoading}
-            aria-label="Segarkan data cuaca"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 active:scale-95 transition-all"
-          >
-            <RefreshCw className={`w-4 h-4 ${weatherLoading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-
         {/* 5 Wajib Prayer Completion Quick Toggle + Sunnah & Weekly Streak */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
           <div className="grid grid-cols-5 gap-1.5">
@@ -866,14 +841,15 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
               const done = dailyIbadah.prayersDone[item.key];
               const timeVal = timings?.[item.key] || '--:--';
               return (
-                <button
+                <motion.button
                   key={item.key}
+                  whileTap={{ scale: 0.94 }}
                   type="button"
                   onClick={() => onTogglePrayerDone(item.key)}
-                  className={`min-h-[50px] px-1.5 py-2 rounded-xl border text-center flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all ${
+                  className={`min-h-[52px] px-1.5 py-2 rounded-xl border text-center flex flex-col items-center justify-center gap-0.5 transition-colors ${
                     done
                       ? 'bg-emerald-600 text-white border-emerald-600 dark:bg-emerald-600 dark:border-emerald-500'
-                      : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
                   <div className="flex items-center gap-1 text-[11px] font-semibold">
@@ -891,11 +867,45 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   >
                     {timeVal}
                   </span>
-                </button>
+                </motion.button>
               );
             })}
           </div>
 
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={toggleCompactTrackers}
+              aria-expanded={!compactTrackers}
+              className="min-h-[34px] -ml-1.5 px-2 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <motion.span
+                animate={{ rotate: compactTrackers ? -90 : 0 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className="inline-flex"
+              >
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              </motion.span>
+              <span>{compactTrackers ? 'Tampilkan detail' : 'Ringkas beranda'}</span>
+            </button>
+            {compactTrackers && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                Streak {weeklyStats.streakDays} hr
+                {qadhaTracker.remaining > 0 ? ` · Qadha ${qadhaTracker.remaining}` : ''}
+              </span>
+            )}
+          </div>
+
+          <AnimatePresence initial={false}>
+            {!compactTrackers && (
+              <motion.div
+                key="secondary-home-trackers"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-3"
+              >
           {/* Sunnah Quick Toggles */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {SUNNAH_LIST.map((s) => {
@@ -922,12 +932,12 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
             })}
           </div>
 
-          {/* Qadha Puasa Debt Tracker */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/70 dark:border-slate-800 text-[11px]">
+          {/* Qadha Puasa Debt Tracker (Clean hairline row, no nested box) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800/70 text-xs">
             <div className="min-w-0">
-              <span className="font-bold text-slate-800 dark:text-slate-200">
-                Qadha Puasa:{' '}
-                <span className="tabular-nums text-emerald-700 dark:text-emerald-400">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                Qadha Puasa ·{' '}
+                <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
                   {qadhaTracker.remaining > 0 ? `Sisa ${qadhaTracker.remaining} hari` : 'Lunas'}
                 </span>
               </span>
@@ -948,7 +958,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     updatedAt: Date.now(),
                   })
                 }
-                className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 disabled:opacity-40 text-white font-semibold inline-flex items-center gap-1"
+                className="min-h-[32px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
               >
                 <Minus className="w-3 h-3" />
                 <span>Bayar 1</span>
@@ -963,7 +973,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                   })
                 }
                 aria-label="Tambah hutang qadha puasa"
-                className="min-h-[30px] px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-0.5"
+                className="min-h-[32px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3 h-3" />
                 <span>1</span>
@@ -1030,49 +1040,45 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
             </div>
           </div>
 
-          {/* Evaluasi Mingguan Otomatis + Aksi Fokus & Layar Masjid */}
-          <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/60 dark:bg-emerald-950/25 p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Evaluasi Mingguan Otomatis + Aksi Fokus & Layar Masjid (Clean hairline section) */}
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800/70 space-y-2.5">
+            <div className="flex items-baseline justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
                   {weeklyInsight.headline}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
                   {weeklyInsight.advice}
                 </div>
               </div>
-              <span className="rounded-full bg-emerald-600/15 dark:bg-emerald-400/15 px-2 py-0.5 text-[11px] font-bold tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap shrink-0">
+              <span className="text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
                 {weeklyInsight.totalDone}/{weeklyInsight.totalPossible} · {weeklyInsight.pct}%
               </span>
             </div>
 
-            {isSafar && (
-              <div className="rounded-lg border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-2 text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
-                <strong>Saran Safar (Jamak/Qashar):</strong> Sholat Dzuhur, Ashar, dan Isya dapat diqashar menjadi 2 rakaat serta dijamak (Taqdim/Ta&apos;khir) antara Dzuhur–Ashar atau Maghrib–Isya. Subuh &amp; Maghrib tetap rakaat penuh.
-              </div>
-            )}
-
             {(onOpenPrayerFocus || onOpenMosqueDisplay) && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 {onOpenPrayerFocus && (
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
                     type="button"
                     onClick={onOpenPrayerFocus}
-                    className="min-h-[34px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                   >
                     <Timer className="w-3.5 h-3.5" />
                     <span>Mulai Sholat &amp; Dzikir</span>
-                  </button>
+                  </motion.button>
                 )}
                 {onOpenMosqueDisplay && (
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
                     type="button"
                     onClick={onOpenMosqueDisplay}
-                    className="min-h-[34px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                   >
-                    <Monitor className="w-3.5 h-3.5 text-amber-300" />
+                    <Monitor className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>Layar Masjid</span>
-                  </button>
+                  </motion.button>
                 )}
               </div>
             )}
@@ -1113,17 +1119,28 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 </span>
               </div>
 
-              <p
-                dir="rtl"
-                lang="ar"
-                className="relative arab-font text-xl sm:text-2xl leading-[2.1] text-right text-slate-900 dark:text-slate-50 font-semibold"
-              >
-                {currentWisdom.arabic}
-              </p>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`${currentWisdom.kind}-${currentWisdom.source}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="space-y-2"
+                >
+                  <p
+                    dir="rtl"
+                    lang="ar"
+                    className="relative arab-font text-xl sm:text-2xl leading-[2.1] text-right text-slate-900 dark:text-slate-50 font-semibold"
+                  >
+                    {currentWisdom.arabic}
+                  </p>
 
-              <p className="relative text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 leading-relaxed">
-                &ldquo;{currentWisdom.translation}&rdquo;
-              </p>
+                  <p className="relative text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                    &ldquo;{currentWisdom.translation}&rdquo;
+                  </p>
+                </motion.div>
+              </AnimatePresence>
 
               <p className="relative text-[11px] text-emerald-800/85 dark:text-emerald-300/85 leading-snug italic">
                 {getRegionalGreeting(regionalLang, now.getHours())} · {getRegionalWisdomNote(regionalLang, now.getDate())}
@@ -1133,16 +1150,22 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={onCycleWisdom}
-                    className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      onCycleWisdom();
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-800/80 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>Ganti</span>
                   </button>
                   <button
                     type="button"
-                    onClick={onCopyWisdom}
-                    className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      onCopyWisdom();
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-800/80 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                   >
                     <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                     <span>Salin</span>
@@ -1164,10 +1187,10 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         }
                       }
                     }}
-                    className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                       isSpeakingWisdom
-                        ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
-                        : 'bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                        : 'bg-white/80 dark:bg-slate-800/80 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
                     }`}
                   >
                     {isSpeakingWisdom ? (
@@ -1181,7 +1204,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     <button
                       type="button"
                       onClick={() => onOpenWisdomSurah(currentWisdom.surahNum!, currentWisdom.ayatNum)}
-                      className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       <span>Buka Surah</span>
@@ -1192,16 +1215,16 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                 <button
                   type="button"
                   onClick={onOpenPushCenter}
-                  className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-100/70 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:underline whitespace-nowrap"
                 >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span>
-                    Layar Terkunci: {wisdomConfig.enabled ? 'Aktif' : 'Nonaktif'}
-                  </span>
+                  Layar terkunci: {wisdomConfig.enabled ? 'Aktif' : 'Nonaktif'}
                 </button>
               </div>
             </div>
           </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Home Screen Widget Suite & Lockscreen Wallpaper Studio Modal */}

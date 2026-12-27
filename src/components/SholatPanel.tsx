@@ -140,6 +140,8 @@ interface SholatPanelProps {
   onToggleSeniorMode?: (val: boolean) => void;
   dimOledMode?: boolean;
   onToggleDimOledMode?: (val: boolean) => void;
+  appHapticsEnabled?: boolean;
+  onToggleAppHaptics?: (val: boolean) => void;
   onSelectPreset: (value: string, kemenagQuery: string, label: string) => void;
   onUseGps: () => void;
   onSelectKemenagCity: (cityId: string, name: string) => void;
@@ -220,6 +222,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
   onToggleSeniorMode,
   dimOledMode = false,
   onToggleDimOledMode,
+  appHapticsEnabled = true,
+  onToggleAppHaptics,
   onSelectPreset,
   onUseGps,
   onSelectKemenagCity,
@@ -939,7 +943,7 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                 key={p.key}
                 className={`stagger-item flex items-center justify-between px-3.5 py-2.5 rounded-xl border transition-colors ${
                   isActive
-                    ? `bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-500 text-emerald-900 dark:text-emerald-100 ring-1 ring-emerald-500/20 ${
+                    ? `bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-900 dark:text-emerald-100 ${
                         isNearAdzan ? 'prayer-soon-breathe' : ''
                       }`
                     : 'surface-subtle border-slate-200/50 dark:border-slate-800/70 text-slate-900 dark:text-slate-100'
@@ -947,8 +951,8 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
               >
                 <div className="min-w-0">
                   {isActive && (
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-none mb-0.5">
-                      {isNearAdzan ? 'Segera Adzan' : 'Berikutnya'}
+                    <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-none mb-0.5">
+                      {isNearAdzan ? 'Segera adzan' : 'Berikutnya'}
                     </div>
                   )}
                   <span className={`text-sm ${isActive ? 'font-bold text-emerald-800 dark:text-emerald-300' : 'font-medium'}`}>
@@ -1670,6 +1674,24 @@ export const SholatPanel: React.FC<SholatPanelProps> = React.memo(({
                       type="checkbox"
                       checked={dimOledMode}
                       onChange={(e) => onToggleDimOledMode(e.target.checked)}
+                      className="mt-0.5 w-5 h-5 accent-emerald-600 shrink-0"
+                    />
+                  </label>
+                )}
+                {onToggleAppHaptics && (
+                  <label className="flex items-start justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 cursor-pointer min-h-[42px]">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Umpan Balik Getar Halus (Haptic)
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Getaran ringan saat menandai sholat selesai, sunnah, atau berpindah tab di perangkat mobile.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={appHapticsEnabled}
+                      onChange={(e) => onToggleAppHaptics(e.target.checked)}
                       className="mt-0.5 w-5 h-5 accent-emerald-600 shrink-0"
                     />
                   </label>
