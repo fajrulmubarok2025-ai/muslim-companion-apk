@@ -621,7 +621,7 @@ async function reverseGeocodeNominatim(lat: number, lon: number): Promise<Revers
   const data = await fetchJsonWithTimeout<{
     address?: Record<string, string | undefined>;
   }>(
-    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&zoom=14`,
+    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&zoom=16`,
     5500
   );
   const addr = data?.address;
@@ -804,14 +804,20 @@ export async function resolveGpsLocation(lat: number, lon: number): Promise<Reso
     }
   }
 
-  let localArea = '';
-  if (kecamatanName) {
-    localArea = inIndonesia ? `Kec. ${kecamatanName}` : kecamatanName;
-  } else if (
+  const villageDisplay =
     villageOrTown &&
-    !regencyOrCity.toUpperCase().includes(villageOrTown.toUpperCase())
-  ) {
-    localArea = toTitleCaseIndo(villageOrTown);
+    !regencyOrCity.toUpperCase().includes(villageOrTown.toUpperCase()) &&
+    villageOrTown.toUpperCase() !== kecamatanName.toUpperCase()
+      ? toTitleCaseIndo(villageOrTown)
+      : '';
+
+  let localArea = '';
+  if (villageDisplay && kecamatanName) {
+    localArea = inIndonesia ? `Desa ${villageDisplay}, Kec. ${kecamatanName}` : `${villageDisplay}, ${kecamatanName}`;
+  } else if (villageDisplay) {
+    localArea = inIndonesia ? `Desa ${villageDisplay}` : villageDisplay;
+  } else if (kecamatanName) {
+    localArea = inIndonesia ? `Kec. ${kecamatanName}` : kecamatanName;
   }
 
   let displayName = '';

@@ -142,7 +142,9 @@ data class LockscreenWallpaperPrefs(
     val weatherAdaptive: Boolean = true,
     val personalNote: String = "",
     val slideshowEnabled: Boolean = false,
-    val lowBatteryGuard: Boolean = true
+    val lowBatteryGuard: Boolean = true,
+    val nightDimEnabled: Boolean = false,
+    val seasonalThemeEnabled: Boolean = true
 )
 
 data class FastingCountdownInfo(
@@ -182,6 +184,13 @@ object PrayerStorage {
     private const val KEY_WALLPAPER_LAST_STATUS = "lockscreen_wallpaper_last_status"
     private const val KEY_WALLPAPER_LAST_ERROR = "lockscreen_wallpaper_last_error"
     private const val KEY_WALLPAPER_RESTORE_COUNT = "lockscreen_wallpaper_restore_count"
+    private const val KEY_WALLPAPER_TEST_AT = "lockscreen_wallpaper_test_at"
+    private const val KEY_WALLPAPER_TEST_OK = "lockscreen_wallpaper_test_ok"
+    private const val KEY_WALLPAPER_TEST_DETAIL = "lockscreen_wallpaper_test_detail"
+    private const val KEY_ADZAN_MUTED_UNTIL_MS = "adzan_muted_until_ms"
+    private const val KEY_KHATAM_TODAY_DATE = "khatam_today_date"
+    private const val KEY_KHATAM_PAGES_TODAY = "khatam_pages_today"
+    private const val KEY_KHATAM_DAILY_TARGET = "khatam_daily_target"
     private const val KEY_ASMAUL_OFFSET = "asmaul_widget_offset"
     private const val KEY_WIDGET_TASBIH_DELTA = "widget_tasbih_delta"
     private const val KEY_WIDGET_PRAYER_DONE_QUEUE = "widget_prayer_done_queue"
@@ -463,7 +472,8 @@ object PrayerStorage {
         lat: Double,
         lon: Double,
         timingsObj: JSONObject,
-        timezoneLabel: String? = null
+        timezoneLabel: String? = null,
+        weatherText: String? = null
     ): Boolean {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_JSON, null) ?: return false
@@ -475,20 +485,74 @@ object PrayerStorage {
             if (!timezoneLabel.isNullOrBlank()) {
                 obj.put("timezoneLabel", timezoneLabel)
             }
+            if (!weatherText.isNullOrBlank()) {
+                obj.put("weatherText", weatherText)
+            }
             obj.put("timings", timingsObj)
             val dateKey = todayDateKey()
             val monthly = JSONObject()
             monthly.put(dateKey, timingsObj)
             obj.put("monthlyDays", monthly)
-            prefs.edit()
+            val editor = prefs.edit()
                 .putString(KEY_JSON, obj.toString())
                 .putLong(KEY_LAST_BG_LOC_SYNC_AT, System.currentTimeMillis())
-                .remove(KEY_WEATHER_OVERRIDE)
-                .apply()
+            if (!weatherText.isNullOrBlank()) {
+                editor.putString(KEY_WEATHER_OVERRIDE, weatherText)
+            } else {
+                editor.remove(KEY_WEATHER_OVERRIDE)
+            }
+            editor.apply()
             true
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun getAdzanMutedUntilMs(context: Context): Long =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_ADZAN_MUTED_UNTIL_MS, 0L)
+
+    fun isAdzanCurrentlyMuted(context: Context): Boolean =
+        getAdzanMutedUntilMs(context) > System.currentTimeMillis()
+
+    fun toggleAdzanQuickMute(context: Context, minutes: Int = 60): Long {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val currentlyMuted = prefs.getLong(KEY_ADZAN_MUTED_UNTIL_MS, 0L) > System.currentTimeMillis()
+        val nextUntil = if (currentlyMuted) 0L else System.currentTimeMillis() + minutes * 60_000L
+        prefs.edit().putLong(KEY_ADZAN_MUTED_UNTIL_MS, nextUntil).apply()
+        return nextUntil
+    }
+
+    fun getKhatamWidgetStats(context: Context): Triple<Int, Int, String> {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val today = todayDateKey()
+        val savedDate = prefs.getString(KEY_KHATAM_TODAY_DATE, "") ?: ""
+        val pages = if (savedDate == today) prefs.getInt(KEY_KHATAM_PAGES_TODAY, 0) else 0
+        val target = prefs.getInt(KEY_KHATAM_DAILY_TARGET, 4).coerceIn(1, 50)
+        val lastSurah = load(context)?.lastSurahName ?: "Al-Fatihah"
+        return Triple(pages, target, lastSurah)
+    }
+
+    fun incrementKhatamPageToday(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val today = todayDateKey()
+        val savedDate = prefs.getString(KEY_KHATAM_TODAY_DATE, "") ?: ""
+        val prev = if (savedDate == today) prefs.getInt(KEY_KHATAM_PAGES_TODAY, 0) else 0
+        val next = (prev + 1).coerceAtMost(200)
+        prefs.edit()
+            .putString(KEY_KHATAM_TODAY_DATE, today)
+            .putInt(KEY_KHATAM_PAGES_TODAY, next)
+            .apply()
+        return next
+    }
+
+    fun recordWallpaperRestoreTest(context: Context, ok: Boolean, detail: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_WALLPAPER_TEST_AT, System.currentTimeMillis())
+            .putBoolean(KEY_WALLPAPER_TEST_OK, ok)
+            .putString(KEY_WALLPAPER_TEST_DETAIL, detail.take(160))
+            .apply()
     }
 
     fun getCustomWallpaperFile(context: Context): File = File(context.filesDir, FILE_CUSTOM_WALLPAPER)
@@ -594,6 +658,9 @@ object PrayerStorage {
             put("restoreCount", prefs.getInt(KEY_WALLPAPER_RESTORE_COUNT, 0))
             put("lastLockId", prefs.getInt(KEY_WALLPAPER_LAST_LOCK_ID, -1))
             put("hasRenderedBackup", getRenderedWallpaperFile(context).let { it.exists() && it.length() > 0L })
+            put("lastRestoreTestAt", prefs.getLong(KEY_WALLPAPER_TEST_AT, 0L))
+            put("lastRestoreTestOk", prefs.getBoolean(KEY_WALLPAPER_TEST_OK, false))
+            put("lastRestoreTestDetail", prefs.getString(KEY_WALLPAPER_TEST_DETAIL, "") ?: "")
         }.toString()
     }
 
@@ -627,7 +694,9 @@ object PrayerStorage {
                 weatherAdaptive = o.optBoolean("weatherAdaptive", true),
                 personalNote = o.optString("personalNote", "").take(80),
                 slideshowEnabled = o.optBoolean("slideshowEnabled", false),
-                lowBatteryGuard = o.optBoolean("lowBatteryGuard", true)
+                lowBatteryGuard = o.optBoolean("lowBatteryGuard", true),
+                nightDimEnabled = o.optBoolean("nightDimEnabled", false),
+                seasonalThemeEnabled = o.optBoolean("seasonalThemeEnabled", true)
             )
         } catch (_: Exception) {
             LockscreenWallpaperPrefs(false, "auto", true, true, true, 0.45f)
@@ -848,7 +917,7 @@ object PrayerStorage {
                 tasbihCount = obj.optInt("tasbihCount", 0) + delta,
                 tasbihTarget = obj.optInt("tasbihTarget", 33).coerceAtLeast(1),
                 tasbihPhrase = obj.optString("tasbihPhrase", "Subhanallah"),
-                widgetOpacity = obj.optDouble("widgetOpacity", 1.0).toFloat().coerceIn(0.55f, 1.0f),
+                widgetOpacity = obj.optDouble("widgetOpacity", 1.0).toFloat().coerceIn(0.25f, 1.0f),
                 widgetFontScale = obj.optString("widgetFontScale", "normal").let {
                     if (it == "large" || it == "xlarge") it else "normal"
                 },
@@ -1492,6 +1561,6 @@ object PrayerStorage {
     }
 
     fun widgetAlphaInt(opacity: Float): Int {
-        return (opacity.coerceIn(0.55f, 1.0f) * 255f).roundToInt().coerceIn(140, 255)
+        return (opacity.coerceIn(0.25f, 1.0f) * 255f).roundToInt().coerceIn(64, 255)
     }
 }

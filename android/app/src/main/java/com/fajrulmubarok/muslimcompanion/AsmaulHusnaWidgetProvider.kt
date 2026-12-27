@@ -54,7 +54,7 @@ class AsmaulHusnaWidgetProvider : AppWidgetProvider() {
             val schedule = PrayerStorage.load(context)
             val theme = schedule?.widgetTheme ?: "emerald"
             val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg)
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             views.setInt(R.id.asmaul_widget_root, "setBackgroundResource", rootBg)
             views.setFloat(R.id.asmaul_widget_root, "setAlpha", opacity)
 

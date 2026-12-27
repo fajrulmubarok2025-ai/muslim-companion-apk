@@ -23,6 +23,7 @@
     <string name="widget_quick_description">Akses sekali ketuk ke Al-Qur\u2019an terakhir dibaca, Dzikir, Tasbih, dan Kiblat/Masjid.</string>
     <string name="widget_family_name">Pantauan Kota Keluarga (4x2)</string>
     <string name="widget_family_description">Bandingkan jadwal sholat berikutnya antara lokasi Anda dan kota keluarga secara berdampingan.</string>
+    <string name="widget_khatam_name">Target Khatam Al-Qur\u2019an (4x2)</string>
     <string name="tile_prayer_label">Sholat Berikutnya</string>
     <string name="tile_silent_label">Hening Sholat</string>
     <string name="dream_prayer_name">Jam Sholat AMOLED</string>

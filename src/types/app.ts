@@ -31,7 +31,8 @@ export type WidgetStylePreset =
   | 'ramadhan'
   | 'qibla'
   | 'quick'
-  | 'family';
+  | 'family'
+  | 'khatam';
 export type WidgetFontScale = 'normal' | 'large' | 'xlarge';
 export type RegionalLanguage = 'id' | 'jw' | 'su' | 'ms' | 'bnj' | 'bug';
 export type IqamahOffsets = Record<WajibPrayerKey, number>;
@@ -116,6 +117,8 @@ export interface LockscreenWallpaperConfig {
   personalNote?: string;
   slideshowEnabled?: boolean;
   lowBatteryGuard?: boolean;
+  nightDimEnabled?: boolean;
+  seasonalThemeEnabled?: boolean;
   overlayDim: number;
 }
 
@@ -129,6 +132,9 @@ export interface LockscreenWallpaperStatus {
   restoreCount: number;
   lastLockId: number;
   hasRenderedBackup: boolean;
+  lastRestoreTestAt?: number;
+  lastRestoreTestOk?: boolean;
+  lastRestoreTestDetail?: string;
 }
 
 export type PrayerTimings = Record<PrayerKey, string>;

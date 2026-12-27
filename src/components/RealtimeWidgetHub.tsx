@@ -82,7 +82,12 @@ import {
 } from '../utils/hijriCalendar';
 import { computeActiveIqamahWindow, computeWeeklyInsight } from '../utils/iqamah';
 import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
-import { copyTextSafe, isNativeAndroidApk, pinNativeAndroidWidget } from '../utils/notifications';
+import {
+  copyTextSafe,
+  isNativeAndroidApk,
+  pinNativeAndroidWidget,
+  testNativeLockscreenWallpaperRestore,
+} from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
 import { triggerHaptic } from '../utils/haptics';
 import {
@@ -293,6 +298,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [simulateSystemClock, setSimulateSystemClock] = useState(true);
     const [downloadingWallpaper, setDownloadingWallpaper] = useState(false);
     const [applyingState, setApplyingState] = useState<'idle' | 'applying' | 'done'>('idle');
+    const [restoreTestMsg, setRestoreTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+    const [oemGuideOpen, setOemGuideOpen] = useState(false);
     const wallpaperCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const customImgCacheRef = useRef<HTMLImageElement | null>(null);
     const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -1349,6 +1356,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           { id: 'qibla', label: 'Kiblat/Safar' },
                           { id: 'quick', label: 'Pintasan' },
                           { id: 'family', label: 'Kota Keluarga' },
+                          { id: 'khatam', label: 'Khatam' },
                           { id: 'asmaul', label: 'Asmaul 2x2' },
                           { id: 'streak', label: 'Streak +1' },
                           { id: 'wisdom', label: 'Ayat/Hadits' },
@@ -1423,7 +1431,7 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           </div>
                           <input
                             type="range"
-                            min={0.4}
+                            min={0.25}
                             max={1}
                             step={0.05}
                             value={displayPrefs.opacity}
@@ -1567,11 +1575,19 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-baseline gap-1.5">
-                              <span
-                                className="text-2xl font-extrabold tabular-nums tracking-tight leading-none"
-                                style={{ fontSize: `${Math.round(24 * fontScaleMultiplier)}px` }}
-                              >
-                                {clockStr}
+                              <span className="inline-flex items-baseline tabular-nums tracking-tight leading-none">
+                                <span
+                                  className="text-2xl font-extrabold"
+                                  style={{ fontSize: `${Math.round(24 * fontScaleMultiplier)}px` }}
+                                >
+                                  {clockStr.slice(0, 5)}
+                                </span>
+                                <span
+                                  className={`font-medium ml-0.5 ${activeThemeMeta.subTextClass}`}
+                                  style={{ fontSize: `${Math.round(13 * fontScaleMultiplier)}px` }}
+                                >
+                                  {clockStr.slice(5)}
+                                </span>
                               </span>
                               {tzLabel && (
                                 <span className={`text-[11px] font-bold ${activeThemeMeta.subTextClass}`}>
@@ -2173,6 +2189,37 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       </div>
                     )}
 
+                    {widgetSizePreview === 'khatam' && (
+                      <div
+                        className={`rounded-2xl border p-4 space-y-3 shadow-lg transition-colors ${activeThemeMeta.containerClass}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
+                              Target Khatam Harian
+                            </div>
+                            <div className="text-sm font-extrabold truncate mt-0.5">
+                              {lastSurahName}
+                            </div>
+                          </div>
+                          <span className={`text-sm font-extrabold tabular-nums shrink-0 ${activeThemeMeta.accentTextClass}`}>
+                            2/4 hal
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                          <div className="h-full w-1/2 rounded-full bg-amber-300" />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="min-h-[34px] rounded-xl bg-white/15 flex items-center justify-center text-xs font-bold text-white">
+                            +1 Halaman
+                          </div>
+                          <div className="min-h-[34px] rounded-xl bg-white/10 flex items-center justify-center text-xs font-bold text-amber-200">
+                            Lanjut Baca
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {widgetSizePreview === 'wisdom' && (() => {
                       const wt = wisdomConfig.theme;
                       const cardCls =
@@ -2314,6 +2361,33 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                           height={1140}
                           className="w-full h-full object-cover block"
                         />
+                        {simulateSystemClock && (
+                          <div
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute inset-x-0 flex flex-col items-center z-10 text-white/45 ${
+                              lockscreenWallpaper.safeZonePreset === 'samsung'
+                                ? 'top-[13%]'
+                                : lockscreenWallpaper.safeZonePreset === 'xiaomi'
+                                  ? 'top-[15%]'
+                                  : lockscreenWallpaper.safeZonePreset === 'pixel'
+                                    ? 'top-[19%]'
+                                    : 'top-[16%]'
+                            }`}
+                          >
+                            <span className="text-[10px] font-medium tracking-wide drop-shadow">
+                              Area Jam Sistem ({lockscreenWallpaper.safeZonePreset || 'default'})
+                            </span>
+                            <span className="font-mono text-4xl font-bold leading-none tracking-tight tabular-nums drop-shadow">
+                              {clockStr.slice(0, 5)}
+                            </span>
+                          </div>
+                        )}
+                        {lockscreenWallpaper.nightDimEnabled && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-[#02050c]/40 z-[5]"
+                          />
+                        )}
                       </div>
                     </motion.div>
                     <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
@@ -2371,6 +2445,44 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                               ? `Terdeteksi terhapus oleh sistem dan dipulihkan otomatis (${wallpaperStatus.restoreCount}x).`
                               : 'Cadangan wallpaper tersimpan lokal agar cepat pulih bila terhapus sistem.'}
                         </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = testNativeLockscreenWallpaperRestore();
+                              if (!res) {
+                                setRestoreTestMsg({
+                                  ok: false,
+                                  text: 'Tes pemulihan hanya berjalan langsung di APK Android.',
+                                });
+                              } else {
+                                setRestoreTestMsg({
+                                  ok: Boolean(res.lastRestoreTestOk),
+                                  text:
+                                    res.lastRestoreTestDetail ||
+                                    (res.lastRestoreTestOk
+                                      ? 'Pemulihan otomatis berhasil.'
+                                      : 'Sistem memblokir pemulihan otomatis.'),
+                                });
+                              }
+                            }}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-white/85 dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1.5 hover:bg-white transition-colors"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Tes Pemulihan</span>
+                          </button>
+                          {(restoreTestMsg || (wallpaperStatus?.lastRestoreTestAt ?? 0) > 0) && (
+                            <span
+                              className={`text-[10px] font-medium ${
+                                (restoreTestMsg?.ok ?? wallpaperStatus?.lastRestoreTestOk)
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              {restoreTestMsg?.text || wallpaperStatus?.lastRestoreTestDetail}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </motion.div>
                   )}
@@ -2702,6 +2814,49 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         className="w-4 h-4 accent-emerald-600"
                       />
                     </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Mode Malam Ekstra Redup (Anti-silau 23:00–04:00)</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(lockscreenWallpaper.nightDimEnabled)}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ nightDimEnabled: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Tema Musiman Otomatis (Jumat, Dzulhijjah, Nuzulul Qur&apos;an)</span>
+                      <input
+                        type="checkbox"
+                        checked={lockscreenWallpaper.seasonalThemeEnabled !== false}
+                        onChange={(e) =>
+                          onUpdateLockscreenWallpaper({ seasonalThemeEnabled: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </label>
+
+                    <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60">
+                      <button
+                        type="button"
+                        onClick={() => setOemGuideOpen((v) => !v)}
+                        className="w-full min-h-[34px] flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300"
+                      >
+                        <span>Panduan Anti-Hilang per Merek HP</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${oemGuideOpen ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                      {oemGuideOpen && (
+                        <ul className="mt-1.5 space-y-1 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed pl-3 list-disc">
+                          <li><strong>Xiaomi / HyperOS:</strong> Matikan <em>Wallpaper Carousel</em>, aktifkan <em>Mulai Otomatis</em>, dan set Baterai ke <em>Tidak dibatasi</em>.</li>
+                          <li><strong>Samsung One UI:</strong> Matikan <em>Dynamic Lock Screen</em>, lalu kecualikan aplikasi dari <em>Sleeping Apps</em>.</li>
+                          <li><strong>Oppo / Realme (ColorOS):</strong> Matikan <em>Lock Screen Magazine</em> dan izinkan aktivitas latar belakang.</li>
+                          <li><strong>Vivo (FuntouchOS):</strong> Matikan <em>Poster Layar Kunci</em> dan kunci aplikasi di daftar Recent Apps.</li>
+                        </ul>
+                      )}
+                    </div>
 
                     {/* Device Safe-Zone Preset */}
                     <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60 space-y-1.5">

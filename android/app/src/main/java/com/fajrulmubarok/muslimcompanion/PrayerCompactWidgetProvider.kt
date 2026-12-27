@@ -55,7 +55,7 @@ class PrayerCompactWidgetProvider : AppWidgetProvider() {
             val theme = schedule?.widgetTheme ?: "emerald"
             val highContrast = schedule?.widgetHighContrast ?: false
             val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg, highContrast)
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
             val showWeather = schedule?.widgetShowWeather ?: true
             val showPasaran = schedule?.widgetShowPasaran ?: true

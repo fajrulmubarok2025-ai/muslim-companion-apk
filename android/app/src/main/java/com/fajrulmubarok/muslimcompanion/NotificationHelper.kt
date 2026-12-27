@@ -164,6 +164,22 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setContentIntent(tapPending)
 
+        if (category == "adzan" || category == "pre-adzan") {
+            val snoozeIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                action = LockscreenWisdomReceiver.ACTION_SNOOZE_PRAYER_NOTIF
+                putExtra("notifId", notifId)
+                putExtra("title", title)
+                putExtra("body", body)
+            }
+            val snoozePi = PendingIntent.getBroadcast(
+                context,
+                notifId + 700,
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Tunda 10 mnt", snoozePi)
+        }
+
         if (PrayerStorage.isSmartwatchCompactMode(context)) {
             builder.extend(NotificationCompat.WearableExtender())
         }

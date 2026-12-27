@@ -71,6 +71,61 @@ object LockscreenWallpaperHelper {
 
     fun getStatusJson(context: Context): String = PrayerStorage.getWallpaperStatusJson(context)
 
+    fun testRestoreNow(context: Context): String {
+        val appCtx = context.applicationContext
+        val wm = WallpaperManager.getInstance(appCtx)
+        val blocked = checkWallpaperAllowed(wm)
+        if (blocked != null) {
+            PrayerStorage.recordWallpaperRestoreTest(appCtx, false, blocked)
+            return PrayerStorage.getWallpaperStatusJson(appCtx)
+        }
+        return try {
+            val renderedFile = PrayerStorage.getRenderedWallpaperFile(appCtx)
+            if (!renderedFile.exists() || renderedFile.length() == 0L) {
+                syncNowInternal(appCtx, force = true)
+            } else {
+                val cfg = PrayerStorage.loadWallpaperConfig(appCtx)
+                val applyBoth = cfg.applyTarget == "both"
+                val (newLockId, newSysId) = applyBitmapOrFileToSystem(wm, renderedFile, null, applyBoth)
+                reportStatus(
+                    appCtx,
+                    status = "restored",
+                    lockId = newLockId,
+                    sysId = newSysId,
+                    incrementRestore = true
+                )
+            }
+            PrayerStorage.recordWallpaperRestoreTest(appCtx, true, "Pemulihan otomatis berhasil dijalankan")
+            PrayerStorage.getWallpaperStatusJson(appCtx)
+        } catch (t: Throwable) {
+            val msg = t.message?.take(120) ?: "Gagal memulihkan wallpaper"
+            PrayerStorage.recordWallpaperRestoreTest(appCtx, false, msg)
+            PrayerStorage.getWallpaperStatusJson(appCtx)
+        }
+    }
+
+    private fun isNightDimActive(cfg: LockscreenWallpaperPrefs): Boolean {
+        if (!cfg.nightDimEnabled) return false
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return hour >= 23 || hour < 4
+    }
+
+    private fun resolveSeasonalNote(cfg: LockscreenWallpaperPrefs, schedule: StoredPrayerSchedule?): String {
+        if (!cfg.seasonalThemeEnabled) return ""
+        val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val hijriText = PrayerStorage.buildIndonesianDates(schedule).hijriLabel
+        val lowerHijri = hijriText.lowercase()
+        val dayNum = Regex("^(\\d{1,2})\\b").find(hijriText.trim())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        return when {
+            lowerHijri.contains("ramadhan") && dayNum == 17 -> "Malam Nuzulul Qur'an · Perbanyak tilawah"
+            lowerHijri.contains("ramadhan") && dayNum in listOf(21, 23, 25, 27, 29) -> "Malam Ganjil Ramadhan · Perbanyak doa & qiyam"
+            lowerHijri.contains("dzulhijjah") && dayNum in 1..10 -> "Hari Mulia Dzulhijjah · Perbanyak dzikir & amal"
+            dow == Calendar.FRIDAY -> "Hari Jumat · Baca Al-Kahfi & perbanyak shalawat"
+            else -> ""
+        }
+    }
+
     private fun reportStatus(
         context: Context,
         status: String,
@@ -204,8 +259,10 @@ object LockscreenWallpaperHelper {
         } else {
             "empty"
         }
+        val nightDimActive = isNightDimActive(cfg)
+        val seasonalNote = resolveSeasonalNote(cfg, schedule)
         return listOf(
-            "v3",
+            "v4",
             dateKey,
             effectiveScene,
             cfg.applyTarget,
@@ -220,6 +277,11 @@ object LockscreenWallpaperHelper {
             afterIsya,
             cfg.weatherAdaptive,
             weatherMood,
+            schedule?.weatherText.orEmpty().hashCode(),
+            cfg.nightDimEnabled,
+            nightDimActive,
+            cfg.seasonalThemeEnabled,
+            seasonalNote.hashCode(),
             cfg.personalNote.hashCode(),
             cfg.slideshowEnabled,
             "%.2f".format(cfg.overlayDim),
@@ -505,18 +567,24 @@ object LockscreenWallpaperHelper {
 
         var cursorY = hf * (if (cfg.showWisdom) wisdomTopRatio else schedTopRatio)
 
-        // Optional Ramadhan Badge
-        if (cfg.showRamadhanBadge) {
-            val ramText = PrayerStorage.buildRamadhanBadgeText(schedule)
+        // Optional Night Anti-Glare Veil (23:00 - 04:00)
+        if (isNightDimActive(cfg)) {
+            canvas.drawColor(Color.argb(122, 2, 5, 12))
+        }
+
+        // Optional Ramadhan / Seasonal Badge
+        val seasonalNote = resolveSeasonalNote(cfg, schedule)
+        if (cfg.showRamadhanBadge || seasonalNote.isNotBlank()) {
+            val ramText = if (seasonalNote.isNotBlank()) seasonalNote else PrayerStorage.buildRamadhanBadgeText(schedule)
             val ramPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.parseColor("#FDE68A")
-                this.textSize = wf * 0.024f
+                this.textSize = wf * 0.023f
                 this.textAlign = Paint.Align.CENTER
                 this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
             val tw = ramPaint.measureText(ramText)
             val padX = wf * 0.032f
-            val pillW = (tw + padX * 2f).coerceAtMost(wf * 0.84f)
+            val pillW = (tw + padX * 2f).coerceAtMost(wf * 0.88f)
             val pillH = wf * 0.056f
             val pillX = if (layoutLeft) anchorX else (wf - pillW) / 2f
             val pillY = cursorY - pillH
@@ -536,14 +604,27 @@ object LockscreenWallpaperHelper {
             cursorY += wf * 0.022f
         }
 
-        // Optional Location & Hijri Pill
+        // Optional Location (village-level) & Hijri Pill
         if (cfg.showLocationBadge) {
             val calDates = PrayerStorage.buildIndonesianDates(schedule)
-            val city = schedule?.locationName?.substringBefore(",")?.trim().orEmpty()
-            val locLabel = if (city.isNotBlank()) "$city · ${calDates.hijriLabel}" else calDates.hijriLabel
+            val rawLoc = schedule?.locationName.orEmpty().replace(" (GPS)", "").trim()
+            val locParts = rawLoc.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val placeCompact = when {
+                locParts.size >= 2 && locParts[0].startsWith("Desa ", ignoreCase = true) ->
+                    "${locParts[0]}, ${locParts[1]}"
+                locParts.isNotEmpty() -> locParts[0]
+                else -> ""
+            }
+            val weatherShort = schedule?.weatherText.orEmpty()
+                .removePrefix("Cuaca: ")
+                .substringBefore(" · ")
+                .trim()
+            val locLabel = listOf(placeCompact, weatherShort, calDates.hijriLabel)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
             val locPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.argb(242, 241, 245, 249)
-                this.textSize = wf * 0.0235f
+                this.textSize = wf * 0.0225f
                 this.textAlign = Paint.Align.CENTER
                 this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }

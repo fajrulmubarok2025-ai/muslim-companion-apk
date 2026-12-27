@@ -71,7 +71,7 @@ class IbadahStreakWidgetProvider : AppWidgetProvider() {
 
             val theme = schedule?.widgetTheme ?: "dark"
             val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_dark)
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             views.setInt(R.id.streak_widget_root, "setBackgroundResource", rootBg)
             views.setFloat(R.id.streak_widget_root, "setAlpha", opacity)
 

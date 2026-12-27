@@ -53,7 +53,7 @@ class RamadhanFastingWidgetProvider : AppWidgetProvider() {
                 "emerald", "glass", "dynamic" -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_ramadhan)
                 else -> R.drawable.widget_bg_ramadhan
             }
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
 
             views.setInt(R.id.ramadhan_widget_root, "setBackgroundResource", rootBg)

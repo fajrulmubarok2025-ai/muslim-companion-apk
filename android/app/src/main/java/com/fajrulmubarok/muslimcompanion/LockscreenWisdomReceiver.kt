@@ -1,5 +1,8 @@
 package com.fajrulmubarok.muslimcompanion
 
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +21,9 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
         const val ACTION_TOGGLE_PRAYER_CELL = "com.fajrulmubarok.muslimcompanion.ACTION_TOGGLE_PRAYER_CELL"
         const val ACTION_PRAYER_DONE_CHANGED = "com.fajrulmubarok.muslimcompanion.ACTION_PRAYER_DONE_CHANGED"
         const val ACTION_TAP_TASBIH_NOTIF = "com.fajrulmubarok.muslimcompanion.ACTION_TAP_TASBIH_NOTIF"
+        const val ACTION_TOGGLE_MUTE_ADZAN = "com.fajrulmubarok.muslimcompanion.ACTION_TOGGLE_MUTE_ADZAN"
+        const val ACTION_SNOOZE_PRAYER_NOTIF = "com.fajrulmubarok.muslimcompanion.ACTION_SNOOZE_PRAYER_NOTIF"
+        const val ACTION_KHATAM_ADD_PAGE = "com.fajrulmubarok.muslimcompanion.ACTION_KHATAM_ADD_PAGE"
     }
 
     private fun resolveCurrentWajibKey(schedule: StoredPrayerSchedule): String {
@@ -135,6 +141,64 @@ class LockscreenWisdomReceiver : BroadcastReceiver() {
                 NotificationHelper.syncLockscreenWisdom(context)
                 WisdomHomeWidgetProvider.updateAllWidgets(context)
                 LockscreenWallpaperHelper.syncIfEnabled(context)
+            }
+            ACTION_TOGGLE_MUTE_ADZAN -> {
+                val untilMs = PrayerStorage.toggleAdzanQuickMute(context, minutes = 60)
+                if (untilMs > System.currentTimeMillis()) {
+                    Toast.makeText(context, "Suara adzan dibisukan 1 jam", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Suara adzan aktif kembali", Toast.LENGTH_SHORT).show()
+                }
+                QuickActionsWidgetProvider.updateAllWidgets(context)
+            }
+            ACTION_SNOOZE_PRAYER_NOTIF -> {
+                val notifId = intent.getIntExtra("notifId", 5100)
+                val title = intent.getStringExtra("title").orEmpty().ifBlank { "Pengingat Sholat" }
+                val body = intent.getStringExtra("body").orEmpty().ifBlank { "Sudah 10 menit berlalu. Yuk sempatkan menunaikan sholat." }
+                try {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(notifId)
+                } catch (_: Exception) {
+                    // ignore
+                }
+                val snoozeIntent = Intent(context, PrayerAlarmReceiver::class.java).apply {
+                    putExtra("category", "reminder")
+                    putExtra("title", title)
+                    putExtra("body", body)
+                    putExtra("notifId", notifId + 50)
+                    putExtra("isSubuh", false)
+                }
+                val pi = PendingIntent.getBroadcast(
+                    context,
+                    7250,
+                    snoozeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val triggerAt = System.currentTimeMillis() + 10 * 60_000L
+                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                try {
+                    if (am != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                        } else {
+                            am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // ignore
+                }
+                Toast.makeText(context, "Pengingat ditunda 10 menit", Toast.LENGTH_SHORT).show()
+            }
+            ACTION_KHATAM_ADD_PAGE -> {
+                val pages = PrayerStorage.incrementKhatamPageToday(context)
+                KhatamWidgetProvider.updateAllWidgets(context)
+                Toast.makeText(context, "Progres Khatam hari ini: $pages halaman", Toast.LENGTH_SHORT).show()
+                context.sendBroadcast(
+                    Intent(KhatamWidgetProvider.ACTION_KHATAM_CHANGED).apply {
+                        setPackage(context.packageName)
+                        putExtra("pagesToday", pages)
+                    }
+                )
             }
         }
     }

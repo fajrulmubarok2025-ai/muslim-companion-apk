@@ -77,7 +77,7 @@ class QuickActionsWidgetProvider : AppWidgetProvider() {
                 "emerald", "glass", "dynamic" -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_quick)
                 else -> R.drawable.widget_bg_quick
             }
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
 
             views.setInt(R.id.quick_widget_root, "setBackgroundResource", rootBg)
@@ -103,6 +103,19 @@ class QuickActionsWidgetProvider : AppWidgetProvider() {
                 R.id.quick_btn_tasbih,
                 buildLaunchPending(context, 6840 + appWidgetId, "panduan", "tasbih")
             )
+            val muted = PrayerStorage.isAdzanCurrentlyMuted(context)
+            views.setTextViewText(R.id.quick_btn_mute, if (muted) "Adzan Hening" else "Bisukan 1j")
+            val muteIntent = Intent(context, LockscreenWisdomReceiver::class.java).apply {
+                action = LockscreenWisdomReceiver.ACTION_TOGGLE_MUTE_ADZAN
+            }
+            val mutePending = PendingIntent.getBroadcast(
+                context,
+                6880 + appWidgetId,
+                muteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.quick_btn_mute, mutePending)
+
             views.setOnClickPendingIntent(
                 R.id.quick_btn_masjid,
                 buildLaunchPending(context, 6860 + appWidgetId, "kiblat", "masjid")

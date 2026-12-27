@@ -71,7 +71,7 @@ class QiblaSafarWidgetProvider : AppWidgetProvider() {
                     PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_qibla, false)
                 else -> R.drawable.widget_bg_qibla
             }
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
 
             views.setInt(R.id.qibla_widget_root, "setBackgroundResource", rootBg)

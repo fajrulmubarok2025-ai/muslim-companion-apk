@@ -39,8 +39,8 @@ class LocationSyncReceiver : BroadcastReceiver() {
 
         private const val REQ_PASSIVE_LOC = 134
         private const val REQ_NETWORK_LOC = 135
-        private const val MIN_DISTANCE_METERS = 1000f
-        private const val MAX_CACHE_AGE_MS = 8 * 60_000L
+        private const val MIN_DISTANCE_METERS = 350f
+        private const val MAX_CACHE_AGE_MS = 6 * 60_000L
 
         private val syncExecutor = Executors.newSingleThreadExecutor()
         private val callbackExecutor = Executors.newSingleThreadExecutor()
@@ -472,6 +472,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 bestLoc.latitude,
                 bestLoc.longitude
             )
+            val freshWeatherText = fetchOpenMeteoWeatherText(bestLoc.latitude, bestLoc.longitude)
             val tzLabel = resolveIndonesianTimezoneLabel(bestLoc.latitude, bestLoc.longitude)
             val usedOffline = onlineTimings == null
 
@@ -481,7 +482,8 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     lat = bestLoc.latitude,
                     lon = bestLoc.longitude,
                     timingsObj = timings,
-                    timezoneLabel = tzLabel
+                    timezoneLabel = tzLabel,
+                    weatherText = freshWeatherText
                 )
             ) {
                 val modeNote = if (usedOffline) " (offline Kemenag)" else ""
@@ -499,15 +501,52 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 )
                 NotificationHelper.scheduleAllPrayerAlarms(context)
                 PrayerHomeWidgetProvider.updateAllWidgets(context)
+                PrayerCompactWidgetProvider.updateAllWidgets(context)
+                PrayerTimelineWidgetProvider.updateAllWidgets(context)
+                PrayerHorizonWidgetProvider.updateAllWidgets(context)
                 WisdomHomeWidgetProvider.updateAllWidgets(context)
-                LockscreenWallpaperHelper.syncIfEnabled(context)
-                // Pull fresh weather for the newly entered city without re-triggering location sync
-                context.sendBroadcast(
-                    Intent(context, PrayerHomeWidgetProvider::class.java).apply {
-                        action = PrayerHomeWidgetProvider.ACTION_REFRESH_WIDGET
-                        putExtra("skipLocationCheck", true)
-                    }
-                )
+                QiblaSafarWidgetProvider.updateAllWidgets(context)
+                QuickActionsWidgetProvider.updateAllWidgets(context)
+                LockscreenWallpaperHelper.syncIfEnabled(context, force = true)
+            }
+        }
+
+        private fun fetchOpenMeteoWeatherText(lat: Double, lon: Double): String? {
+            var conn: HttpURLConnection? = null
+            return try {
+                val url = URL("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,weather_code&timezone=auto")
+                val httpConn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    requestMethod = "GET"
+                }
+                conn = httpConn
+                if (httpConn.responseCode !in 200..299) return null
+                val body = httpConn.inputStream.bufferedReader().use { it.readText() }
+                val cur = JSONObject(body).optJSONObject("current") ?: return null
+                val temp = cur.optDouble("temperature_2m", Double.NaN)
+                if (temp.isNaN()) return null
+                val hum = cur.optInt("relative_humidity_2m", -1)
+                val code = cur.optInt("weather_code", -1)
+                val desc = when (code) {
+                    0 -> "Cerah"
+                    1 -> "Cerah berawan"
+                    2 -> "Berawan sebagian"
+                    3 -> "Mendung"
+                    45, 48 -> "Berkabut"
+                    51, 53, 55 -> "Gerimis"
+                    61, 63, 65 -> "Hujan"
+                    66, 67 -> "Hujan dingin"
+                    80, 81, 82 -> "Hujan lokal"
+                    95, 96, 99 -> "Badai petir"
+                    else -> "Berawan"
+                }
+                val base = "Cuaca: ${temp.roundToInt()}°C $desc"
+                if (hum in 0..100) "$base · Lembap $hum%" else base
+            } catch (_: Throwable) {
+                null
+            } finally {
+                conn?.disconnect()
             }
         }
 
@@ -545,10 +584,10 @@ class LocationSyncReceiver : BroadcastReceiver() {
         private fun resolvePlaceViaNominatim(lat: Double, lon: Double): String? {
             var conn: HttpURLConnection? = null
             return try {
-                val url = URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=id&zoom=14")
+                val url = URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=id&zoom=16")
                 val httpConn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
-                    readTimeout = 3000
+                    connectTimeout = 3200
+                    readTimeout = 3200
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "MuslimCompanionAndroid/1.0")
                 }
@@ -567,16 +606,22 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 )
                 val village = cleanDistrict(
                     addr.optString("village", "")
-                        .ifBlank { addr.optString("town", "") }
+                        .ifBlank { addr.optString("hamlet", "") }
                         .ifBlank { addr.optString("suburb", "") }
+                        .ifBlank { addr.optString("neighbourhood", "") }
+                        .ifBlank { addr.optString("town", "") }
                 )
+                val hasDistinctVillage = village.isNotBlank() &&
+                    !village.equals(explicitKec, ignoreCase = true) &&
+                    !regency.contains(village, ignoreCase = true)
                 when {
+                    hasDistinctVillage && explicitKec.isNotBlank() && regency.isNotBlank() ->
+                        "Desa ${toTitleCase(village)}, Kec. ${toTitleCase(explicitKec)}, $regency (GPS)"
+                    hasDistinctVillage && regency.isNotBlank() ->
+                        "Desa ${toTitleCase(village)}, $regency (GPS)"
                     explicitKec.isNotBlank() && regency.isNotBlank() &&
                         !regency.contains(explicitKec, ignoreCase = true) ->
                         "Kec. ${toTitleCase(explicitKec)}, $regency (GPS)"
-                    village.isNotBlank() && regency.isNotBlank() &&
-                        !regency.contains(village, ignoreCase = true) ->
-                        "${toTitleCase(village)}, $regency (GPS)"
                     regency.isNotBlank() -> "$regency (GPS)"
                     else -> null
                 }

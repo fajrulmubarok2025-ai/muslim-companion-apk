@@ -62,9 +62,10 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
     }, [dayKey, afterMaghrib, hijriOffset]);
 
     const tzLabel = regionTimezoneLabel || getTimezoneLabel();
-    const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+    const hmStr = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
-    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    ).padStart(2, '0')}`;
+    const secStr = String(now.getSeconds()).padStart(2, '0');
 
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const parseMin = (hhmm?: string): number | null => {
@@ -115,8 +116,11 @@ export const HeroClockBanner: React.FC<HeroClockBannerProps> = React.memo(
         <div className="relative flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight leading-none">
-                {clockStr}
+              <span className="inline-flex items-baseline font-mono tabular-nums tracking-tight leading-none">
+                <span className="text-3xl sm:text-4xl font-extrabold">{hmStr}</span>
+                <span className="text-base sm:text-lg font-medium text-emerald-100/70 ml-0.5">
+                  :{secStr}
+                </span>
               </span>
               {tzLabel && (
                 <span className="text-xs font-semibold text-emerald-100/85 tracking-wide">

@@ -17,12 +17,24 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
 
         when {
             category == "adzan" && title.isNotBlank() -> {
-                val mode = intent.getStringExtra("soundMode")?.takeIf { it.isNotBlank() }
-                    ?: schedule?.webSoundMode
-                    ?: "adzan_file"
+                val quickMuted = PrayerStorage.isAdzanCurrentlyMuted(context)
+                val mode = if (quickMuted) {
+                    "silent"
+                } else {
+                    intent.getStringExtra("soundMode")?.takeIf { it.isNotBlank() }
+                        ?: schedule?.webSoundMode
+                        ?: "adzan_file"
+                }
                 when (mode) {
                     "adzan_file" -> AdzanPlayerService.startAdzan(context, title, body, isSubuh)
-                    "silent" -> NotificationHelper.showNotification(context, title, body, category, notifId, silent = true)
+                    "silent" -> NotificationHelper.showNotification(
+                        context,
+                        if (quickMuted) "$title (Dibisukan)" else title,
+                        body,
+                        category,
+                        notifId,
+                        silent = true
+                    )
                     else -> NotificationHelper.showNotification(context, title, body, category, notifId, silent = false)
                 }
                 if (schedule?.autoSilentPrayer == true) {

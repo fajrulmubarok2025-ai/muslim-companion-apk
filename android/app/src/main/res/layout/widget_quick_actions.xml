@@ -7,17 +7,37 @@
     android:orientation="vertical"
     android:padding="10dp">
 
-    <TextView
-        android:id="@+id/quick_widget_header"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="6dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="Pintasan Ibadah Cepat"
-        android:textColor="#A7F3D0"
-        android:textSize="10sp"
-        android:textStyle="bold" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/quick_widget_header"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Pintasan Ibadah Cepat"
+            android:textColor="#A7F3D0"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/quick_btn_mute"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_btn_action"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:text="Bisukan 1j"
+            android:textColor="#FDE68A"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"

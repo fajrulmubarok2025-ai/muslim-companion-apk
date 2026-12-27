@@ -79,6 +79,7 @@ interface AndroidBridgeApi {
   syncLockscreenWallpaper?: (configJson: string, customPhotoBase64: string) => boolean;
   applyLockscreenWallpaperNow?: () => boolean;
   getLockscreenWallpaperStatus?: () => string;
+  testLockscreenWallpaperRestore?: () => string;
   clearCustomLockscreenWallpaperPhoto?: () => void;
   syncLockscreenSlideshowPhotos?: (photosJson: string) => boolean;
   clearLockscreenSlideshowPhotos?: () => void;
@@ -559,6 +560,39 @@ export function getNativeLockscreenWallpaperStatus(): LockscreenWallpaperStatus 
       restoreCount: typeof p.restoreCount === 'number' ? p.restoreCount : 0,
       lastLockId: typeof p.lastLockId === 'number' ? p.lastLockId : -1,
       hasRenderedBackup: Boolean(p.hasRenderedBackup),
+      lastRestoreTestAt: typeof p.lastRestoreTestAt === 'number' ? p.lastRestoreTestAt : 0,
+      lastRestoreTestOk: Boolean(p.lastRestoreTestOk),
+      lastRestoreTestDetail: typeof p.lastRestoreTestDetail === 'string' ? p.lastRestoreTestDetail : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function testNativeLockscreenWallpaperRestore(): LockscreenWallpaperStatus | null {
+  try {
+    const raw = window.AndroidBridge?.testLockscreenWallpaperRestore?.();
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<LockscreenWallpaperStatus>;
+    return {
+      enabled: Boolean(p.enabled),
+      applyTarget: p.applyTarget === 'both' ? 'both' : 'lock',
+      autoRestore: p.autoRestore !== false,
+      status:
+        p.status === 'applied' ||
+        p.status === 'restored' ||
+        p.status === 'blocked' ||
+        p.status === 'error'
+          ? p.status
+          : 'idle',
+      error: typeof p.error === 'string' ? p.error : '',
+      appliedAt: typeof p.appliedAt === 'number' ? p.appliedAt : 0,
+      restoreCount: typeof p.restoreCount === 'number' ? p.restoreCount : 0,
+      lastLockId: typeof p.lastLockId === 'number' ? p.lastLockId : -1,
+      hasRenderedBackup: Boolean(p.hasRenderedBackup),
+      lastRestoreTestAt: typeof p.lastRestoreTestAt === 'number' ? p.lastRestoreTestAt : 0,
+      lastRestoreTestOk: Boolean(p.lastRestoreTestOk),
+      lastRestoreTestDetail: typeof p.lastRestoreTestDetail === 'string' ? p.lastRestoreTestDetail : '',
     };
   } catch {
     return null;

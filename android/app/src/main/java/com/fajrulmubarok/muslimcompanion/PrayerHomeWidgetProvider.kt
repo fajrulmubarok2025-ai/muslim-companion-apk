@@ -137,7 +137,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             } else {
                 R.drawable.widget_cell_bg_dark
             }
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
             val showWeather = schedule?.widgetShowWeather ?: true
             val showPasaran = schedule?.widgetShowPasaran ?: true
@@ -153,6 +153,7 @@ class PrayerHomeWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_sync_status, PrayerStorage.getLastSyncTimeLabel(context))
 
             views.setTextViewTextSize(R.id.widget_clock, TypedValue.COMPLEX_UNIT_SP, 25f * fontScale)
+            views.setTextViewTextSize(R.id.widget_clock_seconds, TypedValue.COMPLEX_UNIT_SP, 13f * fontScale)
             views.setTextViewTextSize(R.id.widget_hijri, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
             views.setTextViewTextSize(R.id.widget_next_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
             views.setTextViewTextSize(R.id.widget_subuh_time, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)

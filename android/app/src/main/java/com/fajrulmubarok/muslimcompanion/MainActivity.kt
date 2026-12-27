@@ -1186,6 +1186,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
+        fun testLockscreenWallpaperRestore(): String {
+            return LockscreenWallpaperHelper.testRestoreNow(this@MainActivity)
+        }
+
+        @JavascriptInterface
         fun clearCustomLockscreenWallpaperPhoto() {
             PrayerStorage.clearCustomWallpaper(this@MainActivity)
             LockscreenWallpaperHelper.syncIfEnabled(this@MainActivity, force = true)
@@ -1208,6 +1213,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     "qibla" -> QiblaSafarWidgetProvider::class.java
                     "quick" -> QuickActionsWidgetProvider::class.java
                     "family" -> FamilyCityWidgetProvider::class.java
+                    "khatam" -> KhatamWidgetProvider::class.java
                     else -> PrayerHomeWidgetProvider::class.java
                 }
                 val provider = ComponentName(this@MainActivity, targetClass)

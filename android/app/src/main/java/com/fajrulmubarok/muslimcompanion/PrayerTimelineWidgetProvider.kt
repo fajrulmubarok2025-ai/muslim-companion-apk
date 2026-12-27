@@ -55,7 +55,7 @@ class PrayerTimelineWidgetProvider : AppWidgetProvider() {
                 theme == "dark" -> R.drawable.widget_bg_timeline
                 else -> PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_timeline, false)
             }
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
 
             views.setInt(R.id.timeline_widget_root, "setBackgroundResource", rootBg)

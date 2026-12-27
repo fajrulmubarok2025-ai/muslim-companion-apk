@@ -93,7 +93,7 @@ class FamilyCityWidgetProvider : AppWidgetProvider() {
             val theme = schedule?.widgetTheme ?: "dark"
             val highContrast = schedule?.widgetHighContrast ?: false
             val rootBg = PrayerStorage.widgetThemeDrawableRes(theme, R.drawable.widget_bg_dark, highContrast)
-            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.68f, 1.0f)
+            val opacity = (schedule?.widgetOpacity ?: 1.0f).coerceIn(0.25f, 1.0f)
             val fontScale = PrayerStorage.widgetFontScaleMultiplier(schedule?.widgetFontScale ?: "normal")
 
             views.setInt(R.id.family_widget_root, "setBackgroundResource", rootBg)
