@@ -3,6 +3,7 @@ package com.fajrulmubarok.muslimcompanion
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
+import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -1178,6 +1179,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         @JavascriptInterface
         fun applyLockscreenWallpaperNow(): Boolean {
             return LockscreenWallpaperHelper.applyAsync(this@MainActivity, force = true)
+        }
+
+        @JavascriptInterface
+        fun openLiveWallpaperPicker(): Boolean {
+            return try {
+                val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                    putExtra(
+                        WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                        ComponentName(this@MainActivity, PrayerLiveWallpaperService::class.java)
+                    )
+                }
+                startActivity(intent)
+                true
+            } catch (_: Throwable) {
+                try {
+                    startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
         }
 
         @JavascriptInterface

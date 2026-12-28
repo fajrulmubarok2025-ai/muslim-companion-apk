@@ -78,6 +78,7 @@ interface AndroidBridgeApi {
   openExternalUrl?: (url: string) => boolean;
   syncLockscreenWallpaper?: (configJson: string, customPhotoBase64: string) => boolean;
   applyLockscreenWallpaperNow?: () => boolean;
+  openLiveWallpaperPicker?: () => boolean;
   getLockscreenWallpaperStatus?: () => string;
   testLockscreenWallpaperRestore?: () => string;
   clearCustomLockscreenWallpaperPhoto?: () => void;
@@ -532,6 +533,17 @@ export function applyNativeLockscreenWallpaperNow(): boolean {
   try {
     if (typeof window !== 'undefined' && window.AndroidBridge?.applyLockscreenWallpaperNow) {
       return Boolean(window.AndroidBridge.applyLockscreenWallpaperNow());
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function openNativeLiveWallpaperPicker(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.AndroidBridge?.openLiveWallpaperPicker) {
+      return Boolean(window.AndroidBridge.openLiveWallpaperPicker());
     }
   } catch {
     // ignore

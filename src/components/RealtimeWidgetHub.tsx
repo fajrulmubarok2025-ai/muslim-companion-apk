@@ -85,6 +85,7 @@ import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
 import {
   copyTextSafe,
   isNativeAndroidApk,
+  openNativeLiveWallpaperPicker,
   pinNativeAndroidWidget,
   testNativeLockscreenWallpaperRestore,
 } from '../utils/notifications';
@@ -2410,8 +2411,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       />
                       <span>Tampilkan simulasi jam sistem pada pratinjau</span>
                     </label>
-                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 text-center max-w-[290px]">
-                      Detik merah <span className="font-bold text-rose-400">.SS</span> berjalan langsung di <strong>widget</strong> (termasuk layar kunci jika HP mendukung widget layar kunci seperti Samsung <em>Good Lock → LockStar</em>). Jam besar di atas layar kunci diatur oleh sistem HP (mis. <em>ClockFace</em>).
+                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 text-center max-w-[300px]">
+                      Wallpaper statis tidak bisa menjalankan detik. Gunakan <strong>Wallpaper Hidup (Detik Live)</strong> di bawah, atau pasang widget di layar kunci via <em>Good Lock → LockStar</em> agar detik merah <span className="font-bold text-rose-400">.SS</span> berjalan langsung.
                     </p>
                   </div>
 
@@ -3190,8 +3191,24 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                     </motion.button>
                   </div>
 
+                  {inApk && (
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      type="button"
+                      onClick={() => openNativeLiveWallpaperPicker()}
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-950/70 dark:hover:bg-emerald-900/70 text-white border border-slate-700/80 dark:border-emerald-700/70 text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Sparkles className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>
+                        Wallpaper Hidup (Jam + Detik Merah <span className="text-rose-400">.SS</span> Live)
+                      </span>
+                    </motion.button>
+                  )}
+
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    File PNG diunduh tanpa jam simulasi agar pas langsung dengan jam bawaan layar kunci HP Anda. Bila layar kunci sering kembali bawaan di Xiaomi/Samsung/OPPO, pilih opsi <strong>Kunci + Beranda</strong> di atas.
+                    {inApk
+                      ? 'Untuk detik merah .SS berjalan langsung di layar kunci tanpa Good Lock, ketuk Wallpaper Hidup di atas lalu pilih Terapkan. Di layar depan, foto tetap bersih bila opsi Layar Kunci Saja dipilih.'
+                      : 'File PNG diunduh tanpa jam simulasi agar pas langsung dengan jam bawaan layar kunci HP Anda. Bila layar kunci sering kembali bawaan di Xiaomi/Samsung/OPPO, pilih opsi Kunci + Beranda di atas.'}
                   </p>
                 </motion.div>
               )}

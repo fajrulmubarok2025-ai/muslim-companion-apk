@@ -39,8 +39,9 @@ class LocationSyncReceiver : BroadcastReceiver() {
 
         private const val REQ_PASSIVE_LOC = 134
         private const val REQ_NETWORK_LOC = 135
-        private const val MIN_DISTANCE_METERS = 350f
-        private const val MAX_CACHE_AGE_MS = 6 * 60_000L
+        private const val MIN_DISTANCE_METERS = 250f
+        private const val MAX_CACHE_AGE_MS = 3 * 60_000L
+        private const val WEATHER_REFRESH_INTERVAL_MS = 20 * 60_000L
 
         private val syncExecutor = Executors.newSingleThreadExecutor()
         private val callbackExecutor = Executors.newSingleThreadExecutor()
@@ -115,7 +116,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     @Suppress("MissingPermission")
                     lm.requestLocationUpdates(
                         LocationManager.PASSIVE_PROVIDER,
-                        5 * 60_000L,
+                        2 * 60_000L,
                         MIN_DISTANCE_METERS,
                         passivePi
                     )
@@ -133,7 +134,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                         @Suppress("MissingPermission")
                         lm.requestLocationUpdates(
                             LocationManager.NETWORK_PROVIDER,
-                            15 * 60_000L,
+                            10 * 60_000L,
                             MIN_DISTANCE_METERS,
                             netPi
                         )
@@ -367,7 +368,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
             val cacheIsStale = cached == null || (nowMs - cached.time) > MAX_CACHE_AGE_MS
             val canRequestActive = hasBackgroundLocationPermission(context) || forceFreshFix
 
-            if (cacheIsStale && canRequestActive) {
+            if ((forceFreshFix || cacheIsStale) && canRequestActive) {
                 val fresh = fetchFreshLocationOnce(lm, fine)
                 if (fresh != null) return fresh
             }
@@ -439,8 +440,11 @@ class LocationSyncReceiver : BroadcastReceiver() {
 
             val stored = PrayerStorage.load(context)
             val isCoarseStored = stored?.locationName?.let {
-                it.contains("(GPS)") && !it.contains("Kec.", ignoreCase = true)
-            } ?: false
+                val lower = it.lowercase(Locale.US)
+                !lower.contains("desa ") && !lower.contains("kel.") && !lower.contains("kelurahan ")
+            } ?: true
+            val weatherAgeMs = System.currentTimeMillis() - PrayerStorage.getLastBgLocationSyncAt(context)
+            val weatherStale = weatherAgeMs > WEATHER_REFRESH_INTERVAL_MS || stored?.weatherText.isNullOrBlank()
             var movedMeters = -1f
             val storedLat = stored?.lat
             val storedLon = stored?.lon
@@ -454,8 +458,25 @@ class LocationSyncReceiver : BroadcastReceiver() {
                     results
                 )
                 movedMeters = results[0]
-                // Trigger sync when device moves >= 1.0 km
                 if (movedMeters < MIN_DISTANCE_METERS) {
+                    if (weatherStale) {
+                        val refreshedWeather = fetchOpenMeteoWeatherText(bestLoc.latitude, bestLoc.longitude)
+                        if (!refreshedWeather.isNullOrBlank()) {
+                            PrayerStorage.updateWeatherOverride(context, refreshedWeather)
+                            PrayerStorage.setLastBgLocationSyncAt(context, System.currentTimeMillis())
+                            PrayerHomeWidgetProvider.updateAllWidgets(context)
+                            PrayerCompactWidgetProvider.updateAllWidgets(context)
+                            LockscreenWallpaperHelper.syncNowBlockingIfEnabled(context, force = true)
+                            PrayerStorage.recordBgLocationStatus(
+                                context,
+                                status = "weather_refreshed",
+                                detail = "Cuaca diperbarui (${movedMeters.roundToInt()} m dari titik tersimpan)",
+                                source = source,
+                                updateSyncTimestamp = true
+                            )
+                            return
+                        }
+                    }
                     PrayerStorage.recordBgLocationStatus(
                         context,
                         status = "unchanged",
@@ -507,7 +528,7 @@ class LocationSyncReceiver : BroadcastReceiver() {
                 WisdomHomeWidgetProvider.updateAllWidgets(context)
                 QiblaSafarWidgetProvider.updateAllWidgets(context)
                 QuickActionsWidgetProvider.updateAllWidgets(context)
-                LockscreenWallpaperHelper.syncIfEnabled(context, force = true)
+                LockscreenWallpaperHelper.syncNowBlockingIfEnabled(context, force = true)
             }
         }
 
@@ -744,9 +765,15 @@ class LocationSyncReceiver : BroadcastReceiver() {
             else -> "receiver"
         }
 
-        // If Android handed us a fresh delivered location, process fast with goAsync;
-        // otherwise delegate to JobService so Android gives a full reliable execution window
+        // Always prefer JobScheduler when possible so multi-step network + wallpaper rendering
+        // cannot be killed by the 10s BroadcastReceiver limit.
         if (delivered != null) {
+            val enqueued = LocationSyncJobService.enqueueImmediate(
+                context = context,
+                forceFreshFix = false,
+                source = source
+            )
+            if (enqueued) return
             if (!running.compareAndSet(false, true)) return
             val appCtx = context.applicationContext
             val pendingResult = goAsync()

@@ -27,6 +27,8 @@
     <string name="tile_prayer_label">Sholat Berikutnya</string>
     <string name="tile_silent_label">Hening Sholat</string>
     <string name="dream_prayer_name">Jam Sholat AMOLED</string>
+    <string name="live_wallpaper_name">Layar Kunci Muslim (Detik Live)</string>
+    <string name="live_wallpaper_desc">Menampilkan jam HH:MM dengan detik merah .SS berjalan langsung, jadwal sholat, lokasi desa, cuaca, dan hikmah harian.</string>
     <string name="shortcut_quran_short">Al-Qur\u2019an</string>
     <string name="shortcut_quran_long">Buka Al-Qur\u2019an &amp; Murottal</string>
     <string name="shortcut_tasbih_short">Tasbih</string>

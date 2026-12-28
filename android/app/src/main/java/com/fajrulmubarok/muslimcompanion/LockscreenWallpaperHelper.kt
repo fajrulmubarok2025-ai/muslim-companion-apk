@@ -27,6 +27,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Calendar
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 object LockscreenWallpaperHelper {
@@ -50,6 +51,21 @@ object LockscreenWallpaperHelper {
                     error = t.message?.take(120) ?: "Gagal memperbarui wallpaper layar kunci"
                 )
             }
+        }
+    }
+
+    fun syncNowBlockingIfEnabled(context: Context, force: Boolean = true) {
+        val cfg = PrayerStorage.loadWallpaperConfig(context)
+        if (!cfg.enabled) return
+        val appCtx = context.applicationContext
+        try {
+            syncNowInternal(appCtx, force = force, waitForLock = true)
+        } catch (t: Throwable) {
+            reportStatus(
+                appCtx,
+                status = "error",
+                error = t.message?.take(120) ?: "Gagal memperbarui wallpaper layar kunci"
+            )
         }
     }
 
@@ -383,8 +399,17 @@ object LockscreenWallpaperHelper {
         return target
     }
 
-    private fun syncNowInternal(context: Context, force: Boolean) {
-        if (!applyLock.tryLock()) {
+    private fun syncNowInternal(context: Context, force: Boolean, waitForLock: Boolean = false) {
+        val locked = if (waitForLock) {
+            try {
+                applyLock.tryLock(6, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                false
+            }
+        } else {
+            applyLock.tryLock()
+        }
+        if (!locked) {
             // Another apply is running; queue nothing redundant
             return
         }
@@ -460,7 +485,64 @@ object LockscreenWallpaperHelper {
     }
 
     fun applyNowBlocking(context: Context) {
-        syncNowInternal(context.applicationContext, force = true)
+        syncNowInternal(context.applicationContext, force = true, waitForLock = true)
+    }
+
+    fun liveWallpaperContentKey(context: Context): String {
+        val cfg = PrayerStorage.loadWallpaperConfig(context)
+        val schedule = PrayerStorage.load(context)
+        val effectiveScene = resolveEffectiveScene(cfg.scene)
+        return buildContentSignature(context, cfg, schedule, effectiveScene)
+    }
+
+    fun renderBitmapForLiveWallpaper(
+        context: Context,
+        w: Int,
+        h: Int,
+        showOverlay: Boolean
+    ): Bitmap {
+        val cfg = PrayerStorage.loadWallpaperConfig(context)
+        val schedule = PrayerStorage.load(context)
+        val effectiveScene = resolveEffectiveScene(cfg.scene)
+        if (!showOverlay) {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val wf = w.toFloat()
+            val hf = h.toFloat()
+            var drewCustom = false
+            val bgPhotoFile = pickBackgroundPhotoFile(context, cfg)
+            if (bgPhotoFile != null && bgPhotoFile.exists() && bgPhotoFile.length() > 0L) {
+                val decoded = decodeSampledCustomPhoto(bgPhotoFile, w, h)
+                if (decoded != null) {
+                    try {
+                        val scale = maxOf(wf / decoded.width, hf / decoded.height)
+                        val dw = decoded.width * scale
+                        val dh = decoded.height * scale
+                        val left = (wf - dw) / 2f
+                        val top = (hf - dh) / 2f
+                        canvas.drawBitmap(
+                            decoded,
+                            null,
+                            RectF(left, top, left + dw, top + dh),
+                            Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+                        )
+                        drewCustom = true
+                    } finally {
+                        if (!decoded.isRecycled) decoded.recycle()
+                    }
+                }
+            }
+            if (!drewCustom) {
+                if (effectiveScene == "oled") {
+                    canvas.drawColor(Color.BLACK)
+                    drawOledGeometry(canvas, wf, hf)
+                } else {
+                    drawSkyAndMosque(canvas, wf, hf, effectiveScene)
+                }
+            }
+            return bmp
+        }
+        return renderWallpaperBitmap(context, cfg, schedule, effectiveScene, w, h)
     }
 
     private fun renderWallpaperBitmap(

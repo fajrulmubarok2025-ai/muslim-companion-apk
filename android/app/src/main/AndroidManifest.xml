@@ -287,6 +287,19 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".PrayerLiveWallpaperService"
+            android:exported="true"
+            android:label="@string/live_wallpaper_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/prayer_live_wallpaper" />
+        </service>
+
     </application>
 
 </manifest>
