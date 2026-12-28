@@ -1698,11 +1698,19 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                         <div className="flex items-center justify-between gap-3">
                           <div className="min-w-0 shrink-0">
                             <div className="flex items-baseline gap-1">
-                              <span
-                                className="text-xl font-extrabold tabular-nums tracking-tight leading-none"
-                                style={{ fontSize: `${Math.round(20 * fontScaleMultiplier)}px` }}
-                              >
-                                {compactClockStr}
+                              <span className="inline-flex items-baseline tabular-nums tracking-tight leading-none">
+                                <span
+                                  className="text-xl font-extrabold"
+                                  style={{ fontSize: `${Math.round(20 * fontScaleMultiplier)}px` }}
+                                >
+                                  {clockStr.slice(0, 5)}
+                                </span>
+                                <span
+                                  className="font-bold text-rose-400 ml-0.5"
+                                  style={{ fontSize: `${Math.round(11 * fontScaleMultiplier)}px` }}
+                                >
+                                  .{clockStr.slice(6)}
+                                </span>
                               </span>
                               {tzLabel && (
                                 <span className={`text-[10px] font-bold ${activeThemeMeta.subTextClass}`}>
@@ -2402,6 +2410,9 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       />
                       <span>Tampilkan simulasi jam sistem pada pratinjau</span>
                     </label>
+                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 text-center max-w-[290px]">
+                      Detik merah <span className="font-bold text-rose-400">.SS</span> berjalan langsung di <strong>widget</strong> (termasuk layar kunci jika HP mendukung widget layar kunci seperti Samsung <em>Good Lock → LockStar</em>). Jam besar di atas layar kunci diatur oleh sistem HP (mis. <em>ClockFace</em>).
+                    </p>
                   </div>
 
                   {/* Real Android Status & Drift Auto-Restore Banner */}

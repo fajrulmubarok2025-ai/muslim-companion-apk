@@ -70,6 +70,7 @@ class PrayerCompactWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.widget_compact_dates, datesLabel)
             views.setTextViewTextSize(R.id.widget_compact_clock, TypedValue.COMPLEX_UNIT_SP, 22f * fontScale)
+            views.setTextViewTextSize(R.id.widget_compact_clock_seconds, TypedValue.COMPLEX_UNIT_SP, 11f * fontScale)
             views.setTextViewTextSize(R.id.widget_compact_next, TypedValue.COMPLEX_UNIT_SP, 12f * fontScale)
             views.setViewVisibility(R.id.widget_compact_weather_chip, if (showWeather) View.VISIBLE else View.GONE)
 
