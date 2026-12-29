@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.location.Location
 import android.os.Build
 import android.os.PersistableBundle
 import java.util.concurrent.Executors
@@ -20,6 +21,11 @@ class LocationSyncJobService : JobService() {
         private const val EXTRA_FORCE_FRESH = "forceFreshFix"
         private const val EXTRA_FORCE_DISTANCE = "forceIgnoreDistance"
         private const val EXTRA_SOURCE = "source"
+        private const val EXTRA_HAS_LOC = "hasDeliveredLoc"
+        private const val EXTRA_LOC_LAT = "deliveredLat"
+        private const val EXTRA_LOC_LON = "deliveredLon"
+        private const val EXTRA_LOC_ACC = "deliveredAcc"
+        private const val EXTRA_LOC_TIME = "deliveredTime"
 
         const val ACTION_BG_LOCATION_DIAGNOSTICS =
             "com.fajrulmubarok.muslimcompanion.ACTION_BG_LOCATION_DIAGNOSTICS"
@@ -75,7 +81,8 @@ class LocationSyncJobService : JobService() {
             context: Context,
             forceFreshFix: Boolean = true,
             source: String = "job_now",
-            forceIgnoreDistance: Boolean = false
+            forceIgnoreDistance: Boolean = false,
+            deliveredLocation: Location? = null
         ): Boolean {
             val appCtx = context.applicationContext
             val scheduler = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
@@ -87,6 +94,15 @@ class LocationSyncJobService : JobService() {
                 putInt(EXTRA_FORCE_FRESH, if (forceFreshFix) 1 else 0)
                 putInt(EXTRA_FORCE_DISTANCE, if (forceIgnoreDistance) 1 else 0)
                 putString(EXTRA_SOURCE, source)
+                if (deliveredLocation != null) {
+                    putInt(EXTRA_HAS_LOC, 1)
+                    putDouble(EXTRA_LOC_LAT, deliveredLocation.latitude)
+                    putDouble(EXTRA_LOC_LON, deliveredLocation.longitude)
+                    putDouble(EXTRA_LOC_ACC, deliveredLocation.accuracy.toDouble())
+                    putLong(EXTRA_LOC_TIME, deliveredLocation.time)
+                } else {
+                    putInt(EXTRA_HAS_LOC, 0)
+                }
             }
             val builder = JobInfo.Builder(JOB_ID_IMMEDIATE, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
@@ -125,13 +141,23 @@ class LocationSyncJobService : JobService() {
         val forceFresh = (extras.getInt(EXTRA_FORCE_FRESH, 1)) == 1
         val forceDist = (extras.getInt(EXTRA_FORCE_DISTANCE, 0)) == 1
         val source = extras.getString(EXTRA_SOURCE, "job") ?: "job"
+        val delivered = if (extras.getInt(EXTRA_HAS_LOC, 0) == 1) {
+            Location("delivered").apply {
+                latitude = extras.getDouble(EXTRA_LOC_LAT, 0.0)
+                longitude = extras.getDouble(EXTRA_LOC_LON, 0.0)
+                accuracy = extras.getDouble(EXTRA_LOC_ACC, 50.0).toFloat()
+                time = extras.getLong(EXTRA_LOC_TIME, System.currentTimeMillis())
+            }
+        } else {
+            null
+        }
 
         jobExecutor.execute {
             try {
                 if (!cancelled) {
                     LocationSyncReceiver.runSyncBlocking(
                         context = appCtx,
-                        deliveredLocation = null,
+                        deliveredLocation = delivered,
                         forceFreshFix = forceFresh,
                         source = source,
                         forceIgnoreDistance = forceDist

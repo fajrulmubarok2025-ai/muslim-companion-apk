@@ -1,17 +1,22 @@
 package com.fajrulmubarok.muslimcompanion
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
 import java.util.Calendar
 import java.util.Locale
 
@@ -30,6 +35,7 @@ class PrayerLiveWallpaperService : WallpaperService() {
         private var visible = false
         private var surfaceWidth = 0
         private var surfaceHeight = 0
+        private var wakeReceiverRegistered = false
 
         private var cachedBmp: Bitmap? = null
         private var cachedKey: String = ""
@@ -50,12 +56,25 @@ class PrayerLiveWallpaperService : WallpaperService() {
         }
 
         private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(115, 7, 14, 28)
+            color = Color.argb(128, 7, 14, 28)
         }
 
         private val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(58, 255, 255, 255)
+            color = Color.argb(68, 255, 255, 255)
             style = Paint.Style.STROKE
+        }
+
+        private val wakeReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val act = intent?.action ?: return
+                if (act == Intent.ACTION_SCREEN_ON || act == Intent.ACTION_USER_PRESENT) {
+                    triggerStaleLocationCheck(forceFresh = true, source = "screen_wake")
+                    if (visible) {
+                        handler.removeCallbacks(tickRunnable)
+                        handler.post(tickRunnable)
+                    }
+                }
+            }
         }
 
         private val tickRunnable = object : Runnable {
@@ -68,18 +87,29 @@ class PrayerLiveWallpaperService : WallpaperService() {
             }
         }
 
+        override fun onCreate(surfaceHolder: SurfaceHolder) {
+            super.onCreate(surfaceHolder)
+            registerWakeReceiver()
+        }
+
         override fun onVisibilityChanged(visible: Boolean) {
             this.visible = visible
             handler.removeCallbacks(tickRunnable)
             if (visible) {
-                val lastSync = PrayerStorage.getLastBgLocationSyncAt(applicationContext)
-                if (System.currentTimeMillis() - lastSync > 15 * 60_000L) {
-                    LocationSyncReceiver.checkNowInBackground(
-                        applicationContext,
-                        forceFreshFix = true,
-                        source = "live_wallpaper"
-                    )
-                }
+                triggerStaleLocationCheck(forceFresh = true, source = "live_wallpaper")
+                handler.post(tickRunnable)
+            }
+        }
+
+        override fun onSurfaceCreated(holder: SurfaceHolder) {
+            super.onSurfaceCreated(holder)
+            val frame = holder.surfaceFrame
+            if (frame != null && frame.width() > 0 && frame.height() > 0) {
+                surfaceWidth = frame.width()
+                surfaceHeight = frame.height()
+            }
+            if (visible) {
+                handler.removeCallbacks(tickRunnable)
                 handler.post(tickRunnable)
             }
         }
@@ -105,7 +135,52 @@ class PrayerLiveWallpaperService : WallpaperService() {
             super.onDestroy()
             visible = false
             handler.removeCallbacks(tickRunnable)
+            unregisterWakeReceiver()
             recycleCache()
+        }
+
+        private fun registerWakeReceiver() {
+            if (wakeReceiverRegistered) return
+            try {
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.registerReceiver(
+                        applicationContext,
+                        wakeReceiver,
+                        filter,
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
+                } else {
+                    applicationContext.registerReceiver(wakeReceiver, filter)
+                }
+                wakeReceiverRegistered = true
+            } catch (_: Throwable) {
+                // ignore
+            }
+        }
+
+        private fun unregisterWakeReceiver() {
+            if (!wakeReceiverRegistered) return
+            try {
+                applicationContext.unregisterReceiver(wakeReceiver)
+            } catch (_: Throwable) {
+                // ignore
+            }
+            wakeReceiverRegistered = false
+        }
+
+        private fun triggerStaleLocationCheck(forceFresh: Boolean, source: String) {
+            val lastSync = PrayerStorage.getLastBgLocationSyncAt(applicationContext)
+            if (System.currentTimeMillis() - lastSync > 10 * 60_000L) {
+                LocationSyncReceiver.checkNowInBackground(
+                    applicationContext,
+                    forceFreshFix = forceFresh,
+                    source = source
+                )
+            }
         }
 
         private fun recycleCache() {
@@ -118,6 +193,8 @@ class PrayerLiveWallpaperService : WallpaperService() {
         }
 
         private fun shouldShowLockOverlay(): Boolean {
+            // Always show clock + seconds + prayer overlay in the Android live wallpaper preview picker
+            if (isPreview) return true
             val cfg = PrayerStorage.loadWallpaperConfig(applicationContext)
             if (cfg.applyTarget == "both") return true
             val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
@@ -162,9 +239,19 @@ class PrayerLiveWallpaperService : WallpaperService() {
 
         private fun drawFrame() {
             val holder = surfaceHolder ?: return
-            val w = surfaceWidth
-            val h = surfaceHeight
-            if (w <= 0 || h <= 0) return
+            var w = surfaceWidth
+            var h = surfaceHeight
+            if (w <= 0 || h <= 0) {
+                val frame = holder.surfaceFrame
+                if (frame != null && frame.width() > 0 && frame.height() > 0) {
+                    w = frame.width()
+                    h = frame.height()
+                    surfaceWidth = w
+                    surfaceHeight = h
+                } else {
+                    return
+                }
+            }
 
             val showOverlay = shouldShowLockOverlay()
             val baseBmp = ensureBaseBitmap(w, h, showOverlay) ?: return
@@ -209,7 +296,7 @@ class PrayerLiveWallpaperService : WallpaperService() {
             val gap = wf * 0.008f
             val totalW = hmW + gap + secW
 
-            val padX = wf * 0.042f
+            val padX = wf * 0.044f
             val padY = wf * 0.018f
             val fm = timePaint.fontMetrics
             val textH = fm.descent - fm.ascent

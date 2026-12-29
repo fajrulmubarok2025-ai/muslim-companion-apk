@@ -83,11 +83,16 @@ import {
 import { computeActiveIqamahWindow, computeWeeklyInsight } from '../utils/iqamah';
 import { renderLockscreenWallpaperCanvas } from '../utils/lockscreenWallpaper';
 import {
+  type BgLocationDiagnostics,
   copyTextSafe,
+  getNativeBgLocationDiagnostics,
   isNativeAndroidApk,
+  openAndroidBatterySettings,
   openNativeLiveWallpaperPicker,
   pinNativeAndroidWidget,
+  requestNativeBackgroundLocationPermission,
   testNativeLockscreenWallpaperRestore,
+  triggerNativeBgLocationSyncNow,
 } from '../utils/notifications';
 import { computeNextPrayer, getTimezoneLabel, isValidHHMM } from '../utils/prayerClock';
 import { triggerHaptic } from '../utils/haptics';
@@ -301,6 +306,8 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
     const [applyingState, setApplyingState] = useState<'idle' | 'applying' | 'done'>('idle');
     const [restoreTestMsg, setRestoreTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const [oemGuideOpen, setOemGuideOpen] = useState(false);
+    const [bgLocDiag, setBgLocDiag] = useState<BgLocationDiagnostics | null>(null);
+    const [syncingBgLoc, setSyncingBgLoc] = useState(false);
     const wallpaperCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const customImgCacheRef = useRef<HTMLImageElement | null>(null);
     const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -606,6 +613,22 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
         setApplyingState('idle');
       }
     }, [applyingState, wallpaperStatus?.appliedAt, wallpaperStatus?.status]);
+
+    useEffect(() => {
+      if (!isNativeAndroidApk() || !widgetModalOpen || studioTab !== 'wallpaper') return;
+      const refreshDiag = () => setBgLocDiag(getNativeBgLocationDiagnostics());
+      refreshDiag();
+      const onDiag = () => {
+        refreshDiag();
+        setSyncingBgLoc(false);
+      };
+      window.addEventListener('androidBgLocationDiagnostics', onDiag);
+      window.addEventListener('androidAppResumed', refreshDiag);
+      return () => {
+        window.removeEventListener('androidBgLocationDiagnostics', onDiag);
+        window.removeEventListener('androidAppResumed', refreshDiag);
+      };
+    }, [studioTab, widgetModalOpen]);
 
     const formatAppliedTime = (ms: number) => {
       if (!ms || ms <= 0) return 'Belum pernah';
@@ -2501,6 +2524,78 @@ export const RealtimeWidgetHub: React.FC<RealtimeWidgetHubProps> = React.memo(
                       </div>
                     </motion.div>
                   )}
+
+                  {/* Background Location & Battery Readiness Check inside Wallpaper tab */}
+                  {inApk && bgLocDiag && (() => {
+                    const ready = bgLocDiag.hasBg && bgLocDiag.ignoringBattery && bgLocDiag.deviceGpsOn;
+                    const lastSyncLabel = bgLocDiag.lastSyncAt > 0
+                      ? new Date(bgLocDiag.lastSyncAt).toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : null;
+                    return (
+                      <div
+                        className={`rounded-xl border p-3 text-xs space-y-2 ${
+                          ready
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800/70 text-amber-950 dark:text-amber-100'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <Navigation className={`w-4 h-4 shrink-0 mt-0.5 ${ready ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`} />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="font-bold">
+                              {ready ? 'Lokasi Otomatis Layar Kunci Siap' : 'Izin Lokasi Latar Belum Lengkap'}
+                              {lastSyncLabel ? <span className="font-normal opacity-75"> · {lastSyncLabel}</span> : null}
+                            </div>
+                            <p className="text-[11px] opacity-85 leading-snug">
+                              {bgLocDiag.detail || (ready
+                                ? 'Desa, cuaca & jadwal diperbarui otomatis saat berpindah.'
+                                : 'Aktifkan izin di bawah agar lokasi berubah otomatis saat layar terkunci.')}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {!bgLocDiag.hasBg && (
+                            <button
+                              type="button"
+                              onClick={() => requestNativeBackgroundLocationPermission()}
+                              className="min-h-[32px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                            >
+                              Izinkan Lokasi Sepanjang Waktu
+                            </button>
+                          )}
+                          {!bgLocDiag.ignoringBattery && (
+                            <button
+                              type="button"
+                              onClick={() => openAndroidBatterySettings()}
+                              className="min-h-[32px] px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold"
+                            >
+                              Baterai Tidak Dibatasi
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={syncingBgLoc}
+                            onClick={() => {
+                              setSyncingBgLoc(true);
+                              const ok = triggerNativeBgLocationSyncNow();
+                              if (!ok) {
+                                setSyncingBgLoc(false);
+                              } else {
+                                window.setTimeout(() => setSyncingBgLoc(false), 6000);
+                              }
+                            }}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-white/85 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${syncingBgLoc ? 'animate-spin' : ''}`} />
+                            <span>{syncingBgLoc ? 'Menyinkronkan...' : 'Cek Lokasi Sekarang'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Auto Apply & Auto Restore Switches */}
                   <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 p-3.5 space-y-3">

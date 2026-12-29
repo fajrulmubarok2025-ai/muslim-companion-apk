@@ -439,12 +439,14 @@ class LocationSyncReceiver : BroadcastReceiver() {
             }
 
             val stored = PrayerStorage.load(context)
-            val isCoarseStored = stored?.locationName?.let {
-                val lower = it.lowercase(Locale.US)
-                !lower.contains("desa ") && !lower.contains("kel.") && !lower.contains("kelurahan ")
-            } ?: true
             val weatherAgeMs = System.currentTimeMillis() - PrayerStorage.getLastBgLocationSyncAt(context)
             val weatherStale = weatherAgeMs > WEATHER_REFRESH_INTERVAL_MS || stored?.weatherText.isNullOrBlank()
+            val isCoarseStored = stored?.locationName?.let {
+                val lower = it.lowercase(Locale.US)
+                val hasVillage = lower.contains("desa ") || lower.contains("kel.") || lower.contains("kelurahan ")
+                val hasKec = lower.contains("kec.")
+                !hasVillage && (!hasKec || weatherStale)
+            } ?: true
             var movedMeters = -1f
             val storedLat = stored?.lat
             val storedLon = stored?.lon
@@ -771,7 +773,8 @@ class LocationSyncReceiver : BroadcastReceiver() {
             val enqueued = LocationSyncJobService.enqueueImmediate(
                 context = context,
                 forceFreshFix = false,
-                source = source
+                source = source,
+                deliveredLocation = delivered
             )
             if (enqueued) return
             if (!running.compareAndSet(false, true)) return
